@@ -21,12 +21,32 @@ function kitSources(root, packagedKit) {
   return list;
 }
 
+// Copy each kit file once per version of the app's copy: a note of every
+// source's size and modified time sits in kitDir (KIT_STATE), and a file is
+// copied only when its source differs from that note (or the file is gone), so
+// a person's edits to a kit file survive until the app's own copy changes.
+// Returns { dir, errors }: errors names each file that could not be copied.
+const KIT_STATE = '.kit-state.json';
 function ensureKit(kitDir, root, packagedKit) {
-  fs.mkdirSync(kitDir, { recursive: true });
+  const errors = [];
+  try { fs.mkdirSync(kitDir, { recursive: true }); } catch (e) { return { dir: kitDir, errors: [`${kitDir}: ${e.message}`] }; }
+  let seen = {};
+  try { seen = JSON.parse(fs.readFileSync(path.join(kitDir, KIT_STATE), 'utf8')) || {}; } catch { /* first run, or unreadable */ }
+  const next = {};
   for (const { from, name } of kitSources(root, packagedKit)) {
-    try { if (fs.statSync(from).isFile()) fs.copyFileSync(from, path.join(kitDir, name)); } catch { /* missing source */ }
+    let st;
+    try { st = fs.statSync(from); } catch { continue; } // a source that does not exist is skipped
+    if (!st.isFile()) continue;
+    const sig = `${st.size}:${st.mtimeMs}`;
+    const to = path.join(kitDir, name);
+    if (seen[name] === sig && fs.existsSync(to)) { next[name] = sig; continue; }
+    try { fs.copyFileSync(from, to); next[name] = sig; } catch (e) {
+      errors.push(`${name}: ${e.message}`);
+      if (seen[name]) next[name] = seen[name];
+    }
   }
-  return kitDir;
+  try { fs.writeFileSync(path.join(kitDir, KIT_STATE), JSON.stringify(next, null, 1)); } catch (e) { errors.push(`${KIT_STATE}: ${e.message}`); }
+  return { dir: kitDir, errors };
 }
 
 // The file an app:// URL names, or null for a 404. app://pet/usercats/<path>

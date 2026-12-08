@@ -8,7 +8,7 @@ import { COLLARS } from '../../logic/describe.mjs';
 import { isShown } from '../../logic/settings.mjs';
 import { photoUrl } from '../../logic/metrics.mjs';
 import { statusLine, canShow, catPatch, collarPatch } from '../status.mjs';
-import { catSummary, poseTiles, errorText } from '../catinfo.mjs';
+import { catSummary, pixelNote, poseTiles, errorText } from '../catinfo.mjs';
 import { h, swatches, posePlayer, gonePanel, fitCanvas, designOf } from '../ui.mjs';
 
 const BLOCKED = 'Six cats is the most at once — hide one first.';
@@ -32,8 +32,12 @@ export function mount(root, app, route) {
     update(what) {
       if (leaving) return;
       if (what === 'cats') {
+        // Still here: change the page in place, so an open confirm, the
+        // focused control and a half-picked colour stay as they are.
         const cat = app.state.cats.find(c => c.id === id) || null;
-        if (JSON.stringify(cat) !== JSON.stringify(shownCat)) { build(); return; }
+        if (view && cat && cat.source === shownCat.source) { shownCat = cat; view.setCat(cat); return; }
+        if (view || cat) build();
+        return;
       }
       view?.update(what);
     },
@@ -41,8 +45,9 @@ export function mount(root, app, route) {
   };
 }
 
-function catView(root, app, cat, startLeaving, stopLeaving) {
+function catView(root, app, first, startLeaving, stopLeaving) {
   const { state, api } = app;
+  let cat = first;
   const user = cat.source === 'user';
   let dragging = null;   // a collar colour being dragged in the picker, not saved yet
   const design = () => (dragging ? { ...cat.pixel, collar: dragging } : designOf(cat, state.settings));
@@ -50,6 +55,7 @@ function catView(root, app, cat, startLeaving, stopLeaving) {
   /* ---------- header: avatar, name, summary, status, hide/show ---------- */
   const mini = h('canvas', { class: 'avatar', 'aria-hidden': 'true' });
   fitCanvas(mini, 1);
+  const nameEl = h('h1', { class: 'cat-name' });
   const summary = h('p', { class: 'summary' });
   const status = h('span', { class: 'status' });
   const vis = h('button', { type: 'button', class: 'btn ghost small' });
@@ -69,18 +75,19 @@ function catView(root, app, cat, startLeaving, stopLeaving) {
   });
   const head = h('header', { class: 'cat-head' },
     h('div', { class: 'mini' }, mini),
-    h('div', { class: 'who' }, h('h1', { class: 'cat-name', text: cat.name }), summary),
+    h('div', { class: 'who' }, nameEl, summary),
     h('div', { class: 'head-side' }, h('div', { class: 'head-row' }, status, vis), blocked));
 
   /* ---------- pixel version ---------- */
-  const player = posePlayer(app, design, { label: `${cat.name} in pixel art` });
+  const player = posePlayer(app, design);
+  const playerCanvas = player.el.querySelector('canvas');
   const pixelBox = h('section', { class: 'box pixel-box', 'aria-labelledby': 'pixel-h' },
     h('h2', { class: 'lbl', id: 'pixel-h', text: 'PIXEL VERSION' }), player.el);
 
-  let collar = null, reset = null;
+  let collar = null, reset = null, note = null;
   if (user) {
-    pixelBox.append(
-      h('p', { class: 'note', text: cat.photos ? 'Shown in Pixel look.' : 'Shown in Pixel look, and in Photo look until the cat has photos.' }),
+    note = h('p', { class: 'note' });
+    pixelBox.append(note,
       h('div', { class: 'actions' }, h('a', { class: 'btn ghost', href: `#/add?edit=${cat.id}`, text: 'EDIT PIXEL DESIGN' })));
   } else {
     collar = swatches('collar', Object.entries(COLLARS).map(([k, c]) => [c, c, `${cap(k)} collar`]), (value, done) => {
@@ -101,35 +108,45 @@ function catView(root, app, cat, startLeaving, stopLeaving) {
   const photoBox = h('section', { class: 'box photo-box', 'aria-labelledby': 'photo-h' });
   const photosLink = (more) => h('div', { class: 'actions' },
     h('a', { class: more ? 'btn ghost' : 'btn', href: `#/add?photos=${cat.id}`, text: more ? 'ADD MORE PHOTOS WITH AI' : 'ADD PHOTOS WITH AI' }));
-  if (cat.photos) {
-    const n = Object.keys(cat.photos.poses).length;
-    photoBox.append(
-      h('h2', { class: 'lbl', id: 'photo-h', text: `PHOTO VERSION · ${n} ${n === 1 ? 'pose' : 'poses'}` }),
-      h('ul', { class: 'tiles', 'aria-label': 'What each pose shows in Photo look' }, poseTiles(cat.photos).map(t => tile(cat, t))),
-      h('p', { class: 'note', text: 'A pose without its own photo borrows one (dashed). Gold border and ▶: a filmed loop.' }));
-    if (user) photoBox.append(photosLink(true));
-  } else {
-    photoBox.append(
-      h('h2', { class: 'lbl', id: 'photo-h', text: 'PHOTO VERSION' }),
-      h('p', { class: 'empty', text: 'No photos yet: this cat stays pixel art in the Photo look.' }));
-    if (user) {
-      photoBox.append(h('p', { class: 'note', text: 'An AI assistant can cut your photos out and set the poses up.' }), photosLink(false));
+  let photosKey = null;   // what the photo box shows now
+  function fillPhotos() {
+    const key = JSON.stringify([cat.photos, cat.rev, cat.baseUrl]);
+    if (key === photosKey) return;
+    photosKey = key;
+    const focused = photoBox.contains(document.activeElement);
+    photoBox.replaceChildren();
+    if (cat.photos) {
+      const n = Object.keys(cat.photos.poses).length;
+      photoBox.append(
+        h('h2', { class: 'lbl', id: 'photo-h', text: `PHOTO VERSION · ${n} ${n === 1 ? 'pose' : 'poses'}` }),
+        h('ul', { class: 'tiles', 'aria-label': 'What each pose shows in Photo look' }, poseTiles(cat.photos).map(t => tile(cat, t))),
+        h('p', { class: 'note', text: 'A pose without its own photo borrows one (dashed). Gold border and ▶: a filmed loop.' }));
+      if (user) photoBox.append(photosLink(true));
+    } else {
+      photoBox.append(
+        h('h2', { class: 'lbl', id: 'photo-h', text: 'PHOTO VERSION' }),
+        h('p', { class: 'empty', text: 'No photos yet: this cat stays pixel art in the Photo look.' }));
+      if (user) {
+        photoBox.append(h('p', { class: 'note', text: 'An AI assistant can cut your photos out and set the poses up.' }), photosLink(false));
+      }
     }
+    if (focused) photoBox.querySelector('a')?.focus();
   }
 
   /* ---------- a user cat's folder: open, remove ---------- */
-  let foot = null;
+  let foot = null, path = null, question = null;
   if (user) {
     const open = h('button', { type: 'button', class: 'btn ghost small', text: 'OPEN FOLDER' });
     open.addEventListener('click', () => api.openFolder(cat.id).catch(err => { console.error(err); app.say("Couldn't open that folder."); }));
     const ask = h('button', { type: 'button', class: 'btn ghost small warn-text', text: 'REMOVE' });
-    const bar = h('div', { class: 'cat-foot' }, open, h('code', { class: 'path', text: cat.dir }), ask);
+    path = h('code', { class: 'path' });
+    const bar = h('div', { class: 'cat-foot' }, open, path, ask);
 
     const err = h('p', { class: 'err', role: 'alert' });
     const yes = h('button', { type: 'button', class: 'btn danger small', text: 'REMOVE' });
     const no = h('button', { type: 'button', class: 'btn ghost small', text: 'KEEP' });
-    const confirmBox = h('div', { class: 'confirm', role: 'group', 'aria-labelledby': 'rm-q' },
-      h('p', { id: 'rm-q' }, `Remove ${cat.name}? This deletes the cat's folder.`), yes, no, err);
+    question = h('p', { id: 'rm-q' });
+    const confirmBox = h('div', { class: 'confirm', role: 'group', 'aria-labelledby': 'rm-q' }, question, yes, no, err);
     const back = () => { foot.replaceChildren(bar); ask.focus(); };
     ask.addEventListener('click', () => { err.textContent = ''; foot.replaceChildren(confirmBox); no.focus(); });
     no.addEventListener('click', back);
@@ -137,14 +154,15 @@ function catView(root, app, cat, startLeaving, stopLeaving) {
     yes.addEventListener('click', async () => {
       yes.disabled = no.disabled = true;
       startLeaving();
+      const { name } = cat;
       try {
         app.setCats(await api.removeCat(cat.id));
-        app.say(`Removed ${cat.name}.`);
+        app.say(`Removed ${name}.`);
         location.hash = '#/cats';
       } catch (e) {
         console.error(e);
         stopLeaving();
-        err.textContent = `Couldn't remove ${cat.name}: ${errorText(e)}`;
+        err.textContent = `Couldn't remove ${name}: ${errorText(e)}`;
         yes.disabled = no.disabled = false;
       }
     });
@@ -155,14 +173,22 @@ function catView(root, app, cat, startLeaving, stopLeaving) {
     head, h('div', { class: 'cat-cols' }, pixelBox, photoBox), foot));
 
   /* ---------- keeping it current ---------- */
+  const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+  // Her name, folder and photos: set at the start and whenever her folder is read again.
+  function showCat() {
+    setText(nameEl, cat.name);
+    playerCanvas.setAttribute('aria-label', `${cat.name} in pixel art`);
+    if (path) setText(path, cat.dir);
+    if (question) setText(question, `Remove ${cat.name}? This deletes the cat's folder.`);
+    fillPhotos();
+  }
   function redraw() {
     renderDesignPreview(mini, design(), 'sit', 0);
     player.redraw();
   }
   function refreshStatus() {
     const view = { settings: state.settings, cats: state.cats, status: state.status, screens: state.displays.length };
-    const line = statusLine(view, cat.id);
-    if (status.textContent !== line) status.textContent = line;
+    setText(status, statusLine(view, cat.id));
   }
   function refresh() {
     const s = state.settings;
@@ -171,11 +197,13 @@ function catView(root, app, cat, startLeaving, stopLeaving) {
     vis.className = shown ? 'btn ghost small' : 'btn small';
     vis.setAttribute('aria-label', shown ? `Hide ${cat.name} from the desktop` : `Show ${cat.name} on the desktop`);
     const wears = designOf(cat, s).collar;
-    summary.textContent = catSummary(cat, wears);
-    if (collar) { collar.set(wears); reset.disabled = !s.cats?.[cat.id]?.collar; }
+    setText(summary, catSummary(cat, wears));
+    if (note) setText(note, pixelNote(!!cat.photos, s.look));
+    if (collar && !dragging) { collar.set(wears); reset.disabled = !s.cats?.[cat.id]?.collar; }
     refreshStatus();
     redraw();
   }
+  showCat();
   refresh();
 
   return {
@@ -183,6 +211,8 @@ function catView(root, app, cat, startLeaving, stopLeaving) {
       if (what === 'status' || what === 'displays') refreshStatus();
       else refresh();
     },
+    // The same cat, read again (her name, design or photos may differ).
+    setCat(next) { cat = next; showCat(); refresh(); },
     destroy() { player.stop(); clearTimeout(blockTimer); },
   };
 }

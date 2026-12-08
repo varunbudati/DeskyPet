@@ -8,7 +8,10 @@
      broken folder are added. Saving, editing and removing cats change the stub's list the way main does
      (cats:changed goes out before the call answers); buildPrompt and pickFolder answer like main.
      ?full adds cats until six are out, to try turning on a seventh. ?screens=1 pretends there is one display. ?clean leaves out the HTML-looking name and the broken folder (for screenshots).
-     window.stub = { cats, problems, changed() } lets a script change the list. -->
+     window.stub = { cats, problems, changed(), user(), tray(patch), quiet, settings } lets a script change the list or the settings;
+     window.calls[<petApp method>] lists the arguments of every call made to the stub.
+     ?check=<name> runs one of the checks in tools/app-checks.mjs and writes CHECK <name>: PASS|FAIL (bash tools/run-app-checks.sh runs them all);
+     ?shot=<name> sets up one of its screenshot states. -->
 <script type="module">
   import { normalizeCat, slugify, RESERVED_IDS } from '../src/renderer/logic/catdef.mjs';
   import { normalizeSettings, isShown } from '../src/renderer/logic/settings.mjs';
@@ -36,8 +39,8 @@
   const subs = { settings: [], cats: [], status: [] };
   const kitDir = 'C:\\Users\\you\\AppData\\Roaming\\DesktopPet\\kit';
   const list = () => structuredClone({ cats, problems });   // fresh copies, as over IPC
-  // Like main: cats:changed goes out before the call answers.
-  const changed = () => { subs.cats.forEach(f => f(list())); return list(); };
+  // Like main: cats:changed goes out before the call answers (unless stub.quiet pretends it got lost).
+  const changed = () => { if (!window.stub.quiet) subs.cats.forEach(f => f(list())); return list(); };
   const ipcError = (ch, msg) => new Error(`Error invoking remote method '${ch}': Error: ${msg}`);
   // catstore's uniqueUserId, without the folder check.
   const freeId = name => {
@@ -51,8 +54,15 @@
     if (i < 0) throw ipcError(ch, `no such user cat: ${id}`);
     return i;
   };
-  window.stub = { cats, problems, changed };
-  window.patches = [];
+  window.stub = {
+    cats, problems, changed, user, quiet: false,
+    get settings() { return settings; },
+    // A settings change made outside the window (the tray): main saves it and tells everyone.
+    tray(patch) {
+      settings = normalizeSettings({ ...settings, ...patch, cats: { ...settings.cats, ...(patch.cats || {}) } });
+      subs.settings.forEach(f => f(settings));
+    },
+  };
   window.petApp = {
     getCats: async () => list(),
     reloadCats: async () => changed(),
@@ -99,18 +109,20 @@
     },
     pickFolder: async () => 'C:\\Users\\you\\Pictures\\My Cat Photos',
     getSettings: async () => settings,
-    // Like main: a patch's cats replace whole entries.
-    setSettings: async patch => {
-      window.patches.push(patch);
-      settings = normalizeSettings({ ...settings, ...patch, cats: { ...settings.cats, ...(patch.cats || {}) } });
-      subs.settings.forEach(f => f(settings));
-      return settings;
-    },
+    // Like main: a patch's cats replace whole entries; everyone hears the result before the call answers.
+    setSettings: async patch => { window.stub.tray(patch); return settings; },
     displays: async () => displays,
     onChange: f => subs.settings.push(f),
     onCats: f => subs.cats.push(f),
     onStatus: f => subs.status.push(f),
   };
+  // Note every call (a check can then tell that something was NOT asked of main).
+  window.calls = {};
+  for (const [k, f] of Object.entries(window.petApp)) {
+    window.petApp[k] = (...args) => { (window.calls[k] ||= []).push(args); return f(...args); };
+  }
+  const checks = q.has('check') || q.has('shot') ? await import('./app-checks.mjs') : null;
+  checks?.setup(q.get('check') ?? q.get('shot'));
 
   // Pretend main reports what the cats out on the desktop are doing, once a second.
   const STATES = ['sleep', 'walk', 'pet', 'sit', 'climb', 'held'];
@@ -124,9 +136,12 @@
   const html = await (await fetch('../src/renderer/app/index.html')).text();
   const doc = new DOMParser().parseFromString(html, 'text/html');
   document.body.replaceChildren(...[...doc.body.children].filter(n => n.tagName !== 'SCRIPT'));
-  await import('../src/renderer/app/app.mjs');
+  try { await import('../src/renderer/app/app.mjs'); }
+  catch (err) { checks?.fail(q.get('check'), `the app did not load: ${err?.message ?? err}`); throw err; }
   report();
   setInterval(report, 1000);
+  if (q.has('check')) await checks.run(q.get('check'));
+  if (q.has('shot')) await checks.shot(q.get('shot'));
 </script>
 </body>
 </html>

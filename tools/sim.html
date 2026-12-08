@@ -26,7 +26,7 @@
 <div id="stage"></div>
 <script type="module">
   import { createBrain } from '../src/renderer/logic/brain.mjs';
-  import { normalizeCat } from '../src/renderer/logic/catdef.mjs';
+  import { normalizeCat, pairKey } from '../src/renderer/logic/catdef.mjs';
   const q = new URLSearchParams(location.search);
   const W = innerWidth, H = innerHeight;
   const AW = Math.round(W * 0.45), AH = Math.round(H * 0.78);
@@ -71,6 +71,15 @@
     const c = levels.cuddle;
     if (c) pairs[key] = { url: new URL(c.file, catsBase).href, h: c.h, facing: c.facing };
   }
+  // two-pairs: Molly and Ciggy again under other ids (same photos), each pair with its own combined picture.
+  if (q.get('scenario') === 'two-pairs') {
+    for (const id of ['ciggy', 'molly']) {
+      const o = cats.find(c => c.id === id);
+      cats.push({ ...o, id: id + '2', name: o.name + ' 2' });
+    }
+    const base = pairs[pairKey('ciggy', 'molly')];
+    if (base) pairs[pairKey('ciggy2', 'molly2')] = { ...base };
+  }
   const brain = createBrain({ cats });
   const settings = { look: q.get('look') || 'pixel', size: q.get('size') || 'M', activity: q.get('activity') || 'playful' };
   brain.setSettings(settings);
@@ -105,14 +114,18 @@
 
   // ---- scripted checks; result goes to #result ----
   const report = (name, ok, detail) => { document.getElementById('result').textContent = `SCENARIO ${name}: ${ok ? 'PASS' : 'FAIL'} ${detail}`; };
-  // Put every cat to sleep in place, but only once none is airborne. A cat caught mid-jump or mid-fall has
-  // surface 'air'; overwriting her state leaves her falling, landing and walking off (and on the way a still
-  // roaming cat can cuddle a frozen one, which also rewrites its state). One synchronous check, then freeze
-  // all cats at once, so nothing else gets a tick in between; `then` runs in the same breath.
-  const freeze = then => {
+  // Put every cat to sleep in place, once none is airborne. A cat caught mid-jump or mid-fall has surface 'air';
+  // overwriting her state would leave her falling, landing and walking off, and a roaming cat could cuddle a
+  // frozen one (which rewrites its state too). So wait until all are grounded, then freeze them all in one
+  // synchronous step so nothing ticks in between; `then` runs in the same breath. Gives up after about 10 s.
+  const freeze = (name, then) => {
     const grounded = () => [...brain.cats.values()].every(c => c.surface.type !== 'air' && !['jump', 'fall', 'climb', 'held'].includes(c.state));
+    const giveUp = performance.now() + 10000;
     const go = () => {
-      if (!grounded()) return setTimeout(go, 20);
+      if (!grounded()) {
+        if (performance.now() > giveUp) return report(name, false, 'cats never grounded');
+        return setTimeout(go, 20);
+      }
       for (const c of brain.cats.values()) Object.assign(c, { state: 'sleep', dur: 600, t0: performance.now() / 1000, data: {} });
       then?.();
     };
@@ -131,13 +144,13 @@
   };
   const scenarios = {
     'hover-hold'() {
-      freeze(() => setTimeout(() => {
+      freeze('hover-hold', () => setTimeout(() => {
         cursorCb(opaquePoint('molly'));                  // cursor arrives over Molly, then stays still
         setTimeout(() => report('hover-hold', simCT === false, `click-through after 2.5 s still over the cat: ${simCT ? 'on' : 'off'}`), 2500);
       }, 600));
     },
     'lost-mouseup'() {
-      freeze(() => setTimeout(() => {
+      freeze('lost-mouseup', () => setTimeout(() => {
         const p = opaquePoint('molly');
         cursorCb(p);
         dispatchEvent(new MouseEvent('mousedown', { clientX: p.x, clientY: p.y, button: 0, buttons: 1 }));
@@ -167,7 +180,7 @@
       const seen = { loaf: new Set(), bellyroll: new Set(), ciggy: new Set() };
       const sample = state => seen[state].add(globalThis.__petOverlay.sprites.get('molly').file);
       // Everyone settles asleep first, so no cat is mid-air and no free cat (Pumpkin) cuddles the held ones.
-      freeze(() => {
+      freeze('photo-loop', () => {
       hold('loaf'); hold('loaf', 'ciggy');
       [300, 700, 1100, 1500].forEach(ms => setTimeout(() => { sample('loaf'); seen.ciggy.add(globalThis.__petOverlay.sprites.get('ciggy').file); }, ms));
       setTimeout(() => {
@@ -184,7 +197,7 @@
     },
     // Needs ?look=photo. Pumpkin has no photos: she is a pixel canvas while Molly is a photo img.
     'pixel-fallback'() {
-      freeze(() => setTimeout(() => {
+      freeze('pixel-fallback', () => setTimeout(() => {
         const sp = globalThis.__petOverlay.sprites;
         const p = sp.get('pumpkin'), m = sp.get('molly');
         const ok = !!p && !!m && p.el instanceof HTMLCanvasElement && !p.img && m.img instanceof HTMLImageElement;
@@ -193,7 +206,7 @@
     },
     // Needs ?look=photo. Molly's photo fails after loading: she falls back to a visible pixel canvas, Ciggy stays a photo.
     'photo-broken'() {
-      freeze(() => setTimeout(() => {
+      freeze('photo-broken', () => setTimeout(() => {
         const sp = globalThis.__petOverlay.sprites;
         const before = sp.get('molly')?.img instanceof HTMLImageElement;
         sp.get('molly').img.dispatchEvent(new Event('error'));
@@ -206,30 +219,87 @@
     },
     // Needs ?look=photo. Molly and Ciggy cuddle as partners: the combined sprite shows, theirs hide, Pumpkin stays.
     'pair-cuddle'() {
-      freeze(() => {                                         // settle first, then pair up
-      const mo = brain.cats.get('molly'), ci = brain.cats.get('ciggy'), pu = brain.cats.get('pumpkin');
+      freeze('pair-cuddle', () => {                          // settle first, then pair up (the freeze already put Pumpkin to sleep)
+      const mo = brain.cats.get('molly'), ci = brain.cats.get('ciggy');
       const t0 = performance.now() / 1000;
       Object.assign(mo, { state: 'cuddle', dur: 600, t0, data: { partner: 'ciggy' } });
       Object.assign(ci, { state: 'cuddle', dur: 600, t0, data: { partner: 'molly' } });
-      Object.assign(pu, { state: 'sleep', dur: 600, t0, data: {} });
       Object.assign(ci, { x: mo.x + 30, y: mo.y, surface: mo.surface });
       setTimeout(() => {
-        const sp = globalThis.__petOverlay.sprites;
-        const shown = id => sp.get(id) && sp.get(id).el.style.display !== 'none';
-        const combined = [...document.querySelectorAll('.sprite.photo')].filter(e => ![...sp.values()].some(s => s.el === e) && e.style.display !== 'none').length;
-        const ok = combined === 1 && !shown('molly') && !shown('ciggy') && shown('pumpkin');
-        report('pair-cuddle', ok, `combined=${combined} molly=${shown('molly')} ciggy=${shown('ciggy')} pumpkin=${shown('pumpkin')} states=${mo.state}/${ci.state}`);
+        const o = globalThis.__petOverlay, sp = o.sprites;
+        const present = ['molly', 'ciggy', 'pumpkin'].every(id => sp.has(id));
+        const shown = id => !!sp.get(id) && sp.get(id).el.style.display !== 'none';
+        const combined = [...o.cuddleSprites.values()].filter(s => s.el.style.display !== 'none');
+        const loaded = combined.length > 0 && combined.every(s => s.img.naturalWidth > 0 && s.img.naturalHeight > 0);
+        const ok = present && combined.length === 1 && loaded && !shown('molly') && !shown('ciggy') && shown('pumpkin');
+        report('pair-cuddle', ok, `sprites=${present} combined=${combined.length} loaded=${loaded} molly=${shown('molly')} ciggy=${shown('ciggy')} pumpkin=${shown('pumpkin')} states=${mo.state}/${ci.state}`);
       }, 1200);
       });
     },
+    // Needs ?look=photo. Two cuddling pairs at once (Molly+Ciggy and their copies): each gets its own combined sprite.
+    'two-pairs'() {
+      freeze('two-pairs', () => {
+      const t0 = performance.now() / 1000;
+      const put = (a, b, x) => {
+        const ca = brain.cats.get(a), cb = brain.cats.get(b);
+        Object.assign(ca, { state: 'cuddle', dur: 600, t0, data: { partner: b }, x });
+        Object.assign(cb, { state: 'cuddle', dur: 600, t0, data: { partner: a }, x: x + 30, y: ca.y, surface: ca.surface });
+      };
+      put('molly', 'ciggy', 250); put('molly2', 'ciggy2', 650);
+      setTimeout(() => {
+        const o = globalThis.__petOverlay, sp = o.sprites;
+        const ids = ['molly', 'ciggy', 'molly2', 'ciggy2', 'pumpkin'];
+        const present = ids.every(id => sp.has(id));
+        const shown = id => !!sp.get(id) && sp.get(id).el.style.display !== 'none';
+        const combined = [...o.cuddleSprites.values()].filter(s => s.el.style.display !== 'none');
+        const loaded = combined.length > 0 && combined.every(s => s.img.naturalWidth > 0);
+        const ok = present && combined.length === 2 && loaded && !ids.slice(0, 4).some(shown) && shown('pumpkin');
+        report('two-pairs', ok, `sprites=${present} combined=${combined.length} loaded=${loaded} singles shown=${ids.slice(0, 4).filter(shown)}`);
+      }, 1200);
+      });
+    },
+    // Needs ?look=photo. One missing frame of an animated pose is skipped; only when every frame fails is Molly drawn as pixel.
+    'frame-missing'() {
+      freeze('frame-missing', () => {
+        const mo = brain.cats.get('molly');
+        Object.assign(mo, { state: 'bellyroll', dur: 600, t0: performance.now() / 1000, data: {} });
+        const sp = globalThis.__petOverlay.sprites;
+        setTimeout(() => {
+          const s = sp.get('molly');
+          const frames = s?.frames;
+          if (!s || !(s.img instanceof HTMLImageElement) || !frames || frames.length < 2) return report('frame-missing', false, `no animated pose: frames=${frames?.length}`);
+          const lost = s.file;
+          s.img.dispatchEvent(new Event('error'));            // that one frame is missing
+          const seen = new Set();
+          const iv = setInterval(() => seen.add(sp.get('molly').file), 40);
+          setTimeout(() => {
+            clearInterval(iv);
+            const m = sp.get('molly');
+            const stillPhoto = m.img instanceof HTMLImageElement;
+            // now every frame fails: she is drawn as pixel
+            let n = 0;
+            const kill = setInterval(() => {
+              const c = sp.get('molly');
+              if (c?.img) c.img.dispatchEvent(new Event('error'));
+              if (!c?.img || ++n > 60) {
+                clearInterval(kill);
+                const f = sp.get('molly');
+                const ok = stillPhoto && !seen.has(lost) && seen.size >= 1 && f.el instanceof HTMLCanvasElement;
+                report('frame-missing', ok, `stillPhotoAfterOne=${stillPhoto} lostFrameShown=${seen.has(lost)} framesSeen=${seen.size} pixelAfterAll=${f.el instanceof HTMLCanvasElement}`);
+              }
+            }, 40);
+          }, 1200);
+        }, 600);
+      });
+    },
     roam() {
-      const seen = { molly: new Set(), ciggy: new Set(), pumpkin: new Set() };
-      const iv = setInterval(() => { for (const c of brain.cats.values()) if (c.surface.type === 'floor') seen[c.id].add(c.surface.id); }, 100);
+      const seen = { molly: new Set(), ciggy: new Set() };
+      const iv = setInterval(() => { for (const c of brain.cats.values()) if (c.surface.type === 'floor') seen[c.id]?.add(c.surface.id); }, 100);
       setTimeout(() => {
         clearInterval(iv);
-        const both = [...seen.molly, ...seen.ciggy, ...seen.pumpkin];
-        report('roam', both.includes(1) && both.includes(2), `molly floors=${[...seen.molly]} ciggy floors=${[...seen.ciggy]}`);
-      }, 110000);
+        const both = s => s.has(1) && s.has(2);   // each starter must reach both displays on her own
+        report('roam', both(seen.molly) && both(seen.ciggy), `molly floors=${[...seen.molly]} ciggy floors=${[...seen.ciggy]}`);
+      }, 240000);   // virtual time in headless Chrome: each starter needs to reach both displays
     },
   };
   if (q.get('scenario')) setTimeout(() => scenarios[q.get('scenario')](), 1500);

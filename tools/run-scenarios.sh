@@ -1,10 +1,23 @@
 #!/usr/bin/env bash
-# Runs the simulator's scripted checks in headless Chrome. Needs: python -m http.server 8765 from the repo root.
+# Runs the simulator's scripted checks in headless Chrome, one after another (parallel runs interfere).
+# Serves the repo over http itself unless something already answers on port 8765, and stops only a server it started.
+cd "$(dirname "$0")/.." || exit 2
+PORT="${PORT:-8765}"
 CHROME="${CHROME:-/c/Program Files/Google/Chrome/Application/chrome.exe}"
+
+SERVER_PID=""
+if ! curl -s -o /dev/null http://127.0.0.1:$PORT/; then
+  python -m http.server $PORT >/dev/null 2>&1 &
+  SERVER_PID=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null http://127.0.0.1:$PORT/ && break; sleep 0.5; done
+fi
+cleanup() { [[ -n "$SERVER_PID" ]] && kill "$SERVER_PID" 2>/dev/null; return 0; }
+trap cleanup EXIT
+
 status=0
-for spec in "hover-hold 8000" "lost-mouseup 8000" "pin-click 8000" "photo-loop 9000 &look=photo" "pixel-fallback 8000 &look=photo" "photo-broken 8000 &look=photo" "pair-cuddle 8000 &look=photo" "roam 120000"; do
+for spec in "hover-hold 8000" "lost-mouseup 8000" "pin-click 8000" "photo-loop 9000 &look=photo" "pixel-fallback 8000 &look=photo" "photo-broken 8000 &look=photo" "frame-missing 9000 &look=photo" "pair-cuddle 8000 &look=photo" "two-pairs 8000 &look=photo" "roam 250000"; do
   set -- $spec
-  line=$("$CHROME" --headless=new --disable-gpu --window-size=1600,900 --virtual-time-budget=$2 --dump-dom "http://127.0.0.1:8765/tools/sim.html?scenario=$1&activity=playful$3" 2>/dev/null | grep -oE 'SCENARIO [a-z-]+: (PASS|FAIL)[^<]*')
+  line=$("$CHROME" --headless=new --disable-gpu --window-size=1600,900 --virtual-time-budget=$2 --dump-dom "http://127.0.0.1:$PORT/tools/sim.html?scenario=$1&activity=playful$3" 2>/dev/null | grep -oE 'SCENARIO [a-z0-9-]+: (PASS|FAIL)[^<]*')
   echo "${line:-SCENARIO $1: NO RESULT}"
   [[ "$line" == *PASS* ]] || status=1
 done

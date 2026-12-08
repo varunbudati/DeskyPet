@@ -26,7 +26,7 @@ const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 // Drop poses (and the states pointing at them) whose files are not on disk.
 function dropMissingPoses(cat, folder, errors) {
   if (!cat.photos) return;
-  const poses = {};
+  const poses = Object.create(null);
   for (const [name, p] of Object.entries(cat.photos.poses)) {
     const files = [p.file, ...(p.frames || [])];
     const missing = files.find(f => !isFile(path.join(folder, f)));
@@ -34,7 +34,7 @@ function dropMissingPoses(cat, folder, errors) {
     else poses[name] = p;
   }
   if (Object.keys(poses).length === 0) { cat.photos = null; return; }
-  const states = {};
+  const states = Object.create(null);
   for (const [s, pose] of Object.entries(cat.photos.states)) if (poses[pose]) states[s] = pose;
   cat.photos = { poses, states };
 }
@@ -58,15 +58,22 @@ function revision(folder, files) {
 
 const photoFiles = cat => (cat.photos ? Object.values(cat.photos.poses).flatMap(p => [p.file, ...(p.frames || [])]) : []);
 
-function loadPairs(root) {
+// The pair sprites of the starter root. A pairs.json that cannot be read, or an
+// entry that is unsafe or invalid, is reported in `problems` (and skipped).
+function loadPairs(root, problems) {
   const out = {};
   const file = path.join(root.dir, 'pairs.json');
   if (!isFile(file)) return out;
+  const problem = msg => problems.push({ id: 'pairs.json', dir: root.dir, errors: [msg] });
   let raw;
-  try { raw = readJson(file); } catch { return out; }
-  for (const [key, entry] of Object.entries(raw || {})) {
-    const cuddle = entry && entry.cuddle;
-    if (!cuddle || !isSafeRelPath(cuddle.file) || !(Number.isFinite(cuddle.h) && cuddle.h > 0)) continue;
+  try { raw = readJson(file); } catch (e) { problem(`cannot read pairs.json: ${e.message}`); return out; }
+  if (!isObj(raw)) { problem('pairs.json must hold a JSON object'); return out; }
+  for (const [key, entry] of Object.entries(raw)) {
+    const cuddle = isObj(entry) ? entry.cuddle : null;
+    if (!isObj(cuddle) || !isSafeRelPath(cuddle.file) || !(Number.isFinite(cuddle.h) && cuddle.h > 0)) {
+      problem(`pair ${key}: needs a cuddle with a safe file path and a height above 0`);
+      continue;
+    }
     out[key] = { url: root.urlBase + cuddle.file, h: cuddle.h, facing: [-1, 0, 1].includes(cuddle.facing) ? cuddle.facing : 0 };
     const rev = revision(root.dir, [cuddle.file]);
     if (rev) out[key].rev = rev;
@@ -79,7 +86,7 @@ export function loadCats(roots) {
   const problems = [];
   let pairs = {};
   for (const root of roots) {
-    if (root.source === 'starter') pairs = { ...pairs, ...loadPairs(root) };
+    if (root.source === 'starter') pairs = { ...pairs, ...loadPairs(root, problems) };
     if (!isDir(root.dir)) continue;
     for (const ent of fs.readdirSync(root.dir, { withFileTypes: true })) {
       if (!ent.isDirectory()) continue;
@@ -129,8 +136,12 @@ export function saveUserCat(userRoot, { name, pixel, traits }, existingIds = [])
   fs.mkdirSync(userRoot, { recursive: true });
   const id = uniqueUserId(userRoot, name, existingIds);
   r.cat.id = id;
-  fs.mkdirSync(path.join(userRoot, id));
-  writeAtomic(path.join(userRoot, id, 'cat.json'), serialize(r.cat));
+  const dir = path.join(userRoot, id);
+  fs.mkdirSync(dir);
+  try { writeAtomic(path.join(dir, 'cat.json'), serialize(r.cat)); } catch (e) {
+    fs.rmSync(dir, { recursive: true, force: true }); // do not leave an empty folder that burns the id
+    throw e;
+  }
   return { id };
 }
 
@@ -150,6 +161,9 @@ export function promptCatDir(userRoot, { name, id }, cats) {
 // spaces are wrapped in double quotes.
 export function buildPrompt({ name, photosDir, catDir, guidePath }) {
   const q = p => (/\s/.test(p) ? `"${p}"` : p);
+  // A name with a newline or other control character could add lines to the prompt.
+  name = String(name ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ').trim();
+  if (!name) throw new Error('a name is needed');
   return `Add my cat to DesktopPet. My cat is called ${name}, and the photos and videos are in ${q(photosDir)}. ` +
     `Follow the guide at ${q(guidePath)}: pick the clearest photo for each pose, cut them out, turn any good videos into loops, ` +
     `write the cat's profile into ${q(catDir)}, and show me the preview before finishing.`;

@@ -10,12 +10,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const local = path.join(here, 'catdef.mjs');
-const { normalizeCat, slugify, RESERVED_IDS } = await import(
+const { normalizeCat, slugify, isSafeRelPath, RESERVED_IDS } = await import(
   pathToFileURL(fs.existsSync(local) ? local : path.join(here, '..', 'src', 'renderer', 'logic', 'catdef.mjs')).href);
 
 const BRAIN_STATES = ['walk', 'stand', 'sit', 'pet', 'loaf', 'sleep', 'jump', 'fall', 'climb', 'held', 'cuddle', 'stretch', 'bat', 'bellyroll'];
 const KNOWN_KEYS = ['schemaVersion', 'id', 'name', 'pixel', 'traits', 'photos'];
 const isFile = p => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+// Is the real path `file` inside the real folder `dir`? (Windows paths ignore case.)
+const fold = p => (process.platform === 'win32' ? p.toLowerCase() : p);
+const inside = (dir, file) => fold(file).startsWith(fold(dir) + path.sep);
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // { errors, warnings, summary } for one cat folder. summary is null when the folder is too broken to count.
@@ -61,11 +64,18 @@ export function validateCatDir(dir) {
   else if (!isObj(photos) || !isObj(photos.poses)) errors.push('photos must be an object with a "poses" object');
   else {
     if (Object.keys(photos.poses).length === 0) errors.push('photos.poses is empty: add at least one pose, or remove "photos"');
-    const missing = rel => typeof rel === 'string' && !isFile(path.join(abs, rel));
+    // An unsafe path was already reported by normalizeCat: not checked again here.
+    const realAbs = fs.realpathSync(abs);
+    const check = (name, kind, rel) => {
+      if (typeof rel !== 'string' || !isSafeRelPath(rel)) return;
+      const full = path.join(abs, rel);
+      if (!isFile(full)) { errors.push(`pose ${name}: ${kind} "${rel}" does not exist in the cat folder`); return; }
+      if (!inside(realAbs, fs.realpathSync(full))) errors.push(`pose ${name}: ${kind} "${rel}" is a link to a file outside the cat folder`);
+    };
     for (const [name, p] of Object.entries(photos.poses)) {
       if (!isObj(p)) continue; // normalizeCat already reported it
-      if (missing(p.file)) errors.push(`pose ${name}: file "${p.file}" does not exist in the cat folder`);
-      if (Array.isArray(p.frames)) for (const f of p.frames) if (missing(f)) errors.push(`pose ${name}: frame "${f}" does not exist in the cat folder`);
+      check(name, 'file', p.file);
+      if (Array.isArray(p.frames)) for (const f of p.frames) check(name, 'frame', f);
     }
     if (isObj(photos.states)) {
       for (const [state, pose] of Object.entries(photos.states)) {
@@ -87,14 +97,26 @@ function main() {
   const dir = process.argv[2];
   if (!dir) {
     console.error('Usage: node validate_cat.mjs <cat folder>');
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   const { id, errors, warnings, summary } = validateCatDir(dir);
   for (const e of errors) console.log(`ERROR ${e}`);
   for (const w of warnings) console.log(`WARN  ${w}`);
   if (errors.length) console.log(`FAILED ${id}: ${errors.length} problem${errors.length === 1 ? '' : 's'}`);
   else console.log(`OK ${id}: ${summary.poses} poses, ${summary.states} states`);
-  process.exit(errors.length ? 1 : 0);
+  process.exitCode = errors.length ? 1 : 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+// Run main() only when this file is the script node was started with (not when
+// a test imports it). Real paths, and on Windows without regard to case, so a
+// differently written path to the same file still counts.
+function isMain() {
+  if (!process.argv[1]) return false;
+  try {
+    const a = fs.realpathSync(path.resolve(process.argv[1]));
+    const b = fs.realpathSync(fileURLToPath(import.meta.url));
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  } catch { return false; }
+}
+if (isMain()) main();

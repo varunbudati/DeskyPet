@@ -15,6 +15,7 @@ and dashes, at most 24 characters). If it has no cat.json yet, one is created
 """
 import argparse
 import json
+import os
 import re
 from pathlib import Path
 
@@ -22,6 +23,13 @@ from PIL import Image, ImageOps
 
 STATES = {"walk", "stand", "sit", "pet", "loaf", "sleep", "jump", "fall", "climb", "held", "cuddle", "stretch", "bat", "bellyroll"}
 RESERVED_IDS = {"molly", "ciggy"}
+# The same bounds the app uses (POSE_HEIGHT and POSE_FPS in src/renderer/logic/catdef.mjs).
+HEIGHT_RANGE = (16, 600)
+FPS_RANGE = (0.1, 60)
+
+
+# Mirrors FORBIDDEN_NAMES in src/renderer/logic/catdef.mjs.
+RESERVED_POSE_NAMES = {"__proto__", "constructor", "prototype"}
 
 
 def check_cat_dir(path: Path) -> Path:
@@ -42,6 +50,32 @@ def check_states(text: str) -> list:
     if unknown:
         raise SystemExit(f"Unknown states: {', '.join(sorted(unknown))}. Allowed: {', '.join(sorted(STATES))}")
     return states
+
+
+def check_height(height: int) -> int:
+    lo, hi = HEIGHT_RANGE
+    if not lo <= height <= hi:
+        raise SystemExit(f"--height {height} is out of range: use {lo} to {hi} (pixels on screen at size M).")
+    return height
+
+
+def remove_stale(cat_dir: Path, pose_name: str, animated: bool) -> None:
+    """A pose is one photo (photos/<pose>.png) or a loop (photos/<pose>/NN.png). When a pose
+    switches from one kind to the other, remove the old kind's files so nothing stale is left."""
+    photos = cat_dir / "photos"
+    if animated:
+        stale = photos / f"{pose_name}.png"
+        if stale.is_file():
+            stale.unlink()
+    else:
+        folder = photos / pose_name
+        if folder.is_dir():
+            for old in folder.glob("*.png"):
+                old.unlink()
+            try:
+                folder.rmdir()  # only if nothing else is in it
+            except OSError:
+                pass
 
 
 def register_pose(cat_dir: Path, name, pose_name: str, pose: dict, states: list) -> Path:
@@ -69,7 +103,11 @@ def register_pose(cat_dir: Path, name, pose_name: str, pose: dict, states: list)
     for s in states:
         photos["states"][s] = pose_name
     data["photos"] = photos
-    file.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    # Write the whole file or nothing: a temp file beside it, then an atomic replace.
+    tmp = file.with_name(file.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, file)
+    remove_stale(cat_dir, pose_name, "frames" in pose)
     return file
 
 
@@ -129,7 +167,10 @@ def main() -> None:
 
     if not re.fullmatch(r"[a-z0-9_-]{1,32}", args.pose):
         raise SystemExit("Pose names use only a-z, 0-9, - and _, at most 32 characters (they become file names).")
+    if args.pose in RESERVED_POSE_NAMES:
+        raise SystemExit(f"Pose name '{args.pose}' is reserved: choose another name.")
     states = check_states(args.states)
+    check_height(args.height)
     cat_dir = check_cat_dir(args.cat_dir)
     if not (cat_dir / "cat.json").exists() and not args.name:
         raise SystemExit(f"{cat_dir / 'cat.json'} does not exist yet: pass --name \"<the cat's name>\" to create it.")

@@ -49,6 +49,12 @@ export function isSafeRelPath(p) {
 
 // A photo pose's height on screen at size M, in pixels.
 export const POSE_HEIGHT = Object.freeze({ min: 16, max: 600 });
+// An animated pose's playback speed, frames per second (outside it, 8 is used).
+export const POSE_FPS = Object.freeze({ min: 0.1, max: 60, default: 8 });
+
+// Names that would clash with Object.prototype if used as a pose or state key.
+const FORBIDDEN_NAMES = ['__proto__', 'constructor', 'prototype'];
+const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
 function normalizePixel(raw) {
   const r = isObj(raw) ? raw : {};
@@ -85,7 +91,7 @@ function normalizePose(name, p, errors) {
       errors.push(`pose ${name}: unsafe or empty frames`);
       return null;
     }
-    pose.fps = inRange(p.fps, 0.1, 60, 8);
+    pose.fps = inRange(p.fps, POSE_FPS.min, POSE_FPS.max, POSE_FPS.default);
     pose.frames = p.frames.slice();
   }
   return pose;
@@ -93,17 +99,19 @@ function normalizePose(name, p, errors) {
 
 function normalizePhotos(raw, errors) {
   if (!isObj(raw) || !isObj(raw.poses)) return null;
-  const poses = {};
+  const poses = Object.create(null);
   for (const [name, p] of Object.entries(raw.poses)) {
-    if (!/^[A-Za-z0-9_-]{1,32}$/.test(name)) { errors.push(`pose ${name}: bad name`); continue; }
+    if (FORBIDDEN_NAMES.includes(name)) { errors.push(`pose ${name}: reserved name`); continue; }
+    if (!NAME_RE.test(name)) { errors.push(`pose ${name}: bad name`); continue; }
     const pose = normalizePose(name, p, errors);
     if (pose) poses[name] = pose;
   }
   if (Object.keys(poses).length === 0) return null;
-  const states = {};
+  const states = Object.create(null);
   if (isObj(raw.states)) {
     for (const [state, pose] of Object.entries(raw.states)) {
-      if (/^[A-Za-z0-9_-]{1,32}$/.test(state) && typeof pose === 'string' && Object.hasOwn(poses, pose)) states[state] = pose;
+      if (FORBIDDEN_NAMES.includes(state)) { errors.push(`state ${state}: reserved name`); continue; }
+      if (NAME_RE.test(state) && typeof pose === 'string' && Object.hasOwn(poses, pose)) states[state] = pose;
     }
   }
   return { poses, states };

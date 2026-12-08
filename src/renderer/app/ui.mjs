@@ -93,8 +93,9 @@ export function fitCanvas(canvas, scale) {
 // A stage that plays a pixel design's poses in turn (sit, walk, sleep, roll),
 // with a button per pose: pressing one holds that pose, pressing it again
 // goes back to playing them all. design() gives what to draw. run(false)
-// pauses it (say while its tab is hidden); the caller stops it when its page
-// goes. Returns { el, redraw(), run(on), stop() }.
+// pauses it (say while its tab is hidden): a paused player isn't drawn on a
+// resize either, and catches up when it runs again. The caller stops it when
+// its page goes. Returns { el, redraw(), run(on), stop() }.
 export const PREVIEW_POSES = [['sit', 'SIT'], ['walk', 'WALK'], ['sleep', 'SLEEP'], ['bellyroll', 'ROLL']];
 const POSE_SECONDS = 2.5;
 
@@ -126,9 +127,12 @@ export function posePlayer(app, design, { scale = 4, label = 'Preview' } = {}) {
     if (on && !off) off = app.animate(draw, 8);
     else if (!on && off) { off(); off = null; }
   };
+  // A resize (a move to a screen with other scaling) only matters to a
+  // player that is running and can be seen.
+  const onResize = () => { if (off && !document.hidden) redraw(); };
   run(true);
-  addEventListener('resize', redraw);
-  return { el, redraw, run, stop() { run(false); removeEventListener('resize', redraw); } };
+  addEventListener('resize', onResize);
+  return { el, redraw, run, stop() { run(false); removeEventListener('resize', onResize); } };
 }
 
 // The panel for a cat id that isn't loaded (removed, or a stale link).
@@ -141,7 +145,15 @@ export function gonePanel(text = "That cat isn't here any more.", back = ['#/cat
 }
 
 // A pixel cat's design with the collar colour the settings give her, if any.
+// The same cat and collar give the same object, so a caller can tell by
+// identity that nothing changed (and the renderer's style cache hits).
+const withCollar = new WeakMap();   // cat.pixel -> { collar, design }
 export function designOf(cat, settings) {
   const collar = settings?.cats?.[cat.id]?.collar;
-  return collar ? { ...cat.pixel, collar } : cat.pixel;
+  if (!collar) return cat.pixel;
+  const hit = withCollar.get(cat.pixel);
+  if (hit?.collar === collar) return hit.design;
+  const design = { ...cat.pixel, collar };
+  withCollar.set(cat.pixel, { collar, design });
+  return design;
 }

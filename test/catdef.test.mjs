@@ -30,12 +30,15 @@ test('constants', () => {
 test('a full valid cat round-trips', () => {
   const r = normalizeCat(full, { id: 'pumpkin', source: 'user' });
   assert.equal(r.ok, true);
-  assert.deepEqual(r.cat, {
+  assert.deepEqual({ ...r.cat, photos: null }, {
     id: 'pumpkin', name: 'Pumpkin', source: 'user',
     pixel: { ...full.pixel, coat: '#d9893a' },
     traits: full.traits,
-    photos: full.photos,
+    photos: null,
   });
+  // the poses and states objects have no prototype, so they are compared as plain copies
+  assert.deepEqual({ ...r.cat.photos.poses }, full.photos.poses);
+  assert.deepEqual({ ...r.cat.photos.states }, full.photos.states);
 });
 
 test('bad colours and values fall back to defaults', () => {
@@ -68,7 +71,7 @@ test('unsafe pose files are dropped with an error', () => {
     const r = normalizeCat({ name: 'A', photos: { poses: { p: { file: bad, h: 50, facing: 0 }, q: { file: 'q.png', h: 50, facing: 0 } }, states: { sit: 'p', loaf: 'q' } } }, { id: 'a', source: 'user' });
     assert.equal(r.ok, true, bad);
     assert.deepEqual(Object.keys(r.cat.photos.poses), ['q'], bad);
-    assert.deepEqual(r.cat.photos.states, { loaf: 'q' }, bad);
+    assert.deepEqual({ ...r.cat.photos.states }, { loaf: 'q' }, bad);
     assert.ok(r.errors.length >= 1, bad);
   }
 });
@@ -125,4 +128,23 @@ test('pose height: 16 to 600 px; outside that the pose is dropped with an error'
     assert.equal(r.cat.photos, null, String(h));
     assert.ok(r.errors.some(e => /pose p: bad height/.test(e) && /16 to 600/.test(e)), r.errors.join());
   }
+});
+
+test('pose and state names that clash with Object.prototype are rejected with an error', () => {
+  const sitPose = { file: 'photos/sit.png', h: 100, facing: 0 };
+  // JSON.parse gives own "__proto__" keys (an object literal would set the prototype instead).
+  const raw = JSON.parse('{"name":"P","photos":{"poses":{"sit":{"file":"photos/sit.png","h":100,"facing":0},'
+    + '"__proto__":{"file":"photos/a.png","h":100},"constructor":{"file":"photos/b.png","h":100},"prototype":{"file":"photos/c.png","h":100}},'
+    + '"states":{"sit":"sit","__proto__":"sit","constructor":"sit","prototype":"sit","walk":"constructor"}}}');
+  const r = normalizeCat(raw, { id: 'p', source: 'user' });
+  assert.ok(r.ok);
+  assert.deepEqual(Object.keys(r.cat.photos.poses), ['sit']);
+  assert.deepEqual(Object.keys(r.cat.photos.states), ['sit']);
+  for (const n of ['__proto__', 'constructor', 'prototype']) {
+    assert.ok(r.errors.includes(`pose ${n}: reserved name`), `pose ${n}`);
+    assert.ok(r.errors.includes(`state ${n}: reserved name`), `state ${n}`);
+  }
+  assert.equal(Object.getPrototypeOf(r.cat.photos.poses), null, 'poses are prototype-free');
+  assert.equal(Object.getPrototypeOf(r.cat.photos.states), null, 'states are prototype-free');
+  assert.deepEqual({ ...r.cat.photos.poses }, { sit: sitPose });
 });

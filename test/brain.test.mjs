@@ -407,3 +407,56 @@ test('a settings change without cats keeps the per-cat entries', () => {
   assert.equal(cat('b'), undefined);
   assert.deepEqual(brain.settings.cats, { b: { shown: false } });
 });
+
+test('the nearest other cat prefers one on the same surface, then the nearest overall (3 cats cuddle past a closer cat on a ledge)', () => {
+  const w = { id: 55, left: 160, top: 370, right: 980, bottom: 740 };
+  const { brain, run, cat } = manyRig([mk('a'), mk('b'), mk('c')], { activity: 'calm' });
+  brain.setWorld({ displays: [A], windows: [w] });
+  const ledge = { type: 'ledge', id: 55 };
+  const floor = { ...cat('c').surface };
+  let cuddled = false;
+  for (let i = 0; i < 600 && !cuddled; i++) {
+    if (cat('a').state !== 'walk') Object.assign(cat('a'), { state: 'sit', dur: 0.05, x: 900, y: cat('c').y, surface: { ...floor }, t0: 0 });
+    Object.assign(cat('b'), { state: 'sit', dur: 600, x: cat('a').x + 3, y: 370, surface: { ...ledge }, t0: 0 });
+    Object.assign(cat('c'), { state: 'sit', dur: 600, x: 1000, y: cat('a').y, surface: { ...floor }, t0: 0 });
+    run(2);
+    cuddled = cat('a').state === 'cuddle' && cat('a').data.partner === 'c';
+    assert.notEqual(cat('a').data.partner, 'b');
+  }
+  assert.ok(cuddled, 'a cuddles c, the cat on her own surface');
+});
+
+test('the cushion side follows the live shown order: after hide/show no two neighbours share a side', () => {
+  const w = { id: 55, left: 160, top: 370, right: 980, bottom: 740 };
+  const { brain, run } = manyRig([mk('a'), mk('b'), mk('c'), mk('d')]);
+  brain.setWorld({ displays: [A], windows: [w] });
+  brain.setSettings({ cats: { a: { shown: false } } });   // b, c, d remain; d was spawned with a stale slot 3 before
+  brain.beginPin(); brain.setCursor(550, 375); assert.ok(brain.confirmPin());
+  run(5);
+  const [b, c, d] = ['b', 'c', 'd'].map(id => brain.cats.get(id));
+  // order b,c,d -> sides +,-,+ : b and d right of c
+  assert.ok(b.x > c.x && d.x > c.x, `${b.x} ${c.x} ${d.x}`);
+  assert.equal(c.facing, 1);
+  assert.equal(b.facing, -1);
+});
+
+test('a shown patch keeps the stored collar, hiding and showing a cat', () => {
+  const { brain } = manyRig([mk('a'), mk('b')]);
+  brain.setSettings({ cats: { a: { collar: '#112233' } } });
+  brain.setSettings({ cats: { a: { ...brain.settings.cats.a, shown: false } } });   // main merges the entry and sends it whole
+  assert.deepEqual(brain.settings.cats.a, { shown: false, collar: '#112233' });
+  brain.setSettings({ cats: { a: { ...brain.settings.cats.a, shown: true } } });
+  assert.deepEqual(brain.settings.cats.a, { shown: true, collar: '#112233' });
+  assert.ok(brain.cats.get('a'));
+});
+
+test('traits are merged once per definition, not per call', () => {
+  const { brain, cat } = manyRig([mk('a', { rollChance: 1, rollSeconds: 3 })]);
+  brain.input({ type: 'pet', id: 'a' });
+  assert.equal(cat('a').dur, 3);
+  const def = cat('a').def;
+  brain.setCats([mk('a', { rollChance: 1, rollSeconds: 5 })]);
+  assert.notEqual(cat('a').def, def);
+  brain.input({ type: 'pet', id: 'a' });
+  assert.equal(cat('a').dur, 5, 'a new definition is merged afresh');
+});

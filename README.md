@@ -42,20 +42,23 @@ Up to six cats can be out at once. Open the app window, choose **Add a cat**, th
 
 ![The Add a cat page](docs/images/app-add.png)
 
-**Photo cat (with an AI assistant).** On the **Photo cat with AI** tab, choose the folder with your photos and copy the prompt it makes. Paste it into an AI coding assistant such as Claude Code, Codex or Cursor. The assistant follows the guide [docs/ADD_A_CAT.md](docs/ADD_A_CAT.md): it sets up Python, picks the best photo for each pose, cuts the cat out on your PC and writes the cat's folder. Press **Reload cats** and she appears. The installer ships the tools and the guide in its `resources\kit` folder, and when the Photo cat tab makes its prompt they are copied to `%APPDATA%\DesktopPet\kit`, where the prompt points the assistant. Your cats live in `%APPDATA%\DesktopPet\cats`. You need Python 3.10 or newer; ffmpeg only if you want animated poses from videos.
+**Photo cat (with an AI assistant).** On the **Photo cat with AI** tab, choose the folder with your photos and copy the prompt it makes. Paste it into an AI coding assistant such as Claude Code, Codex or Cursor. The assistant follows the guide [docs/ADD_A_CAT.md](docs/ADD_A_CAT.md): it sets up Python, picks the best photo for each pose, cuts the cat out on your PC and writes the cat's folder. Press **Reload cats** and she appears. The installer ships the tools and the guide in its `resources\kit` folder, and when the Photo cat tab makes its prompt they are copied to `%APPDATA%\DesktopPet\kit`, where the prompt points the assistant. Your cats live in `%APPDATA%\DesktopPet\cats`. You need Python 3.11 or newer; ffmpeg only if you want animated poses from videos.
 
 ## Privacy
 
-The app never touches the network: no telemetry, no accounts, no updates check. Your settings and cats stay in `%APPDATA%\DesktopPet`. Cutting a cat out of a photo runs locally (the cut-out model is a one-time download of about 200 MB by the tools, not by the app). The one exception is the AI route: the assistant you choose reads your photos to pick poses, so they are seen by that AI service. Use only photos you are happy to share with it. Photos with people in them are best left out.
+The app never touches the network: no telemetry, no accounts, no updates check. Your settings and cats stay in `%APPDATA%\DesktopPet`. Cutting a cat out of a photo runs locally (the cut-out model is a one-time download of about 224 MB by the tools, not by the app). The one exception is the AI route: the assistant you choose reads your photos to pick poses, so they are seen by that AI service. Use only photos you are happy to share with it. Photos with people in them are best left out.
 
 ## Development
 
 ```bash
 npm test                           # unit tests (node --test)
 bash tools/run-scenarios.sh        # scripted simulator checks in headless Chrome
+bash tools/run-app-checks.sh       # app window checks in headless Chrome, against a stubbed backend
 bash tools/check-pixels.sh compare # pixel-art snapshot check (448 renders must be identical)
 npm run validate-cat -- <folder>   # check a cat folder
 ```
+
+The three check scripts start `python -m http.server`, so they need Python on PATH, and Chrome at its default install path or `CHROME=<path>` set (`PORT=<n>` changes the default port 8765).
 
 The simulator and previews are plain pages; serve the repo root with `python -m http.server 8765` and open:
 

@@ -29,7 +29,9 @@ const broken = new Set();        // photo cats whose image failed to load: drawn
 const brokenPairs = new Set();
 const tags = new Map();          // cat id -> name tag element
 const floatEls = new Map();      // floaty key -> element
-let cuddleSprite = null;
+const cuddleSprites = new Map(); // pairKey -> combined cuddle sprite
+let renderNo = 0;                // counts renders, to tell which combined sprites this frame used
+const pairPool = [];             // this frame's cuddling pairs { a, b, key }, reused (no per-frame allocation)
 let ct = INITIAL;
 let press = null;                // { id, sx, sy, grabbed }
 let placing = false;             // pinning a perch: this overlay catches the click
@@ -50,7 +52,14 @@ function setStyle(el, prop, value) {
 // yet, or its photos failed to load); otherwise photo.
 const hasPhotos = id => !!cats.get(id)?.photos && !broken.has(id);
 const lookOf = id => (settings.look === 'pixel' || !hasPhotos(id) ? 'pixel' : 'photo');
-const catFor = id => cats.get(id) || { id, name: id, pixel: DEFAULT_PIXEL, photos: null };
+const fallbacks = new Map();     // cat id -> the stand-in used until her definition arrives (one per id)
+function catFor(id) {
+  const c = cats.get(id);
+  if (c) return c;
+  let f = fallbacks.get(id);
+  if (!f) { f = { id, name: id, pixel: DEFAULT_PIXEL, photos: null }; fallbacks.set(id, f); }
+  return f;
+}
 
 function spriteFor(id) {
   const want = lookOf(id);
@@ -59,7 +68,9 @@ function spriteFor(id) {
   if (!s) {
     s = (want === 'photo' ? photo : pixel).createSprite(want === 'photo' ? catFor(id) : id);
     s.lookName = want;
-    if (want === 'photo') s.img.addEventListener('error', () => { broken.add(id); render(); });
+    // A missing frame of an animated pose is skipped (photo.draw shows the last good one);
+    // the cat is drawn as pixel only when her still picture, or every frame of the pose, failed.
+    if (want === 'photo') s.img.addEventListener('error', () => { if (photo.frameFailed(s)) broken.add(id); render(); });
     stage.appendChild(s.el); sprites.set(id, s);
   }
   return s;
@@ -76,7 +87,8 @@ function tagFor(id) {
 function dropSprites() {
   for (const s of sprites.values()) s.el.remove();
   sprites.clear();
-  if (cuddleSprite) { cuddleSprite.el.remove(); cuddleSprite = null; }
+  for (const cs of cuddleSprites.values()) cs.el.remove();
+  cuddleSprites.clear();
 }
 
 function place(sprite, x, y, mirror) {
@@ -88,20 +100,36 @@ function place(sprite, x, y, mirror) {
 
 const nearby = (x, y) => x > -MARGIN && y > -MARGIN && x < innerWidth + MARGIN && y < innerHeight + MARGIN;
 
-// Two photo cats that have a combined cuddle photo and are cuddling (side by
-// side on the cushion, or in cuddle with each other as partners).
+// Photo cats that have a combined cuddle photo and are cuddling (side by side
+// on the cushion, or in cuddle with each other as partners). Fills pairPool
+// with every such pair (a cat is in at most one) and returns how many. Keys
+// are built only for cats that are cuddling or on the cushion.
 function cuddlePair() {
-  if (!frame || settings.look === 'pixel') return null;
+  let n = 0;
+  if (!frame || settings.look === 'pixel') return n;
   const list = frame.cats;
-  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
-    const a = list[i], b = list[j];
-    const key = pairKey(a.id, b.id);
-    if (!pairs[key] || brokenPairs.has(key) || !hasPhotos(a.id) || !hasPhotos(b.id)) continue;
-    if (a.onCushion && b.onCushion && frame.cushion && !frame.placing &&
-      Math.abs(a.y-b.y) < 3 && Math.abs(a.x-b.x) < frame.cushion.width) return [a, b];
-    if (a.state === 'cuddle' && b.state === 'cuddle' && a.partner === b.id && b.partner === a.id) return [a, b];
+  for (let i = 0; i < list.length; i++) {
+    const a = list[i];
+    if (a.state !== 'cuddle' && !a.onCushion) continue;
+    for (let j = i + 1; j < list.length; j++) {
+      const b = list[j];
+      if (b.state !== 'cuddle' && !b.onCushion) continue;
+      const together = (a.onCushion && b.onCushion && frame.cushion && !frame.placing &&
+        Math.abs(a.y-b.y) < 3 && Math.abs(a.x-b.x) < frame.cushion.width) ||
+        (a.state === 'cuddle' && b.state === 'cuddle' && a.partner === b.id && b.partner === a.id);
+      if (!together || !hasPhotos(a.id) || !hasPhotos(b.id) || inPair(a.id, n) || inPair(b.id, n)) continue;
+      const key = pairKey(a.id, b.id);
+      if (!pairs[key] || brokenPairs.has(key)) continue;
+      const e = pairPool[n] || (pairPool[n] = { a: null, b: null, key: '' });
+      e.a = a; e.b = b; e.key = key; n++;
+      break;
+    }
   }
-  return null;
+  return n;
+}
+function inPair(id, n) {
+  for (let k = 0; k < n; k++) if (pairPool[k].a.id === id || pairPool[k].b.id === id) return true;
+  return false;
 }
 
 function render() {
@@ -116,14 +144,14 @@ function render() {
     setStyle(cushion, 'transform', `translate(${p.x-origin.x-p.width/2}px,${p.y-origin.y-5}px)`);
   }
   const sz = SIZE[settings.size], dpr = window.devicePixelRatio || 1;
-  const pair = cuddlePair();
+  const np = cuddlePair();
   const present = new Set();
   for (const c of frame.cats) {
     present.add(c.id);
     const s = spriteFor(c.id);
     const cat = catFor(c.id);
     const x = c.x - origin.x, y = c.y - origin.y;
-    const show = nearby(x, y) && !(pair && (c.id === pair[0].id || c.id === pair[1].id));
+    const show = nearby(x, y) && !inPair(c.id, np);
     setStyle(s.el, 'display', show ? '' : 'none');
     if (!show) continue;
     if (s.lookName === 'photo') photo.draw(s, { cat, pose: c.pose, t: c.t, since: c.since, facing: c.facing, photoFactor: sz.photo });
@@ -138,21 +166,25 @@ function render() {
   }
   for (const [id, s] of sprites) if (!present.has(id)) { s.el.remove(); sprites.delete(id); }
 
-  if (pair) {
-    const key = pairKey(pair[0].id, pair[1].id), info = pairs[key];
-    if (cuddleSprite && cuddleSprite.pairKey !== key) { cuddleSprite.el.remove(); cuddleSprite = null; }
-    if (!cuddleSprite) {
+  renderNo++;
+  for (let k = 0; k < np; k++) {
+    const { a, b, key } = pairPool[k], info = pairs[key];
+    let cs = cuddleSprites.get(key);
+    if (!cs) {
       const combined = { id: key, baseUrl: info.url, rev: info.rev, photos: { poses: { cuddle: { file: info.url, h: info.h, facing: info.facing } }, states: { cuddle: 'cuddle' } } };
-      cuddleSprite = photo.createSprite(combined);
-      cuddleSprite.pairKey = key; cuddleSprite.combined = combined;
-      cuddleSprite.img.addEventListener('error', () => { brokenPairs.add(key); render(); });
-      stage.appendChild(cuddleSprite.el);
+      cs = photo.createSprite(combined);
+      cs.combined = combined;
+      cs.img.addEventListener('error', () => { brokenPairs.add(key); render(); });
+      stage.appendChild(cs.el);
+      cuddleSprites.set(key, cs);
     }
-    const x = (pair[0].x + pair[1].x) / 2 - origin.x, y = pair[0].y - origin.y;
-    setStyle(cuddleSprite.el, 'display', nearby(x, y) ? '' : 'none');
-    photo.draw(cuddleSprite, { cat: cuddleSprite.combined, pose: 'cuddle', t: pair[0].t, since: pair[0].since, facing: 1, photoFactor: sz.photo });
-    place(cuddleSprite, x, y, false);
-  } else if (cuddleSprite) setStyle(cuddleSprite.el, 'display', 'none');
+    cs.seen = renderNo;
+    const x = (a.x + b.x) / 2 - origin.x, y = a.y - origin.y;
+    setStyle(cs.el, 'display', nearby(x, y) ? '' : 'none');
+    photo.draw(cs, { cat: cs.combined, pose: 'cuddle', t: a.t, since: a.since, facing: 1, photoFactor: sz.photo });
+    place(cs, x, y, false);
+  }
+  for (const cs of cuddleSprites.values()) if (cs.seen !== renderNo) setStyle(cs.el, 'display', 'none');
 
   // Hearts and z's (positions from the brain, drawn here).
   const keys = new Set();
@@ -202,8 +234,8 @@ function catAt(x, y) {
   if (frame.toy && Math.abs(x+origin.x-frame.toy.x) <= 15 && Math.abs(y+origin.y-frame.toy.y) <= 10) return TOY;
   const order = [...frame.cats].sort((a, b) => (b.state === 'held') - (a.state === 'held'));
   for (const c of order) if (hits(sprites.get(c.id), x, y)) return c.id;
-  const pair = cuddlePair();
-  if (pair && hits(cuddleSprite, x, y)) return pair[0].id;
+  const np = cuddlePair();
+  for (let k = 0; k < np; k++) if (hits(cuddleSprites.get(pairPool[k].key), x, y)) return pairPool[k].a.id;
   return null;
 }
 
@@ -294,7 +326,7 @@ api.onSettings(raw => {
 
 // The cats and their combined cuddle photos; each call replaces the last set.
 api.onCats(({ cats: list, pairs: p }) => {
-  cats.clear();
+  cats.clear(); fallbacks.clear();
   for (const c of list || []) cats.set(c.id, c);
   pairs = p || {};
   broken.clear(); brokenPairs.clear();
@@ -319,6 +351,6 @@ api.onFrame(f => {
 window.addEventListener('contextmenu', e => e.preventDefault());
 
 // Read-only peek for the dev simulator (tools/sim.html).
-globalThis.__petOverlay = { sprites, get frame() { return frame; } };
+globalThis.__petOverlay = { sprites, cuddleSprites, get frame() { return frame; } };
 
 api.ready();

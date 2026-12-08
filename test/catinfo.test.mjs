@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   deriveCoat, coatName, collarName, coatRow, withCoatRow, withCustomCoat, withPattern, forcedWhite,
-  catSummary, poseTiles, reloadNews, errorText,
+  catSummary, pixelNote, poseTiles, reloadNews, errorText,
 } from '../src/renderer/app/catinfo.mjs';
 import { COATS, COLLARS } from '../src/renderer/logic/describe.mjs';
 import { DEFAULT_PIXEL } from '../src/renderer/logic/catdef.mjs';
@@ -49,10 +49,25 @@ test('pattern switch: tabby turns stripes on, every other pattern off; calico an
   assert.equal(withPattern(base, 'tuxedo').white, base.white, 'the white choice is kept for later');
 });
 
+test('choosing calico with no white gives a white chest and socks; a chosen white is kept', () => {
+  const base = { ...DEFAULT_PIXEL, white: 'none' };
+  assert.equal(withPattern(base, 'calico').white, 'chestSocks');
+  assert.equal(withPattern({ ...base, white: 'chest' }, 'calico').white, 'chest');
+  assert.equal(withPattern(base, 'tabby').white, 'none');
+});
+
 test('forcedWhite: only the patterns the renderer draws with fixed white', () => {
   assert.equal(forcedWhite('tuxedo'), 'chestSocks');
   assert.equal(forcedWhite('tortie'), 'none');
-  for (const p of ['solid', 'tabby', 'calico', 'pointed']) assert.equal(forcedWhite(p), null, p);
+  assert.equal(forcedWhite('pointed'), 'none');
+  for (const p of ['solid', 'tabby', 'calico']) assert.equal(forcedWhite(p), null, p);
+});
+
+test('pixelNote: true for the look that is on, with and without photos', () => {
+  assert.equal(pixelNote(false, 'pixel'), 'Used in both looks until the cat has photos.');
+  assert.equal(pixelNote(false, 'photo'), 'Used in both looks until the cat has photos.');
+  assert.equal(pixelNote(true, 'pixel'), 'Used in the Pixel look, which is on now.');
+  assert.equal(pixelNote(true, 'photo'), 'Used in the Pixel look. The Photo look is on now, so the desktop shows the photos.');
 });
 
 test('catSummary: pattern, collar colour, then traits', () => {

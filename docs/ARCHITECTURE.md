@@ -43,7 +43,7 @@ Pure modules, loaded by the main process and by the simulator page alike.
 
 ### App window (`src/renderer/app/`)
 
-A single page with a hash router (`#/cats`, `#/cat/<id>`, `#/add`, `#/settings`). Each page in `pages/` exports `mount(root, app, route)`. `ui.mjs` holds the DOM helpers (text only ever goes in as text, never HTML); `status.mjs` and `catinfo.mjs` are pure helpers shared with the tests. The window talks to main through `window.petApp` (`src/preload.cjs`); overlays use `window.pet`.
+A single page with a hash router (`#/cats`, `#/cat/<id>`, `#/add`, `#/settings`). Each page in `pages/` exports `mount(root, app, route)`. `ui.mjs` holds the DOM helpers (text only ever goes in as text, never HTML); `status.mjs`, `catinfo.mjs` and `sync.mjs` (settings changes: shown at once, a newer change wins, a refused one re-reads main's) are pure helpers shared with the tests. The Add page is split into its shell (`add.mjs`) and its two tabs (`add-pixel.mjs`, `add-ai.mjs`). The window talks to main through `window.petApp` (`src/preload.cjs`); overlays use `window.pet`.
 
 ## Data flow
 
@@ -75,7 +75,7 @@ Each loaded cat also gets a revision, worked out from the size and modified time
 
 ## The AI kit
 
-The photo-cat route is an AI assistant following [ADD_A_CAT.md](ADD_A_CAT.md) with a small toolkit: `tools/make_cutout.py` and `make_walk.py` (local background removal with rembg), `requirements.txt`, `validate_cat.mjs`, and `catdef.mjs`. The installer ships them as `resources/kit/`; at run time main copies them to `%APPDATA%\DesktopPet\kit` (from `tools/` and `docs/` when running from source) and the Add page's prompt points the assistant there. The app itself does no photo processing and never sends anything anywhere.
+The photo-cat route is an AI assistant following [ADD_A_CAT.md](ADD_A_CAT.md) with a small toolkit: `tools/make_cutout.py` and `make_walk.py` (local background removal with rembg), `requirements.txt`, `validate_cat.mjs`, and `catdef.mjs`. The installer ships them as `resources/kit/`; at run time main copies them to `%APPDATA%\DesktopPet\kit` (from `tools/` and `docs/` when running from source) the first time the Photo-cat prompt is made, and afterwards re-copies a file only when the app's own copy changed (tracked in `.kit-state.json`), so edits a user made there are kept; and the Add page's prompt points the assistant there. The app itself does no photo processing and never sends anything anywhere.
 
 ## Testing
 
@@ -83,6 +83,7 @@ The photo-cat route is an AI assistant following [ADD_A_CAT.md](ADD_A_CAT.md) wi
 - `tools/sim.html` hosts the brain and one overlay in a normal browser on a fake two-screen desktop. `bash tools/run-scenarios.sh` drives it in headless Chrome through scripted scenarios (hover, lost mouse-up, pinning, photo loops, fallbacks, cuddling, roaming).
 - `bash tools/check-pixels.sh compare` renders every pixel pose of both starters and compares them with `test/fixtures/pixel-baseline.json`, so a drawing change is always deliberate.
 - `tools/app-preview.html` shows the app window against a stubbed `window.petApp`, and `tools/poses.html` shows every pixel pose.
+- `bash tools/run-app-checks.sh` drives that preview in headless Chrome through the checks in `tools/app-checks.mjs` (names shown as text, the six-cat limit, refused Add links, one cat per ADD, page state kept through updates, settings races, start-up failure), each asserting what must not reach the stubbed main as well as what must.
 
 ## Design constraints
 

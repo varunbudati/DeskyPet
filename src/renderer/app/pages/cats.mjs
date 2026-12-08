@@ -44,7 +44,7 @@ export function mount(root, app) {
     const name = h('a', { class: 'name', href: `#/cat/${cat.id}`, 'aria-describedby': `st-${cat.id}` });
     const status = h('span', { class: 'status', id: `st-${cat.id}` });
     const msg = h('p', { class: 'block-msg', role: 'status' });
-    const card = { cat, canvas, name, status, msg, timer: 0, design: null, offset: cards.size * 0.37 };
+    const card = { cat, canvas, name, status, msg, timer: 0, design: null, stillDrawn: null, offset: cards.size * 0.37 };
     card.sw = toggle('', on => flip(card, on));
     card.el = h('li', { class: 'card cat-card' },
       h('div', { class: 'stage' }, canvas),
@@ -128,16 +128,27 @@ export function mount(root, app) {
   }
 
   // Cats out on the desktop breathe; hidden ones (and all of them while
-  // paused) hold still.
+  // paused) hold still: drawn once, then left alone until their design
+  // changes, they move again, or the canvas is resized.
   let dpr = window.devicePixelRatio;
   function draw(t) {
-    if (window.devicePixelRatio !== dpr) { dpr = window.devicePixelRatio; for (const c of cards.values()) fitCanvas(c.canvas, AVATAR_SCALE); }
-    const still = state.settings.paused;
+    if (window.devicePixelRatio !== dpr) {
+      dpr = window.devicePixelRatio;
+      for (const c of cards.values()) { fitCanvas(c.canvas, AVATAR_SCALE); c.stillDrawn = null; }
+    }
+    const paused = state.settings.paused;
     for (const c of cards.values()) {
-      renderDesignPreview(c.canvas, c.design, 'sit', still || c.el.classList.contains('off') ? c.offset : t + c.offset);
+      if (paused || c.el.classList.contains('off')) {
+        if (c.stillDrawn === c.design) continue;
+        c.stillDrawn = c.design;
+        renderDesignPreview(c.canvas, c.design, 'sit', c.offset);
+      } else {
+        c.stillDrawn = null;
+        renderDesignPreview(c.canvas, c.design, 'sit', t + c.offset);
+      }
     }
   }
-  const onResize = () => draw(performance.now() / 1000);
+  const onResize = () => { if (!document.hidden) draw(performance.now() / 1000); };
 
   build(); refresh();
   const stop = app.animate(draw);

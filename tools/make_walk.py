@@ -24,7 +24,11 @@ from pathlib import Path
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from make_cutout import check_cat_dir, check_states, register_pose, remove_background  # noqa: E402
+from make_cutout import FPS_RANGE, check_cat_dir, check_height, check_states, register_pose, remove_background  # noqa: E402
+
+
+# Mirrors FORBIDDEN_NAMES in src/renderer/logic/catdef.mjs.
+RESERVED_POSE_NAMES = {"__proto__", "constructor", "prototype"}
 
 
 def extract_frames(video: Path, start: float, end: float, fps: float, ffmpeg: str, out: Path) -> list:
@@ -113,8 +117,13 @@ def main() -> None:
 
     if not re.fullmatch(r"[a-z0-9_-]{1,32}", args.pose):
         raise SystemExit("Pose names use only a-z, 0-9, - and _, at most 32 characters (they become folder names).")
+    if args.pose in RESERVED_POSE_NAMES:
+        raise SystemExit(f"Pose name '{args.pose}' is reserved: choose another name.")
     if args.end <= args.start:
         raise SystemExit("--end must be after --start.")
+    if not FPS_RANGE[0] <= args.fps <= FPS_RANGE[1]:
+        raise SystemExit(f"--fps {args.fps} is out of range: use {FPS_RANGE[0]} to {FPS_RANGE[1]} frames per second.")
+    check_height(args.height)
     states = check_states(args.states)
     cat_dir = check_cat_dir(args.cat_dir)
     if not (cat_dir / "cat.json").exists() and not args.name:

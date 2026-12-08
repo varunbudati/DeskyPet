@@ -36,7 +36,14 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
   const halfWidth = () => 18 * size().scale;
   const cushionHalf = () => halfWidth() * 2;
   const metricsOf = (c, pose) => metrics(settings.look, c.def, pose, settings.size);
-  const traitsOf = c => ({ ...DEFAULT_TRAITS, ...c.def.traits });
+  // Merged traits per cat definition, built once (a new definition object means a new entry).
+  const traitCache = new WeakMap();
+  const traitsOf = c => {
+    let t = traitCache.get(c.def);
+    if (!t) { t = { ...DEFAULT_TRAITS, ...c.def.traits }; traitCache.set(c.def, t); }
+    return t;
+  };
+  let shownOrder = [];   // ids of the cats that are out, in definition order (the live order)
 
   /* ---------- world ---------- */
 
@@ -71,6 +78,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
     if (!world) return;
     const wanted = catDefs.filter(d => isShown(settings, d.id)).slice(0, MAX_SHOWN);
     const ids = new Set(wanted.map(d => d.id));
+    shownOrder = wanted.map(d => d.id);
     for (const id of [...cats.keys()]) {
       if (ids.has(id)) continue;
       cats.delete(id);
@@ -81,15 +89,24 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
       if (live) { live.def = def; return; }
       const { floor, x } = spawnX(i, wanted.length);
       cats.set(def.id, {
-        id: def.id, def, slot: i, x, y: floor.y, surface: { type: 'floor', id: floor.id }, facing: random() < 0.5 ? 1 : -1,
+        id: def.id, def, x, y: floor.y, surface: { type: 'floor', id: floor.id }, facing: random() < 0.5 ? 1 : -1,
         state: 'stand', t0: now(), dur: 0.5, data: {}, seed: rand(0, 10), nextZ: 0,
       });
     });
   }
 
-  // The nearest other cat (the only one, with two cats).
-  const otherCat = c => [...cats.values()].filter(o => o !== c)
-    .sort((a, b) => Math.abs(a.x - c.x) - Math.abs(b.x - c.x))[0];
+  // The nearest other cat: one on the same surface if there is one, else the
+  // nearest overall (the only one, with two cats).
+  const sameSurface = (a, b) => a.surface.type !== 'air' && a.surface.type === b.surface.type && a.surface.id === b.surface.id;
+  function otherCat(c) {
+    let best, bestD = Infinity, bestSame = false;
+    for (const o of cats.values()) {
+      if (o === c) continue;
+      const same = sameSurface(c, o), d = Math.abs(o.x - c.x);
+      if (same !== bestSame ? same : d < bestD) { best = o; bestD = d; bestSame = same; }
+    }
+    return best;
+  }
   const view = c => ({
     id: c.id, traits: traitsOf(c), x: c.x, y: c.y, halfWidth: halfWidth(),
     surface: c.surface.type === 'ledge' ? { type: 'ledge', id: c.surface.id, y: c.y }
@@ -180,7 +197,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
     if (quietUntil || (pin && now() >= (c.nextPerch ?? 0))) {
       const spot = cushionPosition(world, pin, cushionHalf());
       if (spot) {
-        const side = c.slot % 2 === 0 ? 1 : -1;   // cats alternate sides of the cushion
+        const side = shownOrder.indexOf(c.id) % 2 === 0 ? 1 : -1;   // cats alternate sides of the cushion, by place in the live order
         const tx = spot.x + side * halfWidth() * 0.65;
         if (c.surface.type !== 'ledge' || c.surface.id !== pin.id || Math.abs(c.x - tx) > 3)
           return jumpTo(c, tx, spot.y, spot.surface, 'hop');

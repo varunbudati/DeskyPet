@@ -108,3 +108,52 @@ test('results survive normalizeCat unchanged', () => {
     assert.deepEqual(normalizeCat({ name: 'x', pixel: d }).cat.pixel, d, text);
   }
 });
+
+test('bicolour: "<colour> and white" is that coat with a white chest and socks', () => {
+  has(describeToDesign('ginger and white cat'), { coat: COATS.orange.coat, pattern: 'solid', white: 'chestSocks' });
+  has(describeToDesign('black and white'), { coat: COATS.black.coat, white: 'chestSocks' });
+  has(describeToDesign('grey tabby and white'), { coat: COATS.grey.coat, pattern: 'tabby', stripes: true, white: 'chestSocks' });
+  // another white word decides the white
+  assert.equal(describeToDesign('ginger and white with white paws').white, 'socks');
+  assert.equal(describeToDesign('black and white, white bib').white, 'chest');
+  // a plain colour keeps the base white
+  assert.equal(describeToDesign('ginger cat').white, DEFAULT_PIXEL.white);
+});
+
+test('"pointed" is a pattern only when it is not a body part', () => {
+  for (const w of ['pointed ears', 'a cat with pointed ear', 'pointed nose', 'pointed face', 'long pointed tail']) {
+    assert.equal(describeToDesign(`grey ${w}`).pattern, 'solid', w);
+  }
+  for (const w of ['pointed', 'siamese', 'colorpoint', 'colourpoint', 'seal point', 'blue point', 'lilac point', 'chocolate point', 'pointed cat with pointed ears']) {
+    assert.equal(describeToDesign(w).pattern, 'pointed', w);
+  }
+  assert.equal(describeToDesign('pointed ears').pattern, DEFAULT_PIXEL.pattern);
+});
+
+test('more white words: feet, toes, boots are socks; belly, tummy, face, muzzle, blaze are chest', () => {
+  for (const w of ['feet', 'toes', 'boots']) assert.equal(describeToDesign(`white ${w}`).white, 'socks', w);
+  for (const w of ['belly', 'tummy', 'face', 'muzzle', 'blaze']) assert.equal(describeToDesign(`white ${w}`).white, 'chest', w);
+  assert.equal(describeToDesign('white belly and paws').white, 'chestSocks');
+  assert.equal(describeToDesign('white tummy, white socks').white, 'chestSocks');
+  assert.equal(describeToDesign('white face and white boots').white, 'chestSocks');
+  assert.equal(describeToDesign('white face').coat, DEFAULT_PIXEL.coat);
+});
+
+test('calico with no colour is a dark coat with orange patches and white', () => {
+  const d = describeToDesign('calico');
+  assert.notEqual(d.coat, DEFAULT_PIXEL.coat);
+  has(d, { pattern: 'calico', white: 'chestSocks', patches: '#d98c3b' });
+  assert.equal(d.light, '#f6f1e7');
+  assert.equal(describeToDesign('calico cat with green eyes').coat, d.coat);
+  // a named colour still decides the coat
+  assert.equal(describeToDesign('grey calico').coat, COATS.grey.coat);
+});
+
+test('filler words before "collar" and "eyes" are not swallowed', () => {
+  const t = describeToDesign('a black cat with a collar and big eyes');
+  has(t, { coat: COATS.black.coat, collar: DEFAULT_PIXEL.collar, eyes: DEFAULT_PIXEL.eyes });
+  // the filler stays in the text, so a following colour word is not eaten either
+  has(describeToDesign('white with eyes'), { coat: COATS.white.coat, eyes: DEFAULT_PIXEL.eyes });
+  assert.equal(describeToDesign('her green eyes').eyes, EYES.green);
+  assert.equal(describeToDesign('the red collar').collar, COLLARS.red);
+});

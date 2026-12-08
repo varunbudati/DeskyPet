@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { validateCatDir } from '../tools/validate_cat.mjs';
 
 let tmp;
@@ -91,4 +93,41 @@ test('a pose height past 600 px is an error', () => {
   const cat = { ...good, photos: { poses: { sit: { ...sit, h: 1100 } }, states: { sit: 'sit' } } };
   const r = validateCatDir(make('giant', cat, ['photos/sit.png']));
   assert.ok(r.errors.some(e => e.includes('pose sit: bad height 1100 (use 16 to 600)')), r.errors.join(' | '));
+});
+
+test('an unsafe path is reported once, with no extra "missing file" for the same entry', () => {
+  const cat = { name: 'U', pixel: {}, photos: { poses: { sit: { file: '../x.png', h: 100 }, walk: { file: 'photos/walk/00.png', h: 90, frames: ['photos/walk/00.png', 'C:/evil.png'] } }, states: {} } };
+  const r = validateCatDir(make('once', cat, ['photos/walk/00.png']));
+  assert.equal(r.errors.filter(e => e.includes('../x.png') || e.includes('x.png')).length, 0, r.errors.join(' | '));
+  assert.equal(r.errors.filter(e => e.startsWith('cat.json: pose sit')).length, 1);
+  assert.equal(r.errors.filter(e => e.includes('pose walk')).length, 1, r.errors.join(' | '));
+  assert.ok(!r.errors.some(e => e.includes('does not exist')), r.errors.join(' | '));
+});
+
+test('a link (junction or symlink) whose real path leaves the cat folder is an error', t => {
+  const outside = path.join(tmp, 'outside');
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'sit.png'), 'x');
+  const dir = make('linked', good);
+  try { fs.symlinkSync(outside, path.join(dir, 'photos'), 'junction'); } catch (e) { t.skip(`cannot create a link here: ${e.code}`); return; }
+  const r = validateCatDir(dir);
+  assert.deepEqual(r.errors, ['pose sit: file "photos/sit.png" is a link to a file outside the cat folder']);
+  // a link that stays inside the cat folder is fine
+  const dir2 = make('inner', good, ['real/sit.png']);
+  fs.symlinkSync(path.join(dir2, 'real'), path.join(dir2, 'photos'), 'junction');
+  assert.deepEqual(validateCatDir(dir2).errors, []);
+});
+
+test('the command line: exit code from process.exitCode, and a differently written script path still runs main', () => {
+  const script = fileURLToPath(new URL('../tools/validate_cat.mjs', import.meta.url));
+  // the folders upper-cased (the same file on Windows; the file name itself is left alone)
+  const odd = process.platform === 'win32' ? path.join(path.dirname(script).toUpperCase(), path.basename(script)) : script;
+  const okDir = make('cli-ok', good, ['photos/sit.png']);
+  const ok = spawnSync(process.execPath, [odd, okDir], { encoding: 'utf8' });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /^OK cli-ok: 1 poses, 1 states/m);
+  const bad = spawnSync(process.execPath, [odd, make('cli-bad', good)], { encoding: 'utf8' });
+  assert.equal(bad.status, 1);
+  assert.match(bad.stdout, /^FAILED cli-bad: 1 problem$/m);
+  assert.equal(spawnSync(process.execPath, [odd], { encoding: 'utf8' }).status, 2);
 });

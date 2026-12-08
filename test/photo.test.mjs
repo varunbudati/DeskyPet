@@ -15,6 +15,7 @@ test('every starter loads with no problems', () => {
 });
 
 test('every pose file, frame and state target exists, and no state was dropped', () => {
+  assert.ok(starters.cats.length > 0, 'the starters list is empty, so nothing below would be checked');
   for (const c of starters.cats) {
     const { poses, states } = c.photos;
     for (const [name, p] of Object.entries(poses)) {

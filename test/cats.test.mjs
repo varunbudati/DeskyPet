@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-const { appFile, overlayCat, listCat } = createRequire(import.meta.url)('../src/main/cats.js');
+const { ensureKit, appFile, overlayCat, listCat } = createRequire(import.meta.url)('../src/main/cats.js');
 
 const ROOT = path.resolve('/apps/DesktopPet');
 const USER = path.resolve('/data/DesktopPet/cats');
@@ -44,4 +46,45 @@ test('overlayCat and listCat carry the revision; overlays get no folder path', (
   assert.equal('dir' in overlayCat(cat), false);
   assert.equal(listCat(cat).rev, 'abc');
   assert.equal(listCat(cat).dir, 'C:/cats/pk');
+});
+
+test('ensureKit: copies a kit file only when the source changed, so edits survive; reports files it cannot copy', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kit-'));
+  try {
+    const app = path.join(tmp, 'app');
+    const kit = path.join(tmp, 'kit');
+    const put = (rel, text) => { const p = path.join(app, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); return p; };
+    put('tools/make_cutout.py', 'v1');
+    put('tools/requirements.txt', 'rembg');
+    put('docs/ADD_A_CAT.md', 'guide v1');
+    const first = ensureKit(kit, app, null);
+    assert.deepEqual(first, { dir: kit, errors: [] });
+    assert.equal(fs.readFileSync(path.join(kit, 'make_cutout.py'), 'utf8'), 'v1');
+    assert.equal(fs.readFileSync(path.join(kit, 'ADD_A_CAT.md'), 'utf8'), 'guide v1');
+
+    fs.writeFileSync(path.join(kit, 'ADD_A_CAT.md'), 'my own notes, much longer than the original text');
+    fs.writeFileSync(path.join(kit, 'make_cutout.py'), 'edited');
+    assert.deepEqual(ensureKit(kit, app, null).errors, []);
+    assert.equal(fs.readFileSync(path.join(kit, 'ADD_A_CAT.md'), 'utf8'), 'my own notes, much longer than the original text', 'an edit is kept while the source is unchanged');
+    assert.equal(fs.readFileSync(path.join(kit, 'make_cutout.py'), 'utf8'), 'edited');
+
+    put('tools/make_cutout.py', 'v2 is different');            // the source changed (size)
+    const t = new Date(2031, 0, 1);
+    fs.utimesSync(put('docs/ADD_A_CAT.md', 'guide v1'), t, t);  // same size, newer time
+    ensureKit(kit, app, null);
+    assert.equal(fs.readFileSync(path.join(kit, 'make_cutout.py'), 'utf8'), 'v2 is different');
+    assert.equal(fs.readFileSync(path.join(kit, 'ADD_A_CAT.md'), 'utf8'), 'guide v1');
+
+    fs.rmSync(path.join(kit, 'requirements.txt'));               // a deleted kit file comes back
+    ensureKit(kit, app, null);
+    assert.equal(fs.readFileSync(path.join(kit, 'requirements.txt'), 'utf8'), 'rembg');
+
+    // a copy that fails is reported (the destination is a folder here), the rest still copied
+    put('tools/zzz.py', 'z');
+    fs.mkdirSync(path.join(kit, 'zzz.py'));
+    const bad = ensureKit(kit, app, null);
+    assert.equal(bad.errors.length, 1);
+    assert.match(bad.errors[0], /^zzz[.]py: /);
+    assert.equal(fs.readFileSync(path.join(kit, 'make_cutout.py'), 'utf8'), 'v2 is different');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });

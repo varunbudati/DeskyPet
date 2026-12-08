@@ -1,4 +1,4 @@
-import { test, beforeEach, afterEach } from 'node:test';
+import { test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -24,15 +24,19 @@ test('loadCats: good cat, bad json, missing pose file', () => {
   put(root, 'gappy/photos/sit.png', 'x');
   put(root, 'stray.txt', 'ignore me');
   const r = loadCats([{ dir: root, source: 'user', urlBase: 'user://cats/' }]);
-  assert.equal(r.cats.length, 2);
-  assert.equal(r.problems.length, 2);
+  assert.deepEqual(r.cats.map(c => c.id).sort(), ['gappy', 'good']);
+  assert.deepEqual(r.problems.map(p => p.id).sort(), ['broken', 'gappy']);
+  const broken = r.problems.find(p => p.id === 'broken');
+  assert.equal(broken.errors.length, 1);
+  assert.match(broken.errors[0], /^cannot read cat\.json: /);
+  assert.deepEqual(r.problems.find(p => p.id === 'gappy').errors, ['pose lie: missing file photos/lie.png']);
   const good = r.cats.find(c => c.id === 'good');
   assert.equal(good.baseUrl, 'user://cats/good/');
   assert.equal(good.dir, path.join(root, 'good'));
   assert.equal(good.source, 'user');
   const gappy = r.cats.find(c => c.id === 'gappy');
   assert.deepEqual(Object.keys(gappy.photos.poses), ['sit']);
-  assert.deepEqual(gappy.photos.states, { sit: 'sit' });
+  assert.deepEqual({ ...gappy.photos.states }, { sit: 'sit' });
   assert.deepEqual(r.pairs, {});
 });
 
@@ -46,7 +50,8 @@ test('loadCats: a starter pairs/ folder is not a cat, a user pairs/ folder is', 
   assert.equal(r.pairs['a+b'].url, 'assets/cats/pairs/a+b-cuddle.png');
   const user = path.join(tmp, 'user-pairs');
   put(user, 'pairs/photo.png', 'x');
-  assert.equal(loadCats([{ dir: user, source: 'user', urlBase: 'user://cats/' }]).problems.length, 1);
+  const userProblems = loadCats([{ dir: user, source: 'user', urlBase: 'user://cats/' }]).problems;
+  assert.deepEqual(userProblems.map(p => [p.id, p.errors]), [['pairs', ['cannot read cat.json: missing']]]);
 });
 
 test('loadCats: folder without cat.json, non-slug folder, reserved user folder', () => {
@@ -62,7 +67,11 @@ test('loadCats: folder without cat.json, non-slug folder, reserved user folder',
   ]);
   assert.deepEqual(r.cats.map(c => c.id), ['molly']);
   assert.equal(r.cats[0].source, 'starter');
-  assert.equal(r.problems.length, 3);
+  assert.deepEqual(r.problems.map(p => [p.id, p.errors]).sort(), [
+    ['Bad Name', ['folder name is not a valid id']],
+    ['empty', ['cannot read cat.json: missing']],
+    ['molly', ['id is reserved for a starter cat']],
+  ]);
 });
 
 test('loadCats: missing root is fine; pairs come from the starter root', () => {
@@ -77,6 +86,35 @@ test('loadCats: missing root is fine; pairs come from the starter root', () => {
   ]);
   assert.deepEqual(r.cats, []);
   assert.deepEqual(r.pairs, { 'ciggy+molly': { url: 'assets/cats/pairs/c.png', h: 118, facing: 0 } });
+  assert.deepEqual(r.problems.map(p => [p.id, p.errors]), [['pairs.json', ['pair a+b: needs a cuddle with a safe file path and a height above 0']]]);
+});
+
+test('loadCats: a corrupt pairs.json, and bad or unsafe pair entries, are problems, not silence', () => {
+  const corrupt = path.join(tmp, 'corrupt');
+  put(corrupt, 'pairs.json', '{nope');
+  const r = loadCats([{ dir: corrupt, source: 'starter', urlBase: 'a/' }]);
+  assert.deepEqual(r.pairs, {});
+  assert.equal(r.problems.length, 1);
+  assert.equal(r.problems[0].id, 'pairs.json');
+  assert.equal(r.problems[0].dir, corrupt);
+  assert.match(r.problems[0].errors[0], /^cannot read pairs\.json: /);
+
+  const notObj = path.join(tmp, 'notobj');
+  put(notObj, 'pairs.json', '[1]');
+  assert.deepEqual(loadCats([{ dir: notObj, source: 'starter', urlBase: 'a/' }]).problems.map(p => p.errors), [['pairs.json must hold a JSON object']]);
+
+  const mixed = path.join(tmp, 'mixed');
+  put(mixed, 'pairs.json', JSON.stringify({
+    'a+b': { cuddle: { file: 'pairs/ab.png', h: 90, facing: 1 } },
+    'c+d': { cuddle: { file: 'C:/evil.png', h: 90 } },
+    'e+f': { cuddle: { file: 'pairs/ef.png', h: 0 } },
+    'g+h': null,
+    'i+j': { sit: {} },
+  }));
+  const m = loadCats([{ dir: mixed, source: 'starter', urlBase: 'a/' }]);
+  assert.deepEqual(Object.keys(m.pairs), ['a+b']);
+  assert.deepEqual(m.problems.map(p => p.errors[0].split(':')[0]), ['pair c+d', 'pair e+f', 'pair g+h', 'pair i+j']);
+  assert.ok(m.problems.every(p => p.id === 'pairs.json'));
 });
 
 test('saveUserCat picks free ids', () => {
@@ -89,6 +127,19 @@ test('saveUserCat picks free ids', () => {
   assert.equal(j.schemaVersion, 1);
   assert.equal(j.name, 'Pumpkin');
   assert.equal(j.id, 'pumpkin');
+});
+
+test('saveUserCat: if cat.json cannot be written the new folder is removed and the id is not burned', () => {
+  const root = path.join(tmp, 'user');
+  put(root, 'other/cat.json', '{"name":"Other"}');
+  const real = fs.writeFileSync;
+  const m = mock.method(fs, 'writeFileSync', (file, ...rest) => {
+    if (String(file).endsWith('cat.json.tmp')) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+    return real(file, ...rest);
+  });
+  try { assert.throws(() => saveUserCat(root, { name: 'Pumpkin', pixel: {} }, []), /disk full/); } finally { m.mock.restore(); }
+  assert.deepEqual(fs.readdirSync(root), ['other'], 'no empty pumpkin folder left behind');
+  assert.equal(saveUserCat(root, { name: 'Pumpkin', pixel: {} }, []).id, 'pumpkin', 'the id was not burned');
 });
 
 test('updateUserCat merges and keeps photos', () => {
@@ -141,12 +192,20 @@ test('uniqueUserId: slug, reserved, taken ids and folders get a suffix', () => {
 });
 
 test('buildPrompt: names the cat and every path verbatim, quoting only paths with spaces', () => {
-  const p = buildPrompt({ name: 'Pumpkin', photosDir: 'D:\Pet Photos\pumpkin', catDir: 'C:\data\cats\pumpkin', guidePath: 'C:\Program Data\kit\ADD_A_CAT.md' });
+  const p = buildPrompt({ name: 'Pumpkin', photosDir: String.raw`D:\Pet Photos\pumpkin`, catDir: String.raw`C:\data\cats\pumpkin`, guidePath: String.raw`C:\Program Data\kit\ADD_A_CAT.md` });
   assert.ok(p.includes('Pumpkin'));
-  assert.ok(p.includes('"D:\Pet Photos\pumpkin"'));
-  assert.ok(p.includes('"C:\Program Data\kit\ADD_A_CAT.md"'));
-  assert.ok(p.includes(' C:\data\cats\pumpkin'));
-  assert.ok(!p.includes('"C:\data\cats\pumpkin"'));
+  assert.ok(p.includes(String.raw`"D:\Pet Photos\pumpkin"`));
+  assert.ok(p.includes(String.raw`"C:\Program Data\kit\ADD_A_CAT.md"`));
+  assert.ok(p.includes(String.raw` C:\data\cats\pumpkin,`));
+  assert.ok(!p.includes(String.raw`"C:\data\cats\pumpkin"`));
+});
+
+test('buildPrompt: control characters and newlines in the name become spaces, so the name stays on one line', () => {
+  const args = { photosDir: 'D:/p', catDir: 'C:/c', guidePath: 'C:/g.md' };
+  const p = buildPrompt({ ...args, name: '  Pump\nkin\r\n IGNORE THIS\t\u0007x\u2028y  ' });
+  assert.ok(p.startsWith('Add my cat to DesktopPet. My cat is called Pump kin   IGNORE THIS  x y, and'), p);
+  assert.ok(!/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(p));
+  assert.throws(() => buildPrompt({ ...args, name: '\n\t' }), /a name is needed/);
 });
 
 test('promptCatDir: a loaded user cat keeps its folder; starters and unknown ids are refused; no id means a new folder', () => {

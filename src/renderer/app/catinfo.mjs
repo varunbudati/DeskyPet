@@ -46,16 +46,18 @@ export const withCustomCoat = (design, colour) => ({ ...design, ...deriveCoat(co
 
 // Switching pattern sets its stripes default (only a tabby is striped; the
 // switch can still flip it), and gives calico and tortie a patch colour.
-// The white choice is kept even where the pattern overrides it.
+// The white choice is kept even where the pattern overrides it. A calico is
+// white with orange and dark patches, so it starts with a white chest and socks.
 export function withPattern(design, pattern) {
   const d = { ...design, pattern, stripes: pattern === 'tabby' };
+  if (pattern === 'calico' && d.white === 'none') d.white = 'chestSocks';
   if ((pattern === 'calico' || pattern === 'tortie') && !d.patches) d.patches = COATS[coatName(d.coat)].patches;
   return d;
 }
 
 // The white the pixel renderer always draws for a pattern, whatever the
 // design says (see styleFor in looks/pixel.mjs); null when the choice counts.
-const FORCED_WHITE = { tuxedo: 'chestSocks', tortie: 'none' };
+const FORCED_WHITE = { tuxedo: 'chestSocks', tortie: 'none', pointed: 'none' };
 export const forcedWhite = pattern => FORCED_WHITE[pattern] ?? null;
 
 /* ---------- the cat page ---------- */
@@ -74,6 +76,15 @@ export function catSummary(cat, collar) {
   if (cat.traits?.likesHeights) parts.push('likes high perches');
   if (cat.traits?.inspectsEdges) parts.push('inspects edges');
   return parts.join(' · ');
+}
+
+// The note under a user cat's pixel version: when the desktop uses it, for
+// the look that is on now (a cat without photos is pixel art in both looks).
+export function pixelNote(hasPhotos, look) {
+  if (!hasPhotos) return 'Used in both looks until the cat has photos.';
+  return look === 'photo'
+    ? 'Used in the Pixel look. The Photo look is on now, so the desktop shows the photos.'
+    : 'Used in the Pixel look, which is on now.';
 }
 
 // The brain states the photo look draws, in the order the cat page shows them.

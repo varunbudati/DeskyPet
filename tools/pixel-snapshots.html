@@ -8,7 +8,9 @@
 <!-- Serve the repo root over http and run `bash tools/check-pixels.sh baseline|compare`.
      ?api=design (default) loads each cat's design from assets/cats/<cat>/cat.json and renders with
      draw(sprite, { design, ... }). The old ?api=kind renderer API has been removed.
-     Output: the #out element holds JSON { "<cat>|<pose>|<face>|<t>": sha256-of-RGBA } once rendering has finished. -->
+     Output: #expected holds how many keys the page will produce (the check script compares the count against it);
+     the #out element holds JSON { "<cat>|<pose>|<face>|<t>": sha256-of-RGBA } once rendering has finished. -->
+<pre id="expected" style="display:none"></pre>
 <pre id="out">PENDING</pre>
 <script type="module">
 import { POSES, createSprite, draw } from '../src/renderer/looks/pixel.mjs';
@@ -19,6 +21,8 @@ const api = new URLSearchParams(location.search).get('api') || 'design';
 const CATS = ['molly', 'ciggy'];
 const FACES = ['open', 'blink', 'happy', 'wide'];
 const TIMES = [0, 0.3, 1.7, 3.1];
+
+document.getElementById('expected').textContent = String(CATS.length * POSES.length * FACES.length * TIMES.length);
 
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 

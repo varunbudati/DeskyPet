@@ -35,8 +35,8 @@ export function createSprite(cat) {
   const img = document.createElement('img');
   img.draggable = false;
   el.appendChild(img);
-  return {
-    id: cat?.id, el, img, file: '', url: '', warm: null, pose: 'sit', facing: 1, mirror: false, w: 100, h: 100,
+  const sprite = {
+    id: cat?.id, el, img, file: '', url: '', warm: null, frames: null, bad: new Set(), lastGood: '', pose: 'sit', facing: 1, mirror: false, w: 100, h: 100,
     get width() { return this.w; },
     get height() { return this.h; },
     anchor() {
@@ -51,6 +51,20 @@ export function createSprite(cat) {
       return x >= 0 && y >= 0 && x < m.w && y < m.h && m.alpha[y * m.w + x] === 1;
     },
   };
+  img.addEventListener('load', () => { sprite.lastGood = sprite.file; });
+  return sprite;
+}
+
+// The sprite's current picture failed to load. Returns true when the cat
+// should be drawn as pixel instead: her still picture failed, or every frame
+// of the animated pose has. Otherwise only that frame is skipped: draw() shows
+// the last good frame (or the next one that works) in its place.
+export function frameFailed(sprite) {
+  sprite.bad.add(sprite.file);
+  const frames = sprite.frames;
+  if (!frames || !frames.length) return true;
+  for (const f of frames) if (!sprite.bad.has(f)) return false;
+  return true;
 }
 
 export function draw(sprite, { cat, pose, t, facing = 1, photoFactor = 1, since = 0 }) {
@@ -66,7 +80,12 @@ export function draw(sprite, { cat, pose, t, facing = 1, photoFactor = 1, since 
       for (const u of urls) { const im = new Image(); im.src = u; }
     }
   }
-  const file = frameFile(p, t, since);
+  sprite.frames = p.frames || null;
+  let file = frameFile(p, t, since);
+  if (p.frames && sprite.bad.size && sprite.bad.has(file)) {
+    file = sprite.lastGood && !sprite.bad.has(sprite.lastGood) && p.frames.includes(sprite.lastGood) ? sprite.lastGood
+      : p.frames.find(f => !sprite.bad.has(f)) || file;
+  }
   if (sprite.file !== file) {
     sprite.file = file;
     sprite.url = photoUrl(cat, file);

@@ -21,7 +21,7 @@ Below, `<kit>` is the kit folder, `<cat>` is the cat folder, `<id>` its name, `<
 
 ## Step 1. Set up Python in the kit folder
 
-You need Python 3.10 or newer (`python --version`; 3.12 is known to work). If it is missing, tell the user to install it (`winget install Python.Python.3.12`) and stop.
+You need Python 3.11 or newer (`python --version`; 3.12 is known to work). The cut-out package, rembg, requires 3.11 or newer. If it is missing, tell the user to install it (`winget install Python.Python.3.12`) and stop.
 
 ```
 cd <kit>
@@ -29,7 +29,7 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Use `.venv\Scripts\python.exe` for every Python command below (no activation needed). The install takes a few minutes. The first time a cut-out runs, it downloads the cut-out model once (about 200 MB); after that everything is offline.
+Use `.venv\Scripts\python.exe` for every Python command below (no activation needed). The install takes a few minutes. The first time a cut-out runs, it downloads the cut-out model once (about 224 MB); after that everything is offline.
 
 - HEIC and HEIF photos (iPhone) work out of the box.
 - ffmpeg is needed **only for videos**. Check `ffmpeg -version`. If it is missing and the user has videos worth using, install it with `winget install Gyan.FFmpeg` (it may need a new terminal to be on PATH), or pass `--ffmpeg <full path to ffmpeg.exe>` to `make_walk.py`. If you cannot get ffmpeg, skip the videos and say so.
@@ -74,7 +74,7 @@ The first run creates `<cat>\cat.json` (this is why `--name` is required then); 
 - `<pose>` (second argument): a short name, only `a-z`, `0-9`, `-`, `_`, at most 32 characters. Using the state's name is simplest.
 - `--cat-dir`: the cat folder, exactly as the user gave it. The tool refuses a folder whose name is not a valid id.
 - `--name`: the cat's name; only needed on the first run, harmless after.
-- `--height`: how tall the cat appears on screen in pixels at the default size (M). Rough values: **100 to 120 sitting or standing, 90 to 100 walking, 60 to 80 lying, curled or loafing, 60 to 70 stretching.** A pose that is wide and low needs a smaller number than a tall one. Keep the cat's apparent size similar across poses. Default 100; it must be 16 to 600 (DesktopPet skips a pose outside that).
+- `--height`: how tall the cat appears on screen in pixels at the default size (M). Rough values: **100 to 120 sitting or standing, 90 to 100 walking, 60 to 80 lying, curled or loafing, 60 to 70 stretching.** A pose that is wide and low needs a smaller number than a tall one. Keep the cat's apparent size similar across poses. Default 100; it must be 16 to 600 (the tools refuse a value outside that, and DesktopPet would skip such a pose).
 - `--facing`: which way the cat faces **in the photo**: `1` right, `-1` left, `0` towards the camera (or no clear direction). Judge it from the image, not from the file name. The app flips the picture as the cat turns.
 - `--states`: comma-separated states (from the table) that should use this photo. Allowed: `walk, stand, sit, pet, loaf, sleep, jump, fall, climb, held, cuddle, stretch, bat, bellyroll`.
 - `--clean`: use when a thin strand of something is caught with the cat (a blind cord, a fringe, whiskers of background).
@@ -88,7 +88,9 @@ Then open each PNG in `<cat>\photos\` to look at it. It should show the whole ca
 .venv\Scripts\python.exe make_walk.py "<photos>\VID_1.MOV" walk --cat-dir "<cat>" --start 3.2 --end 4.6 --fps 8 --height 96 --facing 1 --states walk --pingpong
 ```
 
-`--start` and `--end` are seconds into the video; `--fps` (default 12) is both how many frames are taken per second and the playback speed, so 6 to 12 is plenty; `--pingpong` plays forward then backward, which loops seamlessly for back-and-forth motion (use it unless the stretch is already one full stride that loops by itself). `--facing` is the direction the cat moves in the clip. The other options (`--height`, `--clean`, `--brighten`, `--max-side`, `--ffmpeg`) are as above. It prints one line per frame while cutting out, and writes `<cat>\photos\<pose>\NN.png`. The run takes a few seconds per frame. Keep clips short.
+If this is the first tool you run for a new cat (no `<cat>\cat.json` yet), add `--name "<Name>"` as in step 3: without it the tool stops with "does not exist yet".
+
+`--start` and `--end` are seconds into the video; `--fps` (default 12; it must be 0.1 to 60) is both how many frames are taken per second and the playback speed, so 6 to 12 is plenty; `--pingpong` plays forward then backward, which loops seamlessly for back-and-forth motion (use it unless the stretch is already one full stride that loops by itself). `--facing` is the direction the cat moves in the clip. The other options (`--height`, `--clean`, `--brighten`, `--max-side`, `--ffmpeg`) are as above. It prints one line per frame while cutting out, and writes `<cat>\photos\<pose>\NN.png`. The run takes a few seconds per frame. Keep clips short.
 
 Make sure at least the `sit` state ends up with a pose.
 
@@ -117,7 +119,7 @@ Fields (anything missing or invalid falls back to a default tabby value):
 | `stripe` | the stripe or darker marking colour, `#rrggbb` |
 | `light` | the muzzle and belly colour (the body colour of a `pointed` cat), `#rrggbb` |
 | `patches` | the second patch colour for `calico` and `tortie`, else `null` |
-| `white` | `none`, `chest`, `socks`, `chestSocks`. A `tuxedo` is always drawn with `chestSocks`, a `tortie` with `none` |
+| `white` | `none`, `chest`, `socks`, `chestSocks`. A `tuxedo` is always drawn with `chestSocks`, a `tortie` or a `pointed` cat with `none` |
 | `eyes`, `tag`, `nose`, `earIn` | `#rrggbb` (eyes, collar tag, nose, inner ear) |
 | `collar` | `#rrggbb`, or `null` for no collar |
 | `fur` | `short` or `fluffy` |
@@ -133,6 +135,7 @@ All colours are six-digit hex like `#8a6a45`. For the common coats use the app's
 | white | `#f1eee8` | `#c9c4ba` | `#ffffff` | `#d98c3b` |
 | cream | `#ead7ac` | `#b89a64` | `#f8eed6` | `#d98c3b` |
 | silver | `#b8bcc4` | `#6c7079` | `#e6e8ec` | `#d98c3b` |
+| calico, no colour named | `#2b2b30` | `#121214` | `#f6f1e7` | `#d98c3b` |
 | siamese (pointed), no colour named | `#4a3a30` | `#2a1f1a` | `#f1e6d0` | not used |
 
 Eye words: green `#6fb04f`, yellow `#d6cc4b`, gold `#d8a63a`, amber `#cf8f2e`, copper `#b8652e`, blue `#4f8fd6`. Collar words: red `#cc2a30`, blue `#2f7de1`, green `#3f9e4d`, purple `#7c3fa9`, pink `#e56fa6`, yellow `#ecc94a`, orange `#e8873a`, black `#26262b`, white `#f0f0f0`, teal `#2ba3a3`. If the cat wears no collar, `"collar": null`. Pick the closest from the photos; use custom hex colours for anything else.
@@ -143,7 +146,7 @@ A shortcut in the source repository (not in the kit): the app's own "describe yo
 node -e "import('./src/renderer/logic/describe.mjs').then(m => console.log(JSON.stringify(m.describeToDesign('orange tabby, white chest, green eyes'), null, 2)))"
 ```
 
-It understands coat colours (orange, brown, grey, black, white, cream, silver), patterns (tabby, solid, calico, tortie, tuxedo, siamese), `white chest/socks/mittens/bib`, `<colour> eyes`, `<colour> collar` or `no collar`, and `fluffy` or `short haired`.
+It understands coat colours (orange, brown, grey, black, white, cream, silver), patterns (tabby, solid, calico, tortie, tuxedo, siamese), `white chest/socks/mittens/bib` (also `<colour> and white`, which gives a white chest and socks; belly, tummy, face, muzzle and blaze count as chest; paws, feet, toes and boots as socks), seal/blue/lilac/chocolate point (as siamese, `pointed`), `<colour> eyes`, `<colour> collar` or `no collar`, and `fluffy` or `short haired`.
 
 Optional: `"traits"` (`likesHeights`, `inspectsEdges`: true or false; `rollChance`: 0 to 1; `rollSeconds`: 0.5 to 10). Leave it out unless the user asked. The user can also fine-tune the design later on the cat's page in DesktopPet.
 
@@ -171,4 +174,4 @@ Then tell the user: **press RELOAD CATS in DesktopPet (the Add a cat page) and t
 - `... is not a valid cat id`: you passed the wrong folder. Use exactly the folder from the prompt (lowercase letters, digits and dashes).
 - `does not exist yet: pass --name`: the first command for a cat needs `--name "<Name>"`.
 - A pose looks wrong in a viewer: redo it with another photo, `--clean` or `--brighten`.
-- Redoing a pose is safe: running the tool again for the same pose name replaces it.
+- Redoing a pose is safe: running the tool again for the same pose name replaces it. That includes switching a pose between a photo (`make_cutout.py`) and a video loop (`make_walk.py`): the old kind's files (`photos\<pose>.png`, or the frames in `photos\<pose>\`) are removed, so nothing stale is left behind.

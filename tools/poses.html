@@ -17,6 +17,7 @@
 <script type="module">
 import { POSES, createSprite, draw, renderDesignPreview } from '../src/renderer/looks/pixel.mjs';
 import { normalizeCat } from '../src/renderer/logic/catdef.mjs';
+import { COATS } from '../src/renderer/logic/describe.mjs';
 window.addEventListener('error', e => console.error('POSES-ERROR', e.message));
 window.addEventListener('unhandledrejection', e => console.error('POSES-ERROR', e.reason?.message || e.reason));
 
@@ -61,10 +62,25 @@ const previews = CATS.map(({ label, design }) => {
   previewRow.appendChild(fig);
   return { canvas, design };
 });
+// Colour check: every COATS colour as a tabby with a white chest, a calico and a solid, sitting, big.
+rows.appendChild(Object.assign(document.createElement('h3'), { textContent: 'COATS colours: tabby+chest, calico, solid' }));
+const swatchRow = document.createElement('div'); swatchRow.className = 'row'; rows.appendChild(swatchRow);
+const swatches = Object.entries(COATS).flatMap(([name, c]) => [
+  ['tabby', { pattern: 'tabby', stripes: true, white: 'chest' }],
+  ['calico', { pattern: 'calico', stripes: false, white: 'chestSocks' }],
+  ['solid', { pattern: 'solid', stripes: false, white: 'none' }],
+].map(([kind, extra]) => {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 192, height: 144 });
+  const fig = document.createElement('figure');
+  fig.appendChild(canvas);
+  fig.appendChild(Object.assign(document.createElement('figcaption'), { textContent: `${name} ${kind}` }));
+  swatchRow.appendChild(fig);
+  return { canvas, design: designed({ ...c, ...extra, eyes: '#6fb04f', collar: null, fur: 'short' }) };
+}));
 const face = pose => pose === 'pet' ? 'happy' : pose === 'fall' ? 'wide' : 'open';
 function frame(ms) {
   for (const { s, design, pose } of tiles) draw(s, { design, pose, face: face(pose), t: ms / 1000, scale: 2 });
-  for (const { canvas, design } of previews) renderDesignPreview(canvas, design, 'sit', ms / 1000);
+  for (const { canvas, design } of [...previews, ...swatches]) renderDesignPreview(canvas, design, 'sit', ms / 1000);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

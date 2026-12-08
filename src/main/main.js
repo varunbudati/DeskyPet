@@ -26,6 +26,7 @@ let catstore, catdef, settingsLogic;   // ES modules, loaded at start
 let catList = { cats: [], problems: [], pairs: {} };
 let userRoot;                  // <userData>/cats
 let kitReady = false;
+let kitErrors = [];
 const overlays = new Map();   // display id -> { win, display, ready, covered, cursorKey }
 let lastWorld = '';
 let activityKey = '';
@@ -83,7 +84,11 @@ async function reloadCats() {
 
 function kitDir() {
   const dir = path.join(app.getPath('userData'), 'kit');
-  if (!kitReady) { ensureKit(dir, ROOT, app.isPackaged ? path.join(process.resourcesPath, 'kit') : null); kitReady = true; }
+  if (!kitReady || kitErrors.length) {
+    kitErrors = ensureKit(dir, ROOT, app.isPackaged ? path.join(process.resourcesPath, 'kit') : null).errors;
+    for (const e of kitErrors) console.error(`[kit] could not copy ${e}`);
+    kitReady = true;
+  }
   return dir;
 }
 
@@ -346,7 +351,9 @@ function start() {
     if (id != null && typeof id !== 'string') throw new Error('bad cat id');
     const catDir = catstore.promptCatDir(userRoot, { name, id }, catList.cats);
     const dir = kitDir();
-    return { text: catstore.buildPrompt({ name, photosDir, catDir, guidePath: path.join(dir, 'ADD_A_CAT.md') }), catDir, kitDir: dir };
+    const out = { text: catstore.buildPrompt({ name, photosDir, catDir, guidePath: path.join(dir, 'ADD_A_CAT.md') }), catDir, kitDir: dir };
+    if (kitErrors.length) out.warning = `Some kit files could not be copied (${kitErrors.join('; ')}), so your assistant may see old or missing files in ${dir}.`;
+    return out;
   });
   ipcMain.handle('cats:pickFolder', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openDirectory'] });

@@ -14,16 +14,28 @@ import { pixelAnchor as anchorOf, PIXEL_HEIGHT } from '../logic/metrics.mjs';
 export { anchorOf };
 
 const styleCache = new Map();
+// Designs are replaced, never edited in place, so the hot path (draw() every
+// frame) finds its style by object identity and only builds the string key
+// for a design it has not seen.
+const styleByDesign = new WeakMap();
+const NEAR_WHITE = 300; // squared RGB distance: light this close to WHITE is used for the white patches
 function styleFor(design, collarOverride) {
-  const key = JSON.stringify(design) + (collarOverride || '');
+  const co = collarOverride || '';
+  const byCollar = styleByDesign.get(design);
+  const fast = byCollar?.get(co);
+  if (fast) return fast;
+  const key = JSON.stringify(design) + co;
   let style = styleCache.get(key);
   if (!style) {
     const d = design, p = d.pattern, collar = collarOverride || d.collar;
-    const white = p === 'tuxedo' ? 'chestSocks' : p === 'tortie' ? 'none' : d.white;
+    const white = p === 'tuxedo' ? 'chestSocks' : p === 'tortie' || p === 'pointed' ? 'none' : d.white;
+    // A near-white light fur is the white: no second, almost identical palette entry for pixels to snap between.
+    const [wr, wg2, wb] = hex(WHITE), [lr, lg2, lb] = hex(d.light);
+    const white0 = (wr - lr) ** 2 + (wg2 - lg2) ** 2 + (wb - lb) ** 2 <= NEAR_WHITE ? d.light : WHITE;
     // Snapping keeps the first of equally near palette colours, so the order
     // below is load-bearing: it reproduces Molly's and Ciggy's original tables.
     const cols = [['base', d.coat], ['stripe', d.stripe], ['light', d.light]];
-    if (white !== 'none') cols.push(['white', WHITE]);
+    if (white !== 'none' && white0 === WHITE) cols.push(['white', WHITE]);
     if (d.patches && (p === 'calico' || p === 'tortie')) cols.push(['orange', d.patches]); // other patterns ignore patches
     cols.push(['eye', d.eyes], ['pupil', PUPIL], ['nose', d.nose], ['earIn', d.earIn]);
     if (collar) cols.push(['collar', collar], ['tag', d.tag]);
@@ -33,13 +45,14 @@ function styleFor(design, collarOverride) {
     st.striped = d.stripes && p !== 'solid';
     st.chest = white === 'chest' || white === 'chestSocks';
     st.socks = white === 'socks' || white === 'chestSocks';
-    st.bigMuzzle = white !== 'none';
+    st.white = white0;
+    st.bigMuzzle = st.chest;
     st.mottled = p === 'tortie';
     st.points = p === 'pointed'; // light body; coat on ears, face mask, paws and tail
     st.fill = st.points ? d.light : d.coat;
-    st.paw = st.points ? d.coat : st.socks ? WHITE : d.light;
-    st.bib = st.chest ? WHITE : p === 'solid' ? null : d.light; // solid: one coat colour plus the muzzle
-    st.muzzle = st.points ? null : p === 'tuxedo' ? WHITE : d.light;
+    st.paw = st.points ? d.coat : st.socks ? white0 : d.light;
+    st.bib = st.chest ? white0 : p === 'solid' ? null : d.light; // solid: one coat colour plus the muzzle
+    st.muzzle = st.points ? null : p === 'tuxedo' ? white0 : d.light;
     st.short = d.fur === 'short';
     // Fur colours and their shades are snap targets for any pixel; detail
     // colours only match pixels painted with them exactly.
@@ -51,6 +64,8 @@ function styleFor(design, collarOverride) {
     style = { key, st, pal };
     styleCache.set(key, style);
   }
+  if (!byCollar) styleByDesign.set(design, new Map([[co, style]]));
+  else byCollar.set(co, style);
   return style;
 }
 
