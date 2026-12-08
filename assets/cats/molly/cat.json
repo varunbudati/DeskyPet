@@ -1,0 +1,210 @@
+{
+  "schemaVersion": 1,
+  "name": "Molly",
+  "pixel": {
+    "pattern": "tabby",
+    "stripes": true,
+    "coat": "#9c7c50",
+    "stripe": "#3f2d1e",
+    "light": "#ddc9a1",
+    "patches": null,
+    "white": "none",
+    "eyes": "#b9b650",
+    "collar": "#7c3fa9",
+    "tag": "#d3d7df",
+    "nose": "#c98b7c",
+    "earIn": "#d6a090",
+    "fur": "fluffy"
+  },
+  "traits": {
+    "likesHeights": true,
+    "inspectsEdges": false,
+    "rollChance": 0.3,
+    "rollSeconds": 3.6
+  },
+  "photos": {
+    "poses": {
+      "walk": {
+        "file": "photos/walk.png",
+        "h": 96,
+        "facing": -1
+      },
+      "loaf": {
+        "file": "photos/loaf.png",
+        "h": 92,
+        "facing": 1
+      },
+      "rest": {
+        "file": "photos/rest.png",
+        "h": 116,
+        "facing": 0
+      },
+      "lounge": {
+        "file": "photos/lounge.png",
+        "h": 96,
+        "facing": -1
+      },
+      "situp": {
+        "file": "photos/situp.png",
+        "h": 120,
+        "facing": 0
+      },
+      "curl": {
+        "file": "photos/curl.png",
+        "h": 72,
+        "facing": 1
+      },
+      "stretch": {
+        "file": "photos/stretch.png",
+        "h": 62,
+        "facing": -1
+      },
+      "bellyup": {
+        "file": "photos/bellyup.png",
+        "h": 100,
+        "facing": 1
+      },
+      "lying": {
+        "file": "photos/lying.png",
+        "h": 94,
+        "facing": -1
+      },
+      "paw": {
+        "file": "photos/paw.png",
+        "h": 106,
+        "facing": -1
+      },
+      "roll": {
+        "file": "photos/roll/00.png",
+        "h": 76,
+        "facing": -1,
+        "fps": 8,
+        "frames": [
+          "photos/roll/00.png",
+          "photos/roll/01.png",
+          "photos/roll/02.png",
+          "photos/roll/03.png",
+          "photos/roll/04.png",
+          "photos/roll/05.png",
+          "photos/roll/06.png",
+          "photos/roll/07.png",
+          "photos/roll/08.png",
+          "photos/roll/09.png",
+          "photos/roll/10.png",
+          "photos/roll/11.png",
+          "photos/roll/12.png",
+          "photos/roll/13.png",
+          "photos/roll/14.png",
+          "photos/roll/15.png",
+          "photos/roll/16.png",
+          "photos/roll/17.png",
+          "photos/roll/18.png",
+          "photos/roll/19.png",
+          "photos/roll/20.png",
+          "photos/roll/21.png",
+          "photos/roll/22.png",
+          "photos/roll/23.png",
+          "photos/roll/24.png",
+          "photos/roll/25.png",
+          "photos/roll/26.png",
+          "photos/roll/27.png",
+          "photos/roll/26.png",
+          "photos/roll/25.png",
+          "photos/roll/24.png",
+          "photos/roll/23.png",
+          "photos/roll/22.png",
+          "photos/roll/21.png",
+          "photos/roll/20.png",
+          "photos/roll/19.png",
+          "photos/roll/18.png",
+          "photos/roll/17.png",
+          "photos/roll/16.png",
+          "photos/roll/15.png",
+          "photos/roll/14.png",
+          "photos/roll/13.png",
+          "photos/roll/12.png",
+          "photos/roll/11.png",
+          "photos/roll/10.png",
+          "photos/roll/09.png",
+          "photos/roll/08.png",
+          "photos/roll/07.png",
+          "photos/roll/06.png",
+          "photos/roll/05.png",
+          "photos/roll/04.png",
+          "photos/roll/03.png",
+          "photos/roll/02.png",
+          "photos/roll/01.png"
+        ]
+      },
+      "sunbathe": {
+        "file": "photos/sunbathe/00.png",
+        "h": 70,
+        "facing": -1,
+        "fps": 6,
+        "frames": [
+          "photos/sunbathe/00.png",
+          "photos/sunbathe/01.png",
+          "photos/sunbathe/02.png",
+          "photos/sunbathe/03.png",
+          "photos/sunbathe/04.png",
+          "photos/sunbathe/05.png",
+          "photos/sunbathe/06.png",
+          "photos/sunbathe/07.png",
+          "photos/sunbathe/08.png",
+          "photos/sunbathe/09.png",
+          "photos/sunbathe/10.png",
+          "photos/sunbathe/11.png",
+          "photos/sunbathe/12.png",
+          "photos/sunbathe/13.png",
+          "photos/sunbathe/14.png",
+          "photos/sunbathe/15.png",
+          "photos/sunbathe/16.png",
+          "photos/sunbathe/17.png",
+          "photos/sunbathe/18.png",
+          "photos/sunbathe/19.png",
+          "photos/sunbathe/20.png",
+          "photos/sunbathe/21.png",
+          "photos/sunbathe/22.png",
+          "photos/sunbathe/23.png",
+          "photos/sunbathe/22.png",
+          "photos/sunbathe/21.png",
+          "photos/sunbathe/20.png",
+          "photos/sunbathe/19.png",
+          "photos/sunbathe/18.png",
+          "photos/sunbathe/17.png",
+          "photos/sunbathe/16.png",
+          "photos/sunbathe/15.png",
+          "photos/sunbathe/14.png",
+          "photos/sunbathe/13.png",
+          "photos/sunbathe/12.png",
+          "photos/sunbathe/11.png",
+          "photos/sunbathe/10.png",
+          "photos/sunbathe/09.png",
+          "photos/sunbathe/08.png",
+          "photos/sunbathe/07.png",
+          "photos/sunbathe/06.png",
+          "photos/sunbathe/05.png",
+          "photos/sunbathe/04.png",
+          "photos/sunbathe/03.png",
+          "photos/sunbathe/02.png",
+          "photos/sunbathe/01.png"
+        ]
+      }
+    },
+    "states": {
+      "walk": "walk",
+      "stretch": "stretch",
+      "bat": "paw",
+      "stand": "situp",
+      "sit": "situp",
+      "pet": "lying",
+      "loaf": "sunbathe",
+      "sleep": "curl",
+      "jump": "stretch",
+      "fall": "bellyup",
+      "climb": "rest",
+      "held": "situp",
+      "bellyroll": "roll"
+    }
+  }
+}

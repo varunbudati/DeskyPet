@@ -1,0 +1,398 @@
+// DesktopPet main process. It runs the cats' brain, gives every display a
+// transparent overlay that draws them, tracks the open windows, and owns the
+// tray, the settings and the app window. Coordinates shared with the brain are
+// global DIPs.
+'use strict';
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, net, protocol, screen, shell, dialog } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { loadSettings, saveSettings, normalize } = require('./store');
+const { displayIsCovered, loginItemOptions, frameTouches, displayLabel } = require('./displays');
+const { menuTemplate } = require('./tray');
+const wintrack = require('./wintrack');
+const { ensureKit, appFile, overlayCat, listCat } = require('./cats');
+
+const ROOT = path.join(__dirname, '..', '..');
+const TRACK_MS = 125;
+const CURSOR_MS = 33;
+const STATUS_MS = 1000;
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+app.setAppUserModelId('app.deskypet.desktoppet');
+
+let settings, brain, tray, appWin, statusTimer;
+let catstore, catdef, settingsLogic;   // ES modules, loaded at start
+let catList = { cats: [], problems: [], pairs: {} };
+let userRoot;                  // <userData>/cats
+let kitReady = false;
+const overlays = new Map();   // display id -> { win, display, ready, covered, cursorKey }
+let lastWorld = '';
+let activityKey = '';
+
+const live = w => !!w && !w.isDestroyed();
+// Timers must never throw: an uncaught error in the main process shows a dialog.
+const guarded = fn => (...a) => { try { return fn(...a); } catch (err) { console.error('[DesktopPet]', err); } };
+const overlayOf = sender => [...overlays.values()].find(o => live(o.win) && o.win.webContents === sender);
+
+function serveApp() {
+  protocol.handle('app', req => {
+    const file = appFile(req.url, ROOT, userRoot);   // the query (a picture's revision) is ignored
+    if (!file) return new Response('Not found', { status: 404 });
+    return net.fetch(pathToFileURL(file).href).then(async res => {
+      if (!file.endsWith('.mjs')) return res;
+      return new Response(await res.arrayBuffer(), { headers: { 'content-type': 'text/javascript' } });
+    });
+  });
+}
+
+/* ---------------- cats ---------------- */
+
+function catRoots() {
+  return [
+    { dir: path.join(ROOT, 'assets', 'cats'), source: 'starter', urlBase: 'app://pet/assets/cats/' },
+    { dir: userRoot, source: 'user', urlBase: 'app://pet/usercats/' },
+  ];
+}
+
+const catsPayload = () => ({ cats: catList.cats.map(overlayCat), pairs: catList.pairs });
+const sendCats = o => { if (live(o.win)) o.win.webContents.send('cats', catsPayload()); };
+
+// A cat missing from settings is shown, unless six already are: each cat that
+// wasn't loaded before (`knownIds`) and would be a seventh starts hidden. It
+// goes through change(), so the tray, the app window and the brain agree.
+async function hideNewCatsPastMax(knownIds) {
+  const patch = settingsLogic.hideNewPastMax(settings, catList.cats, knownIds, catdef.MAX_SHOWN);
+  if (patch) await change(patch);
+}
+
+// Read the cat folders again and hand the result to the brain, overlays and tray.
+async function reloadCats() {
+  const known = catList.cats.map(c => c.id);
+  catList = catstore.loadCats(catRoots());
+  await hideNewCatsPastMax(known);
+  brain.setCats(catList.cats);
+  brain.setSettings(settings);
+  for (const o of overlays.values()) sendCats(o);
+  lastWorld = '';
+  rebuildTray();
+  const list = { cats: catList.cats.map(listCat), problems: catList.problems };
+  if (live(appWin)) appWin.webContents.send('cats:changed', list);
+  return list;
+}
+
+function kitDir() {
+  const dir = path.join(app.getPath('userData'), 'kit');
+  if (!kitReady) { ensureKit(dir, ROOT, app.isPackaged ? path.join(process.resourcesPath, 'kit') : null); kitReady = true; }
+  return dir;
+}
+
+/* ---------------- overlays, one per display ---------------- */
+
+function wantedDisplays() {
+  const all = screen.getAllDisplays();
+  const one = all.find(d => d.id === settings.display);
+  return one ? [one] : all;
+}
+
+function createOverlay(display) {
+  const win = new BrowserWindow({
+    ...display.bounds, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
+    resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    skipTaskbar: true, focusable: false, hasShadow: false, alwaysOnTop: true,
+    webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs'), backgroundThrottling: false, sandbox: true, contextIsolation: true },
+  });
+  const o = { win, display, ready: false, covered: false, cursorKey: '', hadContent: true };
+  overlays.set(display.id, o);
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.setIgnoreMouseEvents(true);
+  win.loadURL('app://pet/src/renderer/overlay.html');
+  win.once('ready-to-show', () => { if (live(win)) { win.setBounds(o.display.bounds); updateVisibility(o); } });
+  // Whatever goes wrong in an overlay, clicks must reach the user's windows.
+  win.on('unresponsive', () => { if (live(win)) win.setIgnoreMouseEvents(true); });
+  win.webContents.on('render-process-gone', () => {
+    if (!live(win)) return;
+    win.setIgnoreMouseEvents(true);
+    o.ready = false;
+    setTimeout(() => { if (live(win)) win.webContents.reload(); }, 1000);
+  });
+}
+
+function reconcileOverlays() {
+  const wanted = wantedDisplays();
+  const ids = new Set(wanted.map(d => d.id));
+  for (const [id, o] of overlays) {
+    if (!ids.has(id)) { if (live(o.win)) o.win.destroy(); overlays.delete(id); }
+  }
+  for (const d of wanted) {
+    const o = overlays.get(d.id);
+    if (!o) createOverlay(d);
+    else {
+      o.display = d;
+      if (live(o.win)) { o.win.setBounds(d.bounds); o.win.webContents.send('origin', { x: d.bounds.x, y: d.bounds.y }); }
+    }
+  }
+  lastWorld = '';
+  rebuildTray();
+}
+
+function updateVisibility(o) {
+  if (!live(o.win)) return;
+  const show = !settings.paused && !o.covered;
+  if (show && !o.win.isVisible()) { o.win.showInactive(); o.win.setAlwaysOnTop(true, 'screen-saver'); }
+  else if (!show && o.win.isVisible()) { o.win.setIgnoreMouseEvents(true); o.win.hide(); }
+}
+
+/* ---------------- the brain loop ---------------- */
+
+function brainLoop() {
+  let rate = 500;
+  try {
+    if (!settings.paused) {
+      const frame = brain.tick();
+      const key = JSON.stringify(brain.activities);
+      if (key !== activityKey) { activityKey = key; rebuildTray(); }
+      rate = frame.rate;
+      // Only screens with something on them get frames, plus one last frame
+      // for a screen something just left (so it clears). While a perch is
+      // being placed every screen needs frames: they all catch the click.
+      for (const o of overlays.values()) {
+        if (!o.ready || !live(o.win) || !o.win.isVisible()) { o.hadContent = true; continue; }
+        const touches = frameTouches(frame, o.display.bounds);
+        if (touches || o.hadContent || frame.placing) o.win.webContents.send('frame', frame);
+        o.hadContent = touches || !!frame.placing;
+      }
+    }
+  } catch (err) { console.error('[DesktopPet]', err); }
+  setTimeout(brainLoop, rate);
+}
+
+/* ---------------- windows, displays, fullscreen ---------------- */
+
+function pump() {
+  if (settings.paused) return;
+  const list = wintrack.listWindows();
+  const fg = wintrack.foreground();
+  const rects = list.map(w => w.rectPhys);
+
+  const displays = wantedDisplays().map(d => {
+    const o = overlays.get(d.id);
+    const covered = displayIsCovered(rects, fg ? fg.rectPhys : null, screen.dipToScreenRect(null, d.bounds));
+    if (o && o.covered !== covered) { o.covered = covered; updateVisibility(o); }
+    return { id: d.id, bounds: d.bounds, work: d.workArea, covered };
+  });
+  // Global DIPs: each window converted by the display it is on.
+  const windows = list.map(w => {
+    const r = w.rectPhys;
+    const d = screen.screenToDipRect(null, { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top });
+    return { id: w.id, left: Math.round(d.x), top: Math.round(d.y), right: Math.round(d.x + d.width), bottom: Math.round(d.y + d.height) };
+  });
+  const world = { windows, displays };
+  const key = JSON.stringify(world);
+  if (key !== lastWorld) { lastWorld = key; brain.setWorld(world); }
+}
+
+// Poll the cursor instead of forwarding mouse events: forwarding installs a
+// system-wide mouse hook that wakes the app on every mouse report.
+function pollCursor() {
+  if (settings.paused) return;
+  const p = screen.getCursorScreenPoint();
+  brain.setCursor(p.x, p.y);
+  if (brain.held && !wintrack.primaryButtonDown()) brain.input({ type: 'release' });
+  for (const o of overlays.values()) {
+    if (!o.ready || !live(o.win) || !o.win.isVisible()) continue;
+    const b = o.display.bounds;
+    const inside = p.x >= b.x && p.y >= b.y && p.x < b.x + b.width && p.y < b.y + b.height;
+    const pos = inside ? { x: p.x - b.x, y: p.y - b.y } : { x: -1, y: -1 };
+    const key = pos.x + ',' + pos.y;
+    if (key !== o.cursorKey) { o.cursorKey = key; o.win.webContents.send('cursor', pos); }
+  }
+}
+
+/* ---------------- settings, tray ---------------- */
+
+async function change(patch) {
+  const prev = settings;
+  settings = await normalize({ ...settings, ...patch, cats: { ...settings.cats, ...(patch.cats || {}) } });
+  try { saveSettings(app.getPath('userData'), settings); } catch (err) { console.error('[DesktopPet] could not save settings', err); }
+  if (settings.startWithWindows !== prev.startWithWindows) applyLoginItem();
+  brain.setSettings(settings);
+  if (settings.display !== prev.display) reconcileOverlays();
+  for (const o of overlays.values()) updateVisibility(o);
+  broadcast();
+  rebuildTray();
+}
+
+function applyLoginItem() {
+  app.setLoginItemSettings(loginItemOptions({
+    enabled: settings.startWithWindows, isPackaged: app.isPackaged, execPath: process.execPath,
+    appPath: app.getAppPath(), portableFile: process.env.PORTABLE_EXECUTABLE_FILE,
+  }));
+}
+
+function broadcast() {
+  for (const o of overlays.values()) if (live(o.win)) o.win.webContents.send('settings', settings);
+  if (live(appWin)) appWin.webContents.send('settings', settings);
+}
+
+function rebuildTray() {
+  if (!tray) return;
+  const template = menuTemplate(settings, screen.getAllDisplays(), screen.getPrimaryDisplay().id, change, {
+    openApp: () => openApp(), quit: () => app.quit(), ...brain.activities, tossToy: () => brain.tossToy(),
+    beginPin: () => brain.beginPin(),
+    removePin: () => brain.removePin(), toggleQuiet: () => brain.toggleQuiet(),
+  }, catList.cats, catdef.MAX_SHOWN);
+  tray.setContextMenu(Menu.buildFromTemplate(template));
+}
+
+/* ---------------- the app window ---------------- */
+
+const APP_URL = 'app://pet/src/renderer/app/index.html';
+
+function openApp() {
+  if (live(appWin)) {
+    if (appWin.isMinimized()) appWin.restore();
+    appWin.show(); appWin.moveTop(); appWin.focus();
+    return;
+  }
+  appWin = new BrowserWindow({
+    width: 920, height: 640, minWidth: 760, minHeight: 560, useContentSize: true, show: false, title: 'DesktopPet',
+    backgroundColor: '#1f1d33', autoHideMenuBar: true, icon: path.join(ROOT, 'assets', 'icons', 'app.png'),
+    webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs'), sandbox: true, contextIsolation: true },
+  });
+  const win = appWin;
+  // The window only ever shows its own pages; links elsewhere go nowhere.
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(APP_URL)) e.preventDefault(); });
+  win.webContents.on('did-finish-load', guarded(sendStatus));
+  win.on('show', guarded(sendStatus));
+  win.on('restore', guarded(sendStatus));
+  win.loadURL(APP_URL + '#/cats');
+  win.once('ready-to-show', () => { if (live(win)) { win.show(); win.moveTop(); win.focus(); } });
+  win.on('closed', () => {
+    if (appWin === win) appWin = null;
+    clearInterval(statusTimer); statusTimer = null;
+  });
+  clearInterval(statusTimer);
+  statusTimer = setInterval(guarded(sendStatus), STATUS_MS);
+}
+
+// What each cat out on the desktop is doing, for the Cats page: her brain
+// state and the display she is on (counted from 1, in getAllDisplays order).
+function catStatus() {
+  const all = screen.getAllDisplays();
+  const out = {};
+  for (const c of brain.cats.values()) {
+    const d = screen.getDisplayNearestPoint({ x: Math.round(c.x), y: Math.round(c.y) - 1 });
+    out[c.id] = { state: c.state, screen: all.findIndex(x => x.id === d.id) + 1 };
+  }
+  return out;
+}
+
+// Only while someone can see the window.
+function sendStatus() {
+  if (live(appWin) && appWin.isVisible() && !appWin.isMinimized()) appWin.webContents.send('cats:status', catStatus());
+}
+
+function start() {
+  ipcMain.on('pet:ready', e => {
+    const o = overlayOf(e.sender);
+    if (!o) return;
+    o.ready = true; o.cursorKey = '';
+    sendCats(o);
+    o.win.webContents.send('settings', settings);
+    o.win.webContents.send('origin', { x: o.display.bounds.x, y: o.display.bounds.y });
+    updateVisibility(o);
+  });
+  ipcMain.on('pet:clickthrough', (e, ignore) => {
+    const o = overlayOf(e.sender);
+    if (o) o.win.setIgnoreMouseEvents(!!ignore);
+  });
+  ipcMain.on('pet:input', guarded((_e, ev) => {
+    if (!ev || !['pet', 'grab', 'release', 'pin', 'cancelPin'].includes(ev.type)) return;
+    const num = v => (Number.isFinite(v) ? v : undefined);
+    brain.input({ type: ev.type, id: typeof ev.id === 'string' ? ev.id : undefined, x: num(ev.x), y: num(ev.y) });
+  }));
+  ipcMain.handle('settings:get', () => settings);
+  ipcMain.handle('settings:set', async (_e, patch) => { await change(patch || {}); return settings; });
+  ipcMain.handle('settings:displays', () => {
+    const pid = screen.getPrimaryDisplay().id;
+    return screen.getAllDisplays().map(d => ({ id: d.id, label: displayLabel(d, pid) }));
+  });
+
+  ipcMain.handle('cats:list', () => ({ cats: catList.cats.map(listCat), problems: catList.problems }));
+  ipcMain.handle('cats:reload', () => reloadCats());
+  ipcMain.handle('cats:saveUser', async (_e, def) => {
+    const { id } = catstore.saveUserCat(userRoot, def || {}, catList.cats.map(c => c.id));
+    await reloadCats();
+    return { id };
+  });
+  ipcMain.handle('cats:updateUser', (_e, id, patch) => { catstore.updateUserCat(userRoot, id, patch); return reloadCats(); });
+  ipcMain.handle('cats:removeUser', async (_e, id) => {
+    catstore.removeUserCat(userRoot, id);
+    if (settings.cats && id in settings.cats) { const { [id]: _drop, ...rest } = settings.cats; settings = { ...settings, cats: rest }; await change({}); }
+    return reloadCats();
+  });
+  ipcMain.handle('cats:openFolder', async (_e, id) => {
+    const cat = catList.cats.find(c => c.id === id);
+    if (!cat) throw new Error(`no such cat: ${id}`);
+    const err = await shell.openPath(cat.dir);
+    if (err) throw new Error(err);
+  });
+  // With `id` (a loaded user cat) the prompt adds photos to that cat's folder;
+  // without, it names a new folder for the cat.
+  ipcMain.handle('cats:prompt', (_e, { name, photosDir, id } = {}) => {
+    if (typeof name !== 'string' || typeof photosDir !== 'string' || !name.trim() || !photosDir.trim()) throw new Error('a name and a photo folder are needed');
+    if (id != null && typeof id !== 'string') throw new Error('bad cat id');
+    const catDir = catstore.promptCatDir(userRoot, { name, id }, catList.cats);
+    const dir = kitDir();
+    return { text: catstore.buildPrompt({ name, photosDir, catDir, guidePath: path.join(dir, 'ADD_A_CAT.md') }), catDir, kitDir: dir };
+  });
+  ipcMain.handle('cats:pickFolder', async () => {
+    const r = await dialog.showOpenDialog({ properties: ['openDirectory'] });
+    return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
+  });
+
+  app.on('second-instance', () => openApp());
+  app.on('window-all-closed', e => e.preventDefault());
+
+  app.whenReady().then(async () => {
+    settings = await loadSettings(app.getPath('userData'));
+    const { createBrain } = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'brain.mjs')).href);
+    catdef = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'catdef.mjs')).href);
+    catstore = await import(pathToFileURL(path.join(ROOT, 'src', 'main', 'catstore.mjs')).href);
+    settingsLogic = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'settings.mjs')).href);
+    userRoot = path.join(app.getPath('userData'), 'cats');
+    fs.mkdirSync(userRoot, { recursive: true });
+    catList = catstore.loadCats(catRoots());
+    if (process.env.DP_DEBUG) {
+      process.stdout.write(`[cats] ${catList.cats.map(c => c.id).join(' ')}\n`);
+      for (const p of catList.problems) process.stdout.write(`[cats] problem ${p.id}: ${p.errors.join('; ')}\n`);
+    }
+    brain = createBrain({ cats: catList.cats });
+    brain.setSettings(settings);
+    await hideNewCatsPastMax([]);   // none known yet: the first six shown stay out, the ones the brain picks
+    serveApp();
+    tray = new Tray(nativeImage.createFromPath(path.join(ROOT, 'assets', 'icons', 'tray.png')));
+    tray.setToolTip('DesktopPet');
+    tray.on('click', () => tray.popUpContextMenu());
+    reconcileOverlays();
+    if (settings.startWithWindows) applyLoginItem();   // keep the registered path current
+    for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, guarded(reconcileOverlays));
+    guarded(pump)();
+    setInterval(guarded(pump), TRACK_MS);
+    setInterval(guarded(pollCursor), CURSOR_MS);
+    setInterval(guarded(() => { for (const o of overlays.values()) if (live(o.win) && o.win.isVisible()) o.win.setAlwaysOnTop(true, 'screen-saver'); }), 3000);
+    brainLoop();
+    // DP_DEBUG=1: print where each cat is every 2 s (for diagnosing behaviour on a real desktop).
+    if (process.env.DP_DEBUG) setInterval(() => {
+      const line = [...brain.cats.values()].map(c => `${c.id}:${c.state}@${Math.round(c.x)},${Math.round(c.y)}/${c.surface.type}${c.surface.id ?? ''}`).join('  ');
+      process.stdout.write(`[pets] ${new Date().toISOString().slice(11, 19)} ${line}
+`);
+    }, 2000);
+  });
+}
+
+// A second launch just opens the app window of the one already running.
+if (app.requestSingleInstanceLock()) start();
+else app.quit();

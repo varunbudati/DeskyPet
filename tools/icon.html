@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>icon</title></head>
+<body>
+<!-- Renders Ciggy's face to a 32x32 PNG data URL (used to make assets/icons). -->
+<pre id="out"></pre>
+<script type="module">
+import { createSprite, draw, LW, LH } from '../src/renderer/looks/pixel.mjs';
+import { normalizeCat } from '../src/renderer/logic/catdef.mjs';
+const { cat } = normalizeCat(await (await fetch('../assets/cats/ciggy/cat.json')).json(), { id: 'ciggy', source: 'starter' });
+const s = createSprite('ciggy');
+draw(s, { design: cat.pixel, pose: 'sit', face: 'open', t: 0.3, scale: 1 });
+const c = document.createElement('canvas'); c.width = 32; c.height = 32;
+const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+g.drawImage(s.el, 24, 0, 32, 32, 0, 1, 32, 32);
+document.getElementById('out').textContent = c.toDataURL('image/png');
+</script>
+</body></html>

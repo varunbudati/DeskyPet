@@ -1,0 +1,74 @@
+// Settings shape, defaults and validation. Shared by the main process (via
+// dynamic import) and the renderer. Anything unrecognised falls back to its
+// default, so a missing, corrupt or old settings.json can never break startup.
+import { slugify, MAX_SHOWN } from './catdef.mjs';
+
+export const LOOKS = ['pixel', 'photo'];
+export const SIZES = ['S', 'M', 'L'];
+export const ACTIVITIES = ['calm', 'normal', 'playful'];
+
+export const SIZE = {
+  S: { scale: 2, photo: 0.67 },
+  M: { scale: 3, photo: 1 },
+  L: { scale: 4, photo: 1.33 },
+};
+
+export const DEFAULTS = Object.freeze({
+  look: 'pixel',
+  display: null,
+  size: 'M',
+  activity: 'normal',
+  cursorPlay: true,
+  startWithWindows: false,
+  paused: false,
+  cats: Object.freeze({}),   // per cat id: { shown?: bool, collar?: '#rrggbb' }; absent means shown, design collar
+});
+
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const pick = (v, allowed, dflt) => (allowed.includes(v) ? v : dflt);
+const bool = (v, dflt) => (typeof v === 'boolean' ? v : dflt);
+const colour = (v, dflt) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : dflt);
+
+// A cat is shown unless its entry says otherwise.
+export const isShown = (settings, id) => settings?.cats?.[id]?.shown !== false;
+
+// A cat missing from settings is shown, unless six are already shown. `cats`
+// is the list as loaded (in order), `knownIds` the cats loaded before (none
+// at app start). Every new cat that would be shown fills a free place in list
+// order; once six are shown, the rest start hidden. Returns the settings
+// patch that hides them (entries kept whole), or null when none needs it.
+export function hideNewPastMax(settings, cats, knownIds, max = MAX_SHOWN) {
+  const known = new Set(knownIds);
+  let shown = cats.filter(c => known.has(c.id) && isShown(settings, c.id)).length;
+  const patch = {};
+  for (const c of cats) {
+    if (known.has(c.id) || !isShown(settings, c.id)) continue;
+    if (shown < max) shown++;
+    else patch[c.id] = { ...settings?.cats?.[c.id], shown: false };
+  }
+  return Object.keys(patch).length ? { cats: patch } : null;
+}
+
+export function normalizeSettings(raw) {
+  const r = isObj(raw) ? raw : {};
+  const rc = isObj(r.cats) ? r.cats : {};
+  const cats = {};
+  for (const id of Object.keys(rc)) {
+    if (slugify(id) !== id || !isObj(rc[id])) continue;
+    const c = {};
+    if (typeof rc[id].shown === 'boolean') c.shown = rc[id].shown;
+    const collar = colour(rc[id].collar, null);
+    if (collar) c.collar = collar;
+    cats[id] = c;
+  }
+  return {
+    look: pick(r.look, LOOKS, DEFAULTS.look),
+    display: Number.isFinite(r.display) ? r.display : null,
+    size: pick(r.size, SIZES, DEFAULTS.size),
+    activity: pick(r.activity, ACTIVITIES, DEFAULTS.activity),
+    cursorPlay: bool(r.cursorPlay, DEFAULTS.cursorPlay),
+    startWithWindows: bool(r.startWithWindows, DEFAULTS.startWithWindows),
+    paused: bool(r.paused, DEFAULTS.paused),
+    cats,
+  };
+}

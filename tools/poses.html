@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DesktopPet: every pixel pose</title>
+<style>
+  body { margin: 16px; background: #eef0f3; font: 12px "Segoe UI", sans-serif; color: #555; }
+  h3 { margin: 0 0 4px; font-size: 12px; color: #333; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  figure { margin: 0; background: #fff; border-radius: 6px; padding: 4px; text-align: center; }
+  canvas { display: block; image-rendering: pixelated; background: #dfe7ee; }
+</style>
+</head>
+<body>
+<!-- Serve the repo root over http (python -m http.server) and open /tools/poses.html -->
+<div id="rows"></div>
+<script type="module">
+import { POSES, createSprite, draw, renderDesignPreview } from '../src/renderer/looks/pixel.mjs';
+import { normalizeCat } from '../src/renderer/logic/catdef.mjs';
+window.addEventListener('error', e => console.error('POSES-ERROR', e.message));
+window.addEventListener('unhandledrejection', e => console.error('POSES-ERROR', e.reason?.message || e.reason));
+
+const starter = async id => normalizeCat(await (await fetch(`../assets/cats/${id}/cat.json`)).json(), { id, source: 'starter' }).cat.pixel;
+const designed = pixel => normalizeCat({ name: 'test', pixel }).cat.pixel;
+// One designed cat per pattern. solid keeps stripes:true to show the pattern turns them off;
+// tortie asks for white it never gets; tuxedo keeps white:'none' to show it forces chest and socks.
+// solid and tuxedo also carry patches, which only calico and tortie draw: they must show no orange.
+const CATS = [
+  { label: 'molly', design: await starter('molly') },
+  { label: 'ciggy', design: await starter('ciggy') },
+  { label: 'solid, socks, no collar, patches ignored', design: designed({ pattern: 'solid', stripes: true, coat: '#7d7f86', stripe: '#45474d', light: '#c9cbd0', patches: '#d98c3b', white: 'socks', eyes: '#86b84a', collar: null, fur: 'short' }) },
+  { label: 'tabby, chest', design: designed({ pattern: 'tabby', stripes: true, coat: '#d98a3c', stripe: '#8a4a1c', light: '#f2cf9a', white: 'chest', eyes: '#86b84a', collar: '#2f7de1', fur: 'fluffy' }) },
+  { label: 'calico', design: designed({ pattern: 'calico', stripes: false, coat: '#3b3330', stripe: '#1e1916', light: '#efe6d6', patches: '#d98c3b', white: 'chestSocks', eyes: '#c9b23a', collar: '#3aa66a', fur: 'short' }) },
+  { label: 'tortie', design: designed({ pattern: 'tortie', stripes: false, coat: '#2e2622', stripe: '#171210', light: '#8a6a50', patches: '#c8742e', white: 'chestSocks', eyes: '#d8a03a', collar: '#cc2a30', fur: 'fluffy' }) },
+  { label: 'tuxedo, patches ignored', design: designed({ pattern: 'tuxedo', stripes: false, coat: '#24211f', stripe: '#121010', light: '#5a5654', patches: '#d98c3b', white: 'none', eyes: '#d8c040', collar: '#cc2a30', tag: '#ecc94a', fur: 'fluffy' }) },
+  { label: 'pointed', design: designed({ pattern: 'pointed', stripes: false, coat: '#4a3428', stripe: '#2a1c14', light: '#efe3cf', white: 'none', eyes: '#5aa0e0', collar: '#7c3fa9', fur: 'short' }) },
+];
+
+const rows = document.getElementById('rows');
+const tiles = [];
+for (const { label, design } of CATS) {
+  rows.appendChild(Object.assign(document.createElement('h3'), { textContent: `${label} (${design.pattern}, ${design.fur})` }));
+  const row = document.createElement('div'); row.className = 'row'; rows.appendChild(row);
+  for (const pose of POSES) {
+    const s = createSprite(label);
+    const fig = document.createElement('figure');
+    fig.appendChild(s.el);
+    fig.appendChild(Object.assign(document.createElement('figcaption'), { textContent: pose }));
+    row.appendChild(fig);
+    tiles.push({ s, design, pose });
+  }
+}
+// The app window's preview helper: every cat sitting, in a canvas it doesn't size itself.
+rows.appendChild(Object.assign(document.createElement('h3'), { textContent: 'renderDesignPreview (sit)' }));
+const previewRow = document.createElement('div'); previewRow.className = 'row'; rows.appendChild(previewRow);
+const previews = CATS.map(({ label, design }) => {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 160, height: 120 });
+  const fig = document.createElement('figure');
+  fig.appendChild(canvas);
+  fig.appendChild(Object.assign(document.createElement('figcaption'), { textContent: label }));
+  previewRow.appendChild(fig);
+  return { canvas, design };
+});
+const face = pose => pose === 'pet' ? 'happy' : pose === 'fall' ? 'wide' : 'open';
+function frame(ms) {
+  for (const { s, design, pose } of tiles) draw(s, { design, pose, face: face(pose), t: ms / 1000, scale: 2 });
+  for (const { canvas, design } of previews) renderDesignPreview(canvas, design, 'sit', ms / 1000);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>DesktopPet app preview</title><link rel="stylesheet" href="../src/renderer/app/app.css"></head>
+<body>
+<!-- Dev preview of the app window with a stubbed window.petApp (serve the repo root over http):
+     tools/app-preview.html#/cats, #/settings, #/cat/molly, #/add, #/add?edit=pumpkin, #/add?photos=pumpkin.
+     The starters come from assets/cats; two made-up user cats (one with an HTML-looking name) and one
+     broken folder are added. Saving, editing and removing cats change the stub's list the way main does
+     (cats:changed goes out before the call answers); buildPrompt and pickFolder answer like main.
+     ?full adds cats until six are out, to try turning on a seventh. ?screens=1 pretends there is one display. ?clean leaves out the HTML-looking name and the broken folder (for screenshots).
+     window.stub = { cats, problems, changed() } lets a script change the list. -->
+<script type="module">
+  import { normalizeCat, slugify, RESERVED_IDS } from '../src/renderer/logic/catdef.mjs';
+  import { normalizeSettings, isShown } from '../src/renderer/logic/settings.mjs';
+
+  const q = new URLSearchParams(location.search);
+  const catsBase = new URL('../assets/cats/', location.href);
+  const userDir = 'C:\\Users\\you\\AppData\\Roaming\\DesktopPet\\cats\\';
+  const cats = [];
+  for (const id of ['ciggy', 'molly']) {
+    const n = normalizeCat(await (await fetch(new URL(`${id}/cat.json`, catsBase))).json(), { id, source: 'starter' });
+    cats.push({ ...n.cat, baseUrl: new URL(`${id}/`, catsBase).href, dir: `C:\\Program Files\\DesktopPet\\resources\\app\\assets\\cats\\${id}` });
+  }
+  const user = (id, name, pixel) => ({ ...normalizeCat({ name, pixel }, { id, source: 'user' }).cat, baseUrl: `app://pet/usercats/${id}/`, dir: userDir + id });
+  cats.push(user('pumpkin', 'Pumpkin', { pattern: 'tabby', coat: '#d9893a', stripe: '#9a5420', light: '#f1cf98', white: 'chest', eyes: '#9fbf4a', collar: '#2f7de1' }));
+  if (!q.has('clean')) cats.push(user('b-tom-jerry-b', '<b>"Tom" & Jerry</b>', { pattern: 'tuxedo', coat: '#26252b', light: '#f3efe6', eyes: '#d9a63a', collar: '#cc2a30', fur: 'short' }));
+  if (q.has('full')) {
+    cats.push(user('smoke', 'Smoke', { pattern: 'solid', coat: '#8c8f99', light: '#b9bcc4', eyes: '#d9a63a', collar: '#7c3fa9' }));
+    cats.push(user('mochi', 'Mochi', { pattern: 'pointed', coat: '#5a4636', light: '#efe3cf', eyes: '#5aa0d8', collar: null, fur: 'short' }));
+    cats.push(user('biscuit', 'Biscuit', { pattern: 'tortie', coat: '#3a2c26', light: '#c99a6a', patches: '#d98c3b', eyes: '#d9a63a' }));
+  }
+  const problems = q.has('clean') ? [] : [{ id: 'smudge', dir: userDir + 'smudge', errors: ['cannot read cat.json: missing'] }];
+  const displays = [{ id: 1, label: 'Display 1 · 2560×1440 (main)' }, { id: 2, label: 'Display 2 · 1920×1080' }].slice(0, Number(q.get('screens')) || 2);
+
+  let settings = normalizeSettings({ cats: { 'b-tom-jerry-b': { shown: false } } });
+  const subs = { settings: [], cats: [], status: [] };
+  const kitDir = 'C:\\Users\\you\\AppData\\Roaming\\DesktopPet\\kit';
+  const list = () => structuredClone({ cats, problems });   // fresh copies, as over IPC
+  // Like main: cats:changed goes out before the call answers.
+  const changed = () => { subs.cats.forEach(f => f(list())); return list(); };
+  const ipcError = (ch, msg) => new Error(`Error invoking remote method '${ch}': Error: ${msg}`);
+  // catstore's uniqueUserId, without the folder check.
+  const freeId = name => {
+    const base = slugify(name);
+    let id = base;
+    for (let n = 2; RESERVED_IDS.includes(id) || cats.some(c => c.id === id); n++) id = base.slice(0, 24 - `-${n}`.length).replace(/-+$/, '') + `-${n}`;
+    return id;
+  };
+  const userIndex = (ch, id) => {
+    const i = cats.findIndex(c => c.id === id && c.source === 'user');
+    if (i < 0) throw ipcError(ch, `no such user cat: ${id}`);
+    return i;
+  };
+  window.stub = { cats, problems, changed };
+  window.patches = [];
+  window.petApp = {
+    getCats: async () => list(),
+    reloadCats: async () => changed(),
+    saveCat: async ({ name, pixel } = {}) => {
+      const r = normalizeCat({ name, pixel }, { id: '', source: 'user' });
+      if (!r.ok) throw ipcError('cats:saveUser', r.errors.join('; '));
+      const id = freeId(r.cat.name);
+      cats.push(user(id, r.cat.name, r.cat.pixel));
+      changed();
+      return { id };
+    },
+    updateCat: async (id, patch = {}) => {
+      const i = userIndex('cats:updateUser', id), c = cats[i];
+      const r = normalizeCat({ name: patch.name ?? c.name, pixel: { ...c.pixel, ...patch.pixel }, traits: c.traits, photos: c.photos }, { id, source: 'user' });
+      if (!r.ok) throw ipcError('cats:updateUser', r.errors.join('; '));
+      cats[i] = { ...r.cat, baseUrl: c.baseUrl, dir: c.dir };
+      return changed();
+    },
+    removeCat: async id => {
+      cats.splice(userIndex('cats:removeUser', id), 1);
+      if (settings.cats[id]) {
+        const { [id]: _drop, ...rest } = settings.cats;
+        settings = normalizeSettings({ ...settings, cats: rest });
+        subs.settings.forEach(f => f(settings));
+      }
+      return changed();
+    },
+    openFolder: async id => { window.opened = id; },
+    // Like main's cats:prompt, with catstore.buildPrompt's wording.
+    buildPrompt: async ({ name, photosDir, id } = {}) => {
+      if (!name?.trim() || !photosDir?.trim()) throw ipcError('cats:prompt', 'a name and a photo folder are needed');
+      let catDir;
+      if (id != null) {
+        const c = cats.find(x => x.id === id);
+        if (!c || c.source !== 'user') throw ipcError('cats:prompt', `not a user cat: ${id}`);
+        catDir = c.dir;
+      } else catDir = userDir + freeId(name);
+      const qp = p => (/\s/.test(p) ? `"${p}"` : p);
+      const guide = kitDir + '\\ADD_A_CAT.md';
+      const text = `Add my cat to DesktopPet. My cat is called ${name}, and the photos and videos are in ${qp(photosDir)}. ` +
+        `Follow the guide at ${qp(guide)}: pick the clearest photo for each pose, cut them out, turn any good videos into loops, ` +
+        `write the cat's profile into ${qp(catDir)}, and show me the preview before finishing.`;
+      return { text, catDir, kitDir };
+    },
+    pickFolder: async () => 'C:\\Users\\you\\Pictures\\My Cat Photos',
+    getSettings: async () => settings,
+    // Like main: a patch's cats replace whole entries.
+    setSettings: async patch => {
+      window.patches.push(patch);
+      settings = normalizeSettings({ ...settings, ...patch, cats: { ...settings.cats, ...(patch.cats || {}) } });
+      subs.settings.forEach(f => f(settings));
+      return settings;
+    },
+    displays: async () => displays,
+    onChange: f => subs.settings.push(f),
+    onCats: f => subs.cats.push(f),
+    onStatus: f => subs.status.push(f),
+  };
+
+  // Pretend main reports what the cats out on the desktop are doing, once a second.
+  const STATES = ['sleep', 'walk', 'pet', 'sit', 'climb', 'held'];
+  const report = () => {
+    const out = {};
+    cats.filter(c => isShown(settings, c.id)).slice(0, 6).forEach((c, i) => { out[c.id] = { state: STATES[i], screen: 1 + (i % displays.length) }; });
+    subs.status.forEach(f => f(out));
+  };
+
+  // The page itself is the app's real index.html.
+  const html = await (await fetch('../src/renderer/app/index.html')).text();
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  document.body.replaceChildren(...[...doc.body.children].filter(n => n.tagName !== 'SCRIPT'));
+  await import('../src/renderer/app/app.mjs');
+  report();
+  setInterval(report, 1000);
+</script>
+</body>
+</html>

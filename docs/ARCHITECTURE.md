@@ -1,0 +1,92 @@
+# Architecture
+
+DesktopPet is an Electron app (Windows only) written as plain ES modules with no build step. One idea runs through it: **cats are data**. The brain, the looks and the app window know nothing about particular cats; they read a list of cat definitions.
+
+## Processes
+
+```
+main process (src/main)                         renderer windows
+  brain (src/renderer/logic, no DOM)   frame     overlay x one per display  -> draws cats, hit-tests the cursor
+  window tracker (Win32 via koffi) ──────────>   app window (src/renderer/app) -> Cats, Cat, Add, Settings pages
+  cursor poll, tray, settings, cat loader  <───  input events, settings and cat changes over IPC
+```
+
+Coordinates shared between the brain and the overlays are global DIPs (the whole multi-monitor desktop in one space). Each overlay is told its display's origin and subtracts it.
+
+### Main process (`src/main/`)
+
+- `main.js`: starts everything. Creates a transparent, click-through, always-on-top overlay per display, runs the brain loop, polls the cursor (no mouse hook) and the open windows, hides a display's overlay while a fullscreen app covers it, owns the app window, registers the `app://` protocol that serves the repo files and the user cats' pictures (images only) to the renderers, and handles all IPC.
+- `wintrack.js`: lists the visible top-level windows (z-order, on-screen frame in physical pixels) from Win32 through `koffi`.
+- `displays.js`: pure helpers: choosing a display, converting physical window rectangles to DIPs, fullscreen detection, display labels.
+- `store.js`: loads and saves `settings.json` in `%APPDATA%\DesktopPet`; validation lives in `logic/settings.mjs`.
+- `catstore.mjs`: reads cat folders from disk, validates them, and creates, updates and removes user cats; builds the prompt for the photo-cat route. Also used by the node tests.
+- `cats.js`: copies the AI kit into `%APPDATA%\DesktopPet\kit` and turns cats into the plain copies sent to the renderers (overlays get no folder paths).
+- `tray.js`: builds the tray menu from the current settings.
+
+### The brain (`src/renderer/logic/`)
+
+Pure modules, loaded by the main process and by the simulator page alike.
+
+- `brain.mjs`: state, decisions and physics for every cat, including toys, the perch and quiet time. `tick()` returns a frame: where each cat is and which pose and facing to draw.
+- `surfaces.mjs`: turns display work areas and window frames into floors and ledges, splitting a ledge where a higher window covers it.
+- `behavior.mjs`: what a cat does next (hop, leap or climb to a ledge, roam to another screen, nap, play).
+- `attach.mjs`: riding along with a window as it moves. `props.mjs`: the cushion and the toy mouse.
+- `clickthrough.mjs`: when clicks pass through an overlay. `settings.mjs`: settings and defaults.
+- `catdef.mjs`: the `cat.json` format, defaults and validation. `describe.mjs`: turns "orange tabby, white chest" into a pixel design. `metrics.mjs`: sprite sizes, anchors and pose lookup.
+
+### Overlays and looks
+
+`overlay.mjs` is one instance per display. It draws whichever cats touch its display (a cat straddling the seam shows on both), and reports pets and drags back to the brain. It draws through a **look**, behind one interface:
+
+- `looks/pixel.mjs` draws a cat procedurally at 64x48 from the cat's `pixel` design.
+- `looks/photo.mjs` shows the cat's cut-out photos or animation frames. A cat without photos falls back to the pixel look, so every cat works in both looks.
+
+### App window (`src/renderer/app/`)
+
+A single page with a hash router (`#/cats`, `#/cat/<id>`, `#/add`, `#/settings`). Each page in `pages/` exports `mount(root, app, route)`. `ui.mjs` holds the DOM helpers (text only ever goes in as text, never HTML); `status.mjs` and `catinfo.mjs` are pure helpers shared with the tests. The window talks to main through `window.petApp` (`src/preload.cjs`); overlays use `window.pet`.
+
+## Data flow
+
+1. At start, and on **Reload cats**, main loads cats from two roots: starters in `assets/cats/` and user cats in `%APPDATA%\DesktopPet\cats/`. Each valid folder becomes a cat; a broken one is reported as a problem and skipped, never fatal.
+2. The cat list goes to the brain (`setCats`), the overlays and the app window over the `cats` IPC channel. Settings changes (tray or app window) follow the same path.
+3. The brain ticks every 16 to 250 ms depending on activity; main sends the frame to each overlay. About 8 times a second main lists the open windows and gives the brain a new world; the cursor is polled about 30 times a second.
+4. Overlays draw and send input back (`pet:input`); the brain decides.
+
+## Cats on disk
+
+A cat is a folder `<root>/<id>/` containing `cat.json` and optional photos. The id is the folder name: lowercase `a-z`, `0-9` and single dashes (no leading or trailing dash), at most 24 characters (an id is valid when `slugify` in `catdef.mjs` leaves it unchanged); `molly` and `ciggy` are reserved for the starters.
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "Pumpkin",
+  "pixel":  { "pattern": "tabby", "coat": "#d98a3d", "eyes": "#9fbf4a", "collar": "#2f7de1", "...": "..." },
+  "traits": { "likesHeights": true, "inspectsEdges": false, "rollChance": 0.3, "rollSeconds": 3.6 },
+  "photos": {
+    "poses":  { "sit": { "file": "photos/sit.png", "h": 110, "facing": 0 } },
+    "states": { "sit": "sit", "stand": "sit" }
+  }
+}
+```
+
+`pixel` is the design the pixel look draws. `photos.poses` are transparent PNG cut-outs (or `frames` plus `fps` for a loop) with a height in pixels (16 to 600) and the direction the cat faces; `photos.states` maps the brain's states (walk, sit, sleep, climb and so on) to poses, and a state without a pose borrows `sit`. Pairs of cats can share a joint cuddle picture, listed in `assets/cats/pairs.json`. `npm run validate-cat -- <folder>` checks a folder.
+
+Each loaded cat also gets a revision, worked out from the size and modified time of her `cat.json` and pictures. Every picture URL carries it (`?r=<rev>`, see `photoUrl` in `metrics.mjs`), so a pose redone under the same file name shows after **Reload cats** instead of the cached picture.
+
+## The AI kit
+
+The photo-cat route is an AI assistant following [ADD_A_CAT.md](ADD_A_CAT.md) with a small toolkit: `tools/make_cutout.py` and `make_walk.py` (local background removal with rembg), `requirements.txt`, `validate_cat.mjs`, and `catdef.mjs`. The installer ships them as `resources/kit/`; at run time main copies them to `%APPDATA%\DesktopPet\kit` (from `tools/` and `docs/` when running from source) and the Add page's prompt points the assistant there. The app itself does no photo processing and never sends anything anywhere.
+
+## Testing
+
+- `npm test` runs the unit tests in `test/` with `node --test` (all the pure modules, the cat store, the tray, the validator).
+- `tools/sim.html` hosts the brain and one overlay in a normal browser on a fake two-screen desktop. `bash tools/run-scenarios.sh` drives it in headless Chrome through scripted scenarios (hover, lost mouse-up, pinning, photo loops, fallbacks, cuddling, roaming).
+- `bash tools/check-pixels.sh compare` renders every pixel pose of both starters and compares them with `test/fixtures/pixel-baseline.json`, so a drawing change is always deliberate.
+- `tools/app-preview.html` shows the app window against a stubbed `window.petApp`, and `tools/poses.html` shows every pixel pose.
+
+## Design constraints
+
+- At most six cats out at once (`MAX_SHOWN`).
+- No network access from the app.
+- Light on the CPU: the brain's tick rate drops when nothing moves, and the idle target is under 2% total CPU with two cats (measured: 0.9–1.6% with 2 cats, 1.9–2.9% with 6; all processes, 60 s per look, two screens, 8 logical cores; six cats in the pixel look cost the most).
+- A failing overlay, cat or photo must never block the user's clicks or take the app down: overlays fall back to click-through, a broken cat folder is skipped, a broken photo falls back to the pixel look.

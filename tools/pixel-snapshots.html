@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DesktopPet: pixel snapshots</title>
+</head>
+<body>
+<!-- Serve the repo root over http and run `bash tools/check-pixels.sh baseline|compare`.
+     ?api=design (default) loads each cat's design from assets/cats/<cat>/cat.json and renders with
+     draw(sprite, { design, ... }). The old ?api=kind renderer API has been removed.
+     Output: the #out element holds JSON { "<cat>|<pose>|<face>|<t>": sha256-of-RGBA } once rendering has finished. -->
+<pre id="out">PENDING</pre>
+<script type="module">
+import { POSES, createSprite, draw } from '../src/renderer/looks/pixel.mjs';
+import { normalizeCat } from '../src/renderer/logic/catdef.mjs';
+
+const out = document.getElementById('out');
+const api = new URLSearchParams(location.search).get('api') || 'design';
+const CATS = ['molly', 'ciggy'];
+const FACES = ['open', 'blink', 'happy', 'wide'];
+const TIMES = [0, 0.3, 1.7, 3.1];
+
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+async function loadDesign(cat) {
+  const res = await fetch(`../assets/cats/${cat}/cat.json`);
+  if (!res.ok) throw new Error(`${cat}/cat.json: HTTP ${res.status}`);
+  const n = normalizeCat(await res.json(), { id: cat, source: 'starter' });
+  if (!n.ok) throw new Error(`${cat}/cat.json: ${n.errors.join('; ')}`);
+  return n.cat.pixel;
+}
+
+async function renderDesign(cat, design, pose, face, t) {
+  const sprite = createSprite(cat); // fresh sprite per frame: draw() skips repeated keys
+  draw(sprite, { design, pose, face, t, scale: 1, dpr: 1, twitch: false });
+  const { width, height } = sprite.el;
+  return hex(await crypto.subtle.digest('SHA-256', sprite.ctx.getImageData(0, 0, width, height).data));
+}
+
+try {
+  if (api === 'kind') throw new Error('api=kind was removed: the renderer now draws from designs (use api=design)');
+  if (api !== 'design') throw new Error(`unknown api=${api}`);
+  const result = {};
+  for (const cat of CATS) {
+    const design = await loadDesign(cat);
+    for (const pose of POSES) for (const face of FACES) for (const t of TIMES) {
+      result[`${cat}|${pose}|${face}|${t}`] = await renderDesign(cat, design, pose, face, t);
+    }
+  }
+  out.textContent = JSON.stringify(result);
+} catch (e) {
+  out.textContent = `ERROR: ${e.message}`;
+}
+</script>
+</body>
+</html>

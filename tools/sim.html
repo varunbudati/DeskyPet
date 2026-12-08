@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DesktopPet: two-screen simulator</title>
+<link rel="stylesheet" href="../src/renderer/overlay.css">
+<style>
+  /* A fake two-screen desktop behind one overlay, for trying the brain and the
+     overlay in a normal browser. Screen A (left) is shorter, to exercise screens of different sizes. */
+  html, body { background: #20232a !important; }
+  .screen { position: absolute; background: linear-gradient(165deg, #4f7398, #86aac2 55%, #c9d6cf); }
+  .taskbar { position: absolute; top: 0; bottom: 0; width: 48px; background: rgba(28,30,36,.92); }
+  .fakewin { position: absolute; background: #fbfbfd; border-radius: 8px 8px 0 0; box-shadow: 0 8px 28px rgba(0,0,0,.25); font: 12px "Segoe UI", sans-serif; color: #59606c; }
+  .fakewin .bar { height: 28px; background: #e8ebf1; border-radius: 8px 8px 0 0; padding: 5px 12px; cursor: move; }
+  #log { position: fixed; right: 8px; top: 8px; font: 11px monospace; background: rgba(0,0,0,.6); color: #fff; padding: 4px 8px; border-radius: 4px; z-index: 99; }
+  #stage { z-index: 5; }
+</style>
+</head>
+<body>
+<!-- Serve the repo root over http (python -m http.server 8765) and open /tools/sim.html.
+     ?look=photo&size=L&activity=playful pick settings; drag the fake windows by their title bars.
+     ?scenario=hover-hold|lost-mouseup|roam runs a scripted check (see tools/run-scenarios.sh). -->
+<div id="log">click-through: on</div>
+<pre id="hist" style="display:none"></pre>
+<pre id="result" style="display:none"></pre>
+<div id="stage"></div>
+<script type="module">
+  import { createBrain } from '../src/renderer/logic/brain.mjs';
+  import { normalizeCat } from '../src/renderer/logic/catdef.mjs';
+  const q = new URLSearchParams(location.search);
+  const W = innerWidth, H = innerHeight;
+  const AW = Math.round(W * 0.45), AH = Math.round(H * 0.78);
+  const displays = [
+    { id: 1, bounds: { x: 0, y: 0, width: AW, height: AH }, work: { x: 48, y: 0, width: AW - 48, height: AH } },
+    { id: 2, bounds: { x: AW, y: 0, width: W - AW, height: H }, work: { x: AW + 48, y: 0, width: W - AW - 48, height: H } },
+  ];
+  for (const d of displays) {
+    const s = document.createElement('div'); s.className = 'screen';
+    Object.assign(s.style, { left: d.bounds.x + 'px', top: d.bounds.y + 'px', width: d.bounds.width + 'px', height: d.bounds.height + 'px' });
+    s.innerHTML = '<div class="taskbar"></div>';
+    document.body.insertBefore(s, document.getElementById('stage'));
+  }
+  const fake = [
+    { id: 11, left: 200, top: 120, right: 640, bottom: 400, title: 'Notes' },
+    { id: 12, left: AW + 260, top: H - 360, right: AW + 760, bottom: H, title: 'Browser' },
+  ];
+  for (const f of fake) {
+    const d = document.createElement('div'); d.className = 'fakewin'; f.el = d;
+    d.innerHTML = `<div class="bar">${f.title}</div>`;
+    document.body.insertBefore(d, document.getElementById('stage'));
+    let grab = null;
+    d.querySelector('.bar').addEventListener('mousedown', e => { grab = { dx: e.clientX - f.left, dy: e.clientY - f.top }; e.stopPropagation(); });
+    addEventListener('mousemove', e => { if (!grab) return; const w = f.right - f.left, h = f.bottom - f.top; f.left = e.clientX - grab.dx; f.top = e.clientY - grab.dy; f.right = f.left + w; f.bottom = f.top + h; });
+    addEventListener('mouseup', () => grab = null);
+  }
+  const paint = () => { for (const f of fake) Object.assign(f.el.style, { left: f.left + 'px', top: f.top + 'px', width: (f.right - f.left) + 'px', height: (f.bottom - f.top) + 'px' }); requestAnimationFrame(paint); };
+  paint();
+
+  // The starters load from their cat.json files, as catstore does in the app;
+  // Pumpkin has no photos, so she is always drawn in the pixel look.
+  const catsBase = new URL('../assets/cats/', location.href);
+  const cats = [];
+  for (const id of ['ciggy', 'molly']) {
+    const n = normalizeCat(await (await fetch(new URL(`${id}/cat.json`, catsBase))).json(), { id, source: 'starter' });
+    cats.push({ ...n.cat, baseUrl: new URL(`${id}/`, catsBase).href });
+  }
+  const pumpkin = normalizeCat({ name: 'Pumpkin', pixel: { pattern: 'tuxedo', coat: '#23232b', light: '#f2efe8', white: 'chestSocks', eyes: '#d8c24a', collar: '#d9534f' } }, { id: 'pumpkin', source: 'user' });
+  cats.push({ ...pumpkin.cat, photos: null, baseUrl: new URL('pumpkin/', catsBase).href });
+  const pairs = {};
+  for (const [key, levels] of Object.entries(await (await fetch(new URL('pairs.json', catsBase))).json())) {
+    const c = levels.cuddle;
+    if (c) pairs[key] = { url: new URL(c.file, catsBase).href, h: c.h, facing: c.facing };
+  }
+  const brain = createBrain({ cats });
+  const settings = { look: q.get('look') || 'pixel', size: q.get('size') || 'M', activity: q.get('activity') || 'playful' };
+  brain.setSettings(settings);
+  const sendWorld = () => brain.setWorld({ windows: fake.map(({ id, left, top, right, bottom }) => ({ id, left, top, right, bottom })), displays });
+  sendWorld(); setInterval(sendWorld, 125);
+  addEventListener('mousemove', e => brain.setCursor(e.clientX, e.clientY));
+
+  // Stand-in for the preload bridge: the overlay talks straight to the in-page brain.
+  let onFrame = () => {}, cursorCb = () => {};
+  window.simCT = true;
+  window.pet = {
+    onOrigin: cb => cb({ x: 0, y: 0 }),
+    onSettings: cb => setTimeout(() => cb(settings), 0),
+    onFrame: cb => { onFrame = cb; },
+    onCursor: cb => { cursorCb = cb; },
+    onCats: cb => setTimeout(() => cb({ cats, pairs }), 0),
+    setClickThrough: v => { window.simCT = v; },
+    input: ev => brain.input(ev),
+    ready() {},
+  };
+  const loop = () => { const f = brain.tick(); onFrame(f); setTimeout(loop, f.rate); };
+  loop();
+  await import('../src/renderer/overlay.mjs');
+
+  const history = [];
+  setInterval(() => {
+    const line = [...brain.cats.values()].map(c => `${c.id}:${c.state}@${Math.round(c.x)},${Math.round(c.y)}${c.surface.id != null ? '/' + c.surface.type[0] + c.surface.id : ''}`).join('  ');
+    if (history[history.length - 1] !== line) history.push(line);
+    document.getElementById('hist').textContent = history.slice(-80).join('\n');
+    document.getElementById('log').textContent = `click-through: ${simCT ? 'on' : 'off'}  ${line}`;
+  }, 200);
+
+  // ---- scripted checks; result goes to #result ----
+  const report = (name, ok, detail) => { document.getElementById('result').textContent = `SCENARIO ${name}: ${ok ? 'PASS' : 'FAIL'} ${detail}`; };
+  // Put every cat to sleep in place, but only once none is airborne. A cat caught mid-jump or mid-fall has
+  // surface 'air'; overwriting her state leaves her falling, landing and walking off (and on the way a still
+  // roaming cat can cuddle a frozen one, which also rewrites its state). One synchronous check, then freeze
+  // all cats at once, so nothing else gets a tick in between; `then` runs in the same breath.
+  const freeze = then => {
+    const grounded = () => [...brain.cats.values()].every(c => c.surface.type !== 'air' && !['jump', 'fall', 'climb', 'held'].includes(c.state));
+    const go = () => {
+      if (!grounded()) return setTimeout(go, 20);
+      for (const c of brain.cats.values()) Object.assign(c, { state: 'sleep', dur: 600, t0: performance.now() / 1000, data: {} });
+      then?.();
+    };
+    go();
+  };
+  // A point well inside the cat (solid for 8 px around), not an ear tip that animates.
+  const opaquePoint = id => {
+    const s = globalThis.__petOverlay.sprites.get(id);
+    const solid = (lx, ly) => s.hitTest(s.flip ? s.width - lx : lx, ly);
+    for (let ly = 8; ly < s.height - 8; ly += 3) for (let lx = 8; lx < s.width - 8; lx += 3) {
+      let ok = true;
+      for (const [dx, dy] of [[0, 0], [-8, 0], [8, 0], [0, -8], [0, 8]]) ok = ok && solid(lx + dx, ly + dy);
+      if (ok) return { x: s.left + lx, y: s.top + ly };
+    }
+    return null;
+  };
+  const scenarios = {
+    'hover-hold'() {
+      freeze(() => setTimeout(() => {
+        cursorCb(opaquePoint('molly'));                  // cursor arrives over Molly, then stays still
+        setTimeout(() => report('hover-hold', simCT === false, `click-through after 2.5 s still over the cat: ${simCT ? 'on' : 'off'}`), 2500);
+      }, 600));
+    },
+    'lost-mouseup'() {
+      freeze(() => setTimeout(() => {
+        const p = opaquePoint('molly');
+        cursorCb(p);
+        dispatchEvent(new MouseEvent('mousedown', { clientX: p.x, clientY: p.y, button: 0, buttons: 1 }));
+        dispatchEvent(new MouseEvent('mousemove', { clientX: p.x + 60, clientY: p.y - 40, buttons: 1 }));
+        brain.setCursor(p.x + 300, p.y - 300);
+        dispatchEvent(new MouseEvent('mousemove', { clientX: p.x + 300, clientY: p.y - 300, buttons: 0 }));   // released elsewhere; mouseup lost
+        setTimeout(() => { const c = brain.cats.get('molly'); report('lost-mouseup', c.state !== 'held' && simCT === true, `state=${c.state} click-through=${simCT ? 'on' : 'off'}`); }, 900);
+      }, 600));
+    },
+    'pin-click'() {
+      brain.beginPin();
+      setTimeout(() => {
+        const catching = simCT === false;                     // overlay must catch the placement click
+        brain.setCursor(5, 5);                                // polled cursor lags; the click carries its own position
+        dispatchEvent(new MouseEvent('mousedown', { clientX: 420, clientY: 124, button: 0, buttons: 1 }));
+        dispatchEvent(new MouseEvent('mouseup', { clientX: 420, clientY: 124, button: 0, buttons: 0 }));
+        setTimeout(() => {
+          const a = brain.activities;
+          report('pin-click', catching && a.pinned && !a.placing && simCT === true,
+            `caught-while-placing=${catching} pinned=${a.pinned} placing=${a.placing} click-through-after=${simCT ? 'on' : 'off'}`);
+        }, 700);
+      }, 500);
+    },
+    // Needs ?look=photo. Holds Molly in a state and records which frame is on screen.
+    'photo-loop'() {
+      const hold = (state, id = 'molly') => { const c = brain.cats.get(id); Object.assign(c, { state, dur: 600, t0: performance.now() / 1000, data: {} }); };
+      const seen = { loaf: new Set(), bellyroll: new Set(), ciggy: new Set() };
+      const sample = state => seen[state].add(globalThis.__petOverlay.sprites.get('molly').file);
+      // Everyone settles asleep first, so no cat is mid-air and no free cat (Pumpkin) cuddles the held ones.
+      freeze(() => {
+      hold('loaf'); hold('loaf', 'ciggy');
+      [300, 700, 1100, 1500].forEach(ms => setTimeout(() => { sample('loaf'); seen.ciggy.add(globalThis.__petOverlay.sprites.get('ciggy').file); }, ms));
+      setTimeout(() => {
+        hold('bellyroll');
+        [300, 700, 1100, 1500].forEach(ms => setTimeout(() => sample('bellyroll'), ms));
+      }, 1800);
+      setTimeout(() => {
+        const ok = seen.loaf.size >= 2 && [...seen.loaf].every(f => f.startsWith('photos/sunbathe/')) &&
+                   seen.bellyroll.size >= 2 && [...seen.bellyroll].every(f => f.startsWith('photos/roll/')) &&
+                   seen.ciggy.size >= 2 && [...seen.ciggy].every(f => f.startsWith('photos/rug/'));
+        report('photo-loop', ok, `molly loaf=${[...seen.loaf].join(',')} molly roll=${[...seen.bellyroll].join(',')} ciggy loaf=${[...seen.ciggy].join(',')}`);
+      }, 3600);
+      });
+    },
+    // Needs ?look=photo. Pumpkin has no photos: she is a pixel canvas while Molly is a photo img.
+    'pixel-fallback'() {
+      freeze(() => setTimeout(() => {
+        const sp = globalThis.__petOverlay.sprites;
+        const p = sp.get('pumpkin'), m = sp.get('molly');
+        const ok = !!p && !!m && p.el instanceof HTMLCanvasElement && !p.img && m.img instanceof HTMLImageElement;
+        report('pixel-fallback', ok, `pumpkin=${p?.el.tagName} molly=${m?.el.querySelector('img') ? 'IMG' : m?.el.tagName}`);
+      }, 1500));
+    },
+    // Needs ?look=photo. Molly's photo fails after loading: she falls back to a visible pixel canvas, Ciggy stays a photo.
+    'photo-broken'() {
+      freeze(() => setTimeout(() => {
+        const sp = globalThis.__petOverlay.sprites;
+        const before = sp.get('molly')?.img instanceof HTMLImageElement;
+        sp.get('molly').img.dispatchEvent(new Event('error'));
+        setTimeout(() => {
+          const m = sp.get('molly'), c = sp.get('ciggy');
+          const ok = before && m.el instanceof HTMLCanvasElement && m.el.style.display !== 'none' && c.img instanceof HTMLImageElement;
+          report('photo-broken', ok, `molly=${m.el.tagName} display='${m.el.style.display}' ciggy=${c.img ? 'IMG' : c.el.tagName}`);
+        }, 600);
+      }, 1500));
+    },
+    // Needs ?look=photo. Molly and Ciggy cuddle as partners: the combined sprite shows, theirs hide, Pumpkin stays.
+    'pair-cuddle'() {
+      freeze(() => {                                         // settle first, then pair up
+      const mo = brain.cats.get('molly'), ci = brain.cats.get('ciggy'), pu = brain.cats.get('pumpkin');
+      const t0 = performance.now() / 1000;
+      Object.assign(mo, { state: 'cuddle', dur: 600, t0, data: { partner: 'ciggy' } });
+      Object.assign(ci, { state: 'cuddle', dur: 600, t0, data: { partner: 'molly' } });
+      Object.assign(pu, { state: 'sleep', dur: 600, t0, data: {} });
+      Object.assign(ci, { x: mo.x + 30, y: mo.y, surface: mo.surface });
+      setTimeout(() => {
+        const sp = globalThis.__petOverlay.sprites;
+        const shown = id => sp.get(id) && sp.get(id).el.style.display !== 'none';
+        const combined = [...document.querySelectorAll('.sprite.photo')].filter(e => ![...sp.values()].some(s => s.el === e) && e.style.display !== 'none').length;
+        const ok = combined === 1 && !shown('molly') && !shown('ciggy') && shown('pumpkin');
+        report('pair-cuddle', ok, `combined=${combined} molly=${shown('molly')} ciggy=${shown('ciggy')} pumpkin=${shown('pumpkin')} states=${mo.state}/${ci.state}`);
+      }, 1200);
+      });
+    },
+    roam() {
+      const seen = { molly: new Set(), ciggy: new Set(), pumpkin: new Set() };
+      const iv = setInterval(() => { for (const c of brain.cats.values()) if (c.surface.type === 'floor') seen[c.id].add(c.surface.id); }, 100);
+      setTimeout(() => {
+        clearInterval(iv);
+        const both = [...seen.molly, ...seen.ciggy, ...seen.pumpkin];
+        report('roam', both.includes(1) && both.includes(2), `molly floors=${[...seen.molly]} ciggy floors=${[...seen.ciggy]}`);
+      }, 110000);
+    },
+  };
+  if (q.get('scenario')) setTimeout(() => scenarios[q.get('scenario')](), 1500);
+  addEventListener('error', e => console.error('SIM-ERROR', e.message));
+</script>
+</body>
+</html>

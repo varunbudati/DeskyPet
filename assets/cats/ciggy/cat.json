@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "name": "Ciggy",
+  "pixel": {
+    "pattern": "calico",
+    "stripes": true,
+    "coat": "#6f5739",
+    "stripe": "#2d2116",
+    "light": "#f6f1e7",
+    "patches": "#d98c3b",
+    "white": "chestSocks",
+    "eyes": "#b6b14d",
+    "collar": "#cc2a30",
+    "tag": "#ecc94a",
+    "nose": "#e6a49c",
+    "earIn": "#e2aa9d",
+    "fur": "fluffy"
+  },
+  "traits": {
+    "likesHeights": false,
+    "inspectsEdges": true,
+    "rollChance": 0.4,
+    "rollSeconds": 2.4
+  },
+  "photos": {
+    "poses": {
+      "walk": {
+        "file": "photos/walk.png",
+        "h": 96,
+        "facing": 1
+      },
+      "roll": {
+        "file": "photos/roll.png",
+        "h": 84,
+        "facing": 1
+      },
+      "sit": {
+        "file": "photos/sit.png",
+        "h": 128,
+        "facing": 0
+      },
+      "loaf": {
+        "file": "photos/loaf.png",
+        "h": 92,
+        "facing": 1
+      },
+      "bellyup": {
+        "file": "photos/bellyup.png",
+        "h": 64,
+        "facing": 1
+      },
+      "rug": {
+        "file": "photos/rug/00.png",
+        "h": 100,
+        "facing": -1,
+        "fps": 6,
+        "frames": [
+          "photos/rug/00.png",
+          "photos/rug/01.png",
+          "photos/rug/02.png",
+          "photos/rug/03.png",
+          "photos/rug/04.png",
+          "photos/rug/05.png",
+          "photos/rug/06.png",
+          "photos/rug/07.png",
+          "photos/rug/08.png",
+          "photos/rug/09.png",
+          "photos/rug/10.png",
+          "photos/rug/11.png",
+          "photos/rug/12.png",
+          "photos/rug/13.png",
+          "photos/rug/14.png",
+          "photos/rug/15.png",
+          "photos/rug/16.png",
+          "photos/rug/17.png",
+          "photos/rug/18.png",
+          "photos/rug/19.png",
+          "photos/rug/20.png",
+          "photos/rug/19.png",
+          "photos/rug/18.png",
+          "photos/rug/17.png",
+          "photos/rug/16.png",
+          "photos/rug/15.png",
+          "photos/rug/14.png",
+          "photos/rug/13.png",
+          "photos/rug/12.png",
+          "photos/rug/11.png",
+          "photos/rug/10.png",
+          "photos/rug/09.png",
+          "photos/rug/08.png",
+          "photos/rug/07.png",
+          "photos/rug/06.png",
+          "photos/rug/05.png",
+          "photos/rug/04.png",
+          "photos/rug/03.png",
+          "photos/rug/02.png",
+          "photos/rug/01.png"
+        ]
+      }
+    },
+    "states": {
+      "walk": "walk",
+      "stretch": "walk",
+      "bat": "walk",
+      "bellyroll": "roll",
+      "stand": "sit",
+      "sit": "sit",
+      "pet": "sit",
+      "loaf": "rug",
+      "sleep": "bellyup",
+      "jump": "loaf",
+      "fall": "loaf",
+      "climb": "sit",
+      "held": "sit"
+    }
+  }
+}

@@ -1,0 +1,34 @@
+// Bridges for the overlays (window.pet) and the app window (window.petApp).
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('pet', {
+  onFrame: cb => ipcRenderer.on('frame', (_e, f) => cb(f)),
+  onOrigin: cb => ipcRenderer.on('origin', (_e, o) => cb(o)),
+  onSettings: cb => ipcRenderer.on('settings', (_e, s) => cb(s)),
+  onCats: cb => ipcRenderer.on('cats', (_e, d) => cb(d)),
+  onCursor: cb => ipcRenderer.on('cursor', (_e, p) => cb(p)),
+  setClickThrough: v => ipcRenderer.send('pet:clickthrough', !!v),
+  input: ev => ipcRenderer.send('pet:input', ev),
+  ready: () => ipcRenderer.send('pet:ready'),
+});
+
+const invoke = (ch, ...a) => ipcRenderer.invoke(ch, ...a);
+contextBridge.exposeInMainWorld('petApp', {
+  getCats: () => invoke('cats:list'),
+  reloadCats: () => invoke('cats:reload'),
+  saveCat: def => invoke('cats:saveUser', def),
+  updateCat: (id, patch) => invoke('cats:updateUser', id, patch),
+  removeCat: id => invoke('cats:removeUser', id),
+  openFolder: id => invoke('cats:openFolder', id),
+  // The AI prompt for a new cat ({ name, photosDir }) or for photos of a user cat ({ name, photosDir, id }).
+  buildPrompt: ({ name, photosDir, id } = {}) => invoke('cats:prompt', { name, photosDir, id }),
+  pickFolder: () => invoke('cats:pickFolder'),
+  getSettings: () => invoke('settings:get'),
+  setSettings: patch => invoke('settings:set', patch),
+  displays: () => invoke('settings:displays'),
+  onChange: cb => ipcRenderer.on('settings', (_e, s) => cb(s)),
+  // The cat list again after any reload (from this window or elsewhere).
+  onCats: cb => ipcRenderer.on('cats:changed', (_e, list) => cb(list)),
+  // About once a second while the window is open: { [id]: { state, screen } }.
+  onStatus: cb => ipcRenderer.on('cats:status', (_e, s) => cb(s)),
+});

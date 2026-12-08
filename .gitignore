@@ -1,0 +1,9 @@
+node_modules/
+dist/
+/Cats/
+spike/
+*.heic
+*.HEIC
+.superpowers/
+__pycache__/
+*.zip

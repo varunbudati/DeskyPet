@@ -1,0 +1,509 @@
+// The cats' brain: state, decisions and physics for any list of cats across
+// every display. No DOM: the main process runs it and sends each frame to the
+// per-display overlays, which only draw. Coordinates are global DIPs.
+import { computeWorld, surfaceUnder, clampToFloor, floorById, floorAt } from './surfaces.mjs';
+import { chooseAction, wantsCuddle, spanOf } from './behavior.mjs';
+import { attachTo, followAttachment, walkStep } from './attach.mjs';
+import { normalizeSettings, isShown, SIZE } from './settings.mjs';
+import { MAX_SHOWN, DEFAULT_TRAITS } from './catdef.mjs';
+import { metrics, resolvePose } from './metrics.mjs';
+import { cushionPosition, cushionSpot, rollMouse, TOY } from './props.mjs';
+
+const GRAVITY = 2400;          // px/s²
+const WALK_SPEED = 20;         // px/s per unit of pixel scale
+const CLIMB_SPEED = 95;        // px/s
+const FLOAT_LIFE = 1.5;        // s
+const RESTING = new Set(['sit', 'loaf', 'sleep', 'stand', 'cuddle', 'pet']);
+const CALM = new Set(['sit', 'loaf', 'sleep']);
+const AIRBORNE = new Set(['jump', 'fall', 'climb', 'held']);
+
+export function createBrain({ now = () => performance.now() / 1000, random = Math.random, cats: defs = [] } = {}) {
+  let catDefs = defs;
+  let settings = normalizeSettings(undefined);
+  let world = null;
+  let input = { windows: [], displays: [] };
+  let cursor = null;
+  let held = null;
+  let toy = null, pin = null, placing = false, quietUntil = 0;
+  const batted = new Set();
+  let floatKey = 0;
+  let last = now();
+  const cats = new Map();
+  const floaties = [];
+
+  const rand = (a, b) => a + random() * (b - a);
+  const size = () => SIZE[settings.size];
+  const halfWidth = () => 18 * size().scale;
+  const cushionHalf = () => halfWidth() * 2;
+  const metricsOf = (c, pose) => metrics(settings.look, c.def, pose, settings.size);
+  const traitsOf = c => ({ ...DEFAULT_TRAITS, ...c.def.traits });
+
+  /* ---------- world ---------- */
+
+  function rebuildWorld() {
+    const all = input.displays;
+    const chosen = settings.display != null && all.some(d => d.id === settings.display)
+      ? all.filter(d => d.id === settings.display) : all;
+    if (!chosen.length) { world = null; return; }
+    world = computeWorld(input.windows, chosen);
+    world.blocked = new Set(chosen.filter(d => d.covered).map(d => d.id));
+  }
+
+  // Which display a cat is on (to freeze her while a fullscreen app covers it).
+  function displayOf(c) {
+    if (c.surface.type === 'floor') return c.surface.id;
+    if (c.surface.type === 'ledge') return world.ledges.find(l => l.id === c.surface.id && c.x >= l.x0 && c.x <= l.x1)?.display ?? null;
+    return null;
+  }
+
+  /* ---------- cats ---------- */
+
+  // Start x for spawn slot i of n: evenly spread across the first open floor.
+  function spawnX(i, n) {
+    const open = world.floors.filter(f => !world.blocked.has(f.id));
+    const f = open[0] || world.floors[0];
+    const x = f.x0 + (f.x1 - f.x0) * (i + 1) / (n + 1) + rand(-80, 80);
+    return { floor: f, x: clampToFloor(f, x, halfWidth()) };
+  }
+
+  // The cats that should be out: shown ones in definition order, at most MAX_SHOWN.
+  function syncShown() {
+    if (!world) return;
+    const wanted = catDefs.filter(d => isShown(settings, d.id)).slice(0, MAX_SHOWN);
+    const ids = new Set(wanted.map(d => d.id));
+    for (const id of [...cats.keys()]) {
+      if (ids.has(id)) continue;
+      cats.delete(id);
+      if (held === id) held = null;
+    }
+    wanted.forEach((def, i) => {
+      const live = cats.get(def.id);
+      if (live) { live.def = def; return; }
+      const { floor, x } = spawnX(i, wanted.length);
+      cats.set(def.id, {
+        id: def.id, def, slot: i, x, y: floor.y, surface: { type: 'floor', id: floor.id }, facing: random() < 0.5 ? 1 : -1,
+        state: 'stand', t0: now(), dur: 0.5, data: {}, seed: rand(0, 10), nextZ: 0,
+      });
+    });
+  }
+
+  // The nearest other cat (the only one, with two cats).
+  const otherCat = c => [...cats.values()].filter(o => o !== c)
+    .sort((a, b) => Math.abs(a.x - c.x) - Math.abs(b.x - c.x))[0];
+  const view = c => ({
+    id: c.id, traits: traitsOf(c), x: c.x, y: c.y, halfWidth: halfWidth(),
+    surface: c.surface.type === 'ledge' ? { type: 'ledge', id: c.surface.id, y: c.y }
+      : { type: 'floor', id: c.surface.id, y: (floorById(world, c.surface.id) || {}).y ?? c.y },
+  });
+
+  function set(c, state, dur = 0, data = {}) { c.state = state; c.t0 = now(); c.dur = dur; c.data = data; }
+
+  function land(c, x, y, surface) {
+    if (surface.type === 'floor') {
+      const f = floorById(world, surface.id) || floorAt(world, x, y);
+      c.x = clampToFloor(f, x, halfWidth()); c.y = f.y;
+      c.surface = { type: 'floor', id: f.id };
+    } else {
+      c.x = x; c.y = y;
+      c.surface = attachTo(world, surface, x);
+    }
+    set(c, 'stand', 0.35);
+  }
+
+  function startFall(c, vy = 0) { c.surface = { type: 'air' }; set(c, 'fall', 0, { vy }); }
+
+  // Keep the cats at least half a body apart on the same surface.
+  function spaced(c, tx, surface = view(c).surface) {
+    const o = otherCat(c);
+    if (!o || o.state === 'held' || o.surface.type === 'air') return tx;
+    const os = view(o).surface;
+    const gap = halfWidth() * 1.2;
+    if (os.type !== surface.type || os.id !== surface.id || Math.abs(tx - o.x) >= gap) return tx;
+    return tx + (tx < o.x ? -gap : gap);
+  }
+
+  function walkTo(c, tx, next = null) {
+    const span = spanOf(view(c), world), hw = halfWidth();
+    tx = Math.min(Math.max(tx, span.x0 + hw), span.x1 - hw);
+    if (Math.abs(tx - c.x) < 2) return arrive(c, next);
+    c.facing = tx > c.x ? 1 : -1;
+    // On a window the target is kept relative to it, so it moves with the window.
+    const w = c.surface.type === 'ledge' ? world.wins.get(c.surface.id) : null;
+    set(c, 'walk', 0, { target: w ? tx - w.left : tx, next });
+  }
+
+  function arrive(c, next) {
+    if (next?.then === 'toy') return set(c, 'stand', 0.3);
+    if (next?.then === 'watch') return set(c, 'stand', 1.4);
+    if (next?.then === 'sniff') {
+      c.facing = next.facing;
+      return set(c, 'sniff', 1.6);
+    }
+    if (next?.then === 'climb') return startClimb(c, next.plan);
+    if (next?.then === 'cuddle') return startCuddle(c, next.partner);
+    if (next?.then === 'roam') { const p = next.plan; return jumpTo(c, p.tx, p.ty, p.surface, p.method); }
+    decide(c);
+  }
+
+  function jumpTo(c, tx, ty, surface, kind) {
+    const dist = Math.hypot(tx - c.x, ty - c.y);
+    const dur = kind === 'leap' ? 0.6 + dist / 1800 : 0.4 + dist / 1500;
+    const arc = 30 + Math.max(0, c.y - ty) * 0.35 + (kind === 'leap' ? 50 : 0);
+    const w = surface.type === 'ledge' ? world.wins.get(surface.id) : null;
+    c.facing = tx >= c.x ? 1 : -1;
+    c.surface = { type: 'air' };
+    set(c, 'jump', dur, { x0: c.x, y0: c.y, tx, ty, arc, surface, offset: w ? tx - w.left : null });
+  }
+
+  function startClimb(c, plan) {
+    const w = world.wins.get(plan.ledgeId);
+    if (!w) return decide(c);
+    const side = plan.via.side;
+    c.facing = side === 'left' ? 1 : -1;
+    c.x = side === 'left' ? w.left : w.right;
+    c.surface = { type: 'air' };
+    set(c, 'climb', 0, { id: plan.ledgeId, side, offset: plan.tx - w.left });
+  }
+
+  function startCuddle(c, partnerId) {
+    const o = cats.get(partnerId);
+    const near = o && CALM.has(o.state) && Math.abs(o.x - c.x) < halfWidth() * 3 && Math.abs(o.y - c.y) < 4;
+    if (!near) return decide(c);
+    const dur = rand(10, 20);
+    c.facing = o.x > c.x ? 1 : -1;
+    o.facing = -c.facing;
+    set(c, 'cuddle', dur, { partner: o.id });
+    set(o, 'cuddle', dur, { partner: c.id });
+  }
+
+  function decide(c) {
+    if (quietUntil || (pin && now() >= (c.nextPerch ?? 0))) {
+      const spot = cushionPosition(world, pin, cushionHalf());
+      if (spot) {
+        const side = c.slot % 2 === 0 ? 1 : -1;   // cats alternate sides of the cushion
+        const tx = spot.x + side * halfWidth() * 0.65;
+        if (c.surface.type !== 'ledge' || c.surface.id !== pin.id || Math.abs(c.x - tx) > 3)
+          return jumpTo(c, tx, spot.y, spot.surface, 'hop');
+        c.facing = -side;
+        c.nextPerch = now() + 60;
+        return set(c, 'sleep', quietUntil ? Infinity : rand(9, 16), { onCushion: true });
+      }
+      if (quietUntil) {
+        const ledge = world.ledges.find(l => l.display === displayOf(c) && l.x1-l.x0 >= 2 * halfWidth());
+        if (c.surface.type === 'floor' && ledge) {
+          const x = clampToFloor(ledge, c.x, halfWidth());
+          return jumpTo(c, x, ledge.y, { type: 'ledge', id: ledge.id, y: ledge.y }, 'hop');
+        }
+        return set(c, 'sleep', Infinity);
+      }
+    }
+    const o = otherCat(c);
+    if (o && CALM.has(o.state) && random() < 0.3 && wantsCuddle(view(c), view(o), random)) {
+      const side = c.x < o.x ? -1 : 1;
+      return walkTo(c, o.x + side * halfWidth() * 1.6, { then: 'cuddle', partner: o.id });
+    }
+    const a = chooseAction(view(c), world, random, settings.activity);
+    if (a.type === 'inspectEdge') return walkTo(c, a.tx, { then: 'sniff', facing: a.facing });
+    if (a.type === 'walk') return walkTo(c, spaced(c, a.tx));
+    if (a.type === 'ascend') {
+      const p = a.plan, surface = { type: 'ledge', id: p.ledgeId, y: p.ty };
+      if (p.method === 'climb') return walkTo(c, p.via.standX, { then: 'climb', plan: p });
+      return jumpTo(c, spaced(c, p.tx, surface), p.ty, surface, p.method);
+    }
+    if (a.type === 'roam') return walkTo(c, a.plan.edgeX, { then: 'roam', plan: a.plan });
+    if (a.type === 'descend') return jumpTo(c, spaced(c, a.tx, a.surface), a.ty, a.surface, 'hop');
+    set(c, a.type, a.dur);
+  }
+
+  function floaty(c, ch, color, delay = 0) {
+    const h = metricsOf(c, c.state === 'held' ? 'held' : 'stand').height;
+    floaties.push({ key: ++floatKey, ch, color, x: c.x + rand(-22, 18), y: c.y - h - 10, t0: now() + delay, fast: ch !== 'z' });
+  }
+
+  function petCat(c) {
+    if (AIRBORNE.has(c.state)) return;
+    // Cats sometimes roll over for pets; how often and for how long is part of the cat (a filmed loop lasts longer).
+    const { rollChance, rollSeconds } = traitsOf(c);
+    if (random() < rollChance) set(c, 'bellyroll', rollSeconds);
+    else set(c, 'pet', 2.4);
+    for (let i = 0; i < 3; i++) floaty(c, '❤', '#ff5c8a', i * 0.26);
+  }
+
+  function release(c) {
+    // The cat hung from her scruff at the cursor; she falls from where her feet are.
+    c.y += metricsOf(c, 'fall').anchorY - metricsOf(c, 'held').anchorY;
+    startFall(c);
+  }
+
+  /* ---------- per-tick update ---------- */
+
+  function update(c, t, dt) {
+    const el = t - c.t0;
+    switch (c.state) {
+      case 'walk': {
+        const r = walkStep({ ...c, halfWidth: halfWidth() }, world, c.data.target, WALK_SPEED * size().scale * dt);
+        if (r.fall) { startFall(c); break; }
+        if (Math.abs(r.x - c.x) > 0.01) c.facing = r.x > c.x ? 1 : -1;
+        c.x = r.x; c.y = r.y;
+        if (c.surface.type === 'ledge') c.surface.offset = r.offset;
+        if (r.arrived) arrive(c, c.data.next);
+        break;
+      }
+      case 'jump': {
+        const d = c.data, u = Math.min(1, el / c.dur);
+        let { tx, ty } = d;
+        if (d.surface.type === 'ledge') {
+          const w = world.wins.get(d.surface.id);
+          if (w) { tx = w.left + d.offset; ty = w.top; }
+        }
+        c.x = d.x0 + (tx - d.x0) * u;
+        c.y = d.y0 + (ty - d.y0) * u - Math.sin(Math.PI * u) * d.arc;
+        if (u >= 1) {
+          if (d.surface.type === 'floor') land(c, tx, ty, d.surface);
+          else if (world.ledges.some(l => l.id === d.surface.id && tx >= l.x0 && tx <= l.x1)) land(c, tx, ty, d.surface);
+          else startFall(c);
+        }
+        break;
+      }
+      case 'fall': {
+        c.data.vy += GRAVITY * dt;
+        const ny = c.y + c.data.vy * dt;
+        const below = surfaceUnder(world, c.x, c.y);
+        if (ny >= below.y) land(c, c.x, below.y, below);
+        else c.y = ny;
+        break;
+      }
+      case 'climb': {
+        const d = c.data, w = world.wins.get(d.id);
+        if (!w) { startFall(c); break; }
+        c.x = d.side === 'left' ? w.left : w.right;
+        c.y -= CLIMB_SPEED * dt;
+        if (c.y <= w.top + metricsOf(c, 'climb').height * 0.5) {
+          jumpTo(c, w.left + d.offset, w.top, { type: 'ledge', id: d.id, y: w.top }, 'hop');
+          c.data.arc = 18;
+        }
+        break;
+      }
+      case 'held':
+        if (cursor) { c.x = cursor.x; c.y = cursor.y; }
+        break;
+      default: {
+        // Resting cats are re-checked every tick: a window can stop moving
+        // with nothing left under her, or her screen can go away.
+        const r = followAttachment({ ...c, halfWidth: halfWidth() }, world);
+        if (r.fall) { startFall(c); break; }
+        c.x = r.x; c.y = r.y;
+        if (el >= c.dur) {
+          if (c.state === 'pet' || c.state === 'bellyroll') set(c, 'sit', rand(2, 4));
+          else if (c.state === 'sleep') set(c, 'stretch', 1.5);
+          else decide(c);
+        }
+      }
+    }
+    if ((c.state === 'sleep' || c.state === 'cuddle') && t > c.nextZ) { c.nextZ = t + 1.6; floaty(c, 'z', '#ffffff'); }
+  }
+
+  function followAll() {
+    for (const c of cats.values()) {
+      if (AIRBORNE.has(c.state)) continue;
+      const r = followAttachment({ ...c, halfWidth: halfWidth() }, world);
+      if (r.fall) startFall(c);
+      else { c.x = r.x; c.y = r.y; }
+    }
+  }
+
+  // In the photo look a resting cat may be playing a filmed loop; tick at least as fast as it plays.
+  function loopRate() {
+    if (settings.look !== 'photo') return Infinity;
+    let fps = 0;
+    for (const c of cats.values()) {
+      if (!c.def.photos) continue;
+      const p = resolvePose(c.def.photos, c.state);
+      if (p.frames?.length) fps = Math.max(fps, p.fps || 12);
+    }
+    return fps ? Math.floor(1000 / fps) : Infinity;
+  }
+
+  /* ---------- public API ---------- */
+
+  function settle() {
+    for (const c of cats.values()) {
+      c.nextPerch = 0;
+      if (!AIRBORNE.has(c.state)) set(c, 'stand', 0);
+    }
+  }
+
+  function endQuiet() {
+    quietUntil = 0;
+    for (const c of cats.values()) {
+      c.nextPerch = now() + 60;
+      if (c.state === 'sleep') set(c, 'stretch', 1.5);
+    }
+  }
+
+  function playWithToy(t, dt) {
+    if (held === TOY || !toy) return;
+    if (!rollMouse(toy, world, dt)) { toy = null; return; }
+    if (quietUntil || held || t < toy.nextPlay || Math.abs(toy.vx) > 190) return;
+    const floor = floorById(world, toy.floor);
+    const candidates = [...cats.values()].filter(c => !batted.has(c.id) && displayOf(c) === toy.floor &&
+      (['stand','sit','loaf'].includes(c.state) || (c.state === 'walk' && !c.data.next)));
+    candidates.sort((a,b) => Math.hypot(a.x-toy.x,a.y-toy.y) - Math.hypot(b.x-toy.x,b.y-toy.y));
+    const c = candidates[0];
+    if (!c) return;
+    const tx = clampToFloor(floor, toy.x, halfWidth());
+    if (c.surface.type !== 'floor') {
+      jumpTo(c, tx, floor.y, { type: 'floor', id: floor.id }, 'hop');
+    } else if (Math.abs(c.x-tx) > halfWidth()) {
+      walkTo(c, tx, { then: 'toy' });
+    } else if (toy.y >= floor.y - halfWidth()) {
+      const other = otherCat(c);
+      c.facing = other && Math.abs(other.x-c.x)>halfWidth() ? Math.sign(other.x-c.x) : c.facing;
+      set(c, 'bat', 0.45);
+      batted.add(c.id);
+      toy.vx = c.facing * 820;
+      toy.vy = -145;
+    }
+    toy.nextPlay = t + 0.4;
+  }
+
+  return {
+    cats,
+    get world() { return world; },
+    get settings() { return settings; },
+    get activities() { return { placing, pinned: !!pin, quiet: !!quietUntil }; },
+    beginPin() { placing = !placing; },
+    previewPin() { return world && cushionSpot(world, cursor, cushionHalf()); },
+    confirmPin() {
+      const candidate = this.previewPin();
+      if (!placing || !candidate) return false;
+      pin = candidate; placing = false; settle();
+      return true;
+    },
+    removePin() { pin = null; placing = false; },
+    toggleQuiet() {
+      if (quietUntil) { endQuiet(); return; }
+      quietUntil = now() + 25 * 60;
+      if (held === TOY) held = null;
+      toy = null; settle();
+    },
+    tossToy() {
+      if (!world || quietUntil || held) return;
+      const near = [...cats.values()].filter(c => !['sleep','cuddle','held'].includes(c.state) &&
+        !world.blocked.has(displayOf(c))).sort((a,b) => cursor ?
+          Math.hypot(a.x-cursor.x,a.y-cursor.y) - Math.hypot(b.x-cursor.x,b.y-cursor.y) : 0)[0];
+      const f = near ? floorAt(world, near.x, near.y) : world.floors.find(f => !world.blocked.has(f.id));
+      if (!f || world.blocked.has(f.id)) return;
+      batted.clear();
+      toy = { x: clampToFloor(f, near ? near.x + near.facing*80 : (f.x0+f.x1)/2, 12),
+        y: f.y-90, vx: 0, vy: 0, floor: f.id, nextPlay: now()+0.35 };
+    },
+
+    // Replace the cat definitions; cats still out keep their state, new ones are spawned, gone ones leave.
+    setCats(next) {
+      catDefs = Array.isArray(next) ? next : [];
+      if (world) { syncShown(); followAll(); }
+    },
+
+    // Main always sends whole settings, so `cats` (when given) replaces the
+    // per-cat entries outright: a cat main forgot (removed) is forgotten here too.
+    setSettings(raw) {
+      settings = normalizeSettings({ ...settings, ...raw });
+      rebuildWorld();
+      if (world) { syncShown(); followAll(); }
+    },
+
+    // windows: global DIP rects, top of the z-order first; displays: [{ id, bounds, work, covered }]
+    setWorld(next) {
+      input = { windows: next.windows || [], displays: next.displays || [] };
+      if (pin && !input.windows.some(w => w.id === pin.id)) pin = null;
+      rebuildWorld();
+      if (world) { syncShown(); followAll(); }
+    },
+
+    setCursor(x, y) {
+      const moved = cursor && (cursor.x !== x || cursor.y !== y);
+      cursor = { x, y };
+      if (held === TOY && world && toy) {
+        const f = floorAt(world, x, y);
+        if (!world.blocked.has(f.id)) Object.assign(toy, { x: clampToFloor(f,x,0), y: Math.min(y,f.y-7), floor: f.id });
+      }
+      if (!moved || !world || held || placing || quietUntil || settings.paused || !settings.cursorPlay) return;
+      const t = now();
+      for (const c of cats.values()) {
+        if (!['sit', 'loaf', 'stand'].includes(c.state) || t < (c.nextCursorPlay ?? 0)) continue;
+        const display = input.displays.find(d => d.id === displayOf(c));
+        if (!display || display.covered) continue;
+        const b = display.bounds;
+        if (x < b.x || x >= b.x + b.width || y < b.y || y >= b.y + b.height) continue;
+        const dx = x - c.x, height = metricsOf(c, c.state).height;
+        if (Math.abs(dx) > 220 || y < c.y - height - 40 || y > c.y + 8) continue;
+        const span = spanOf(view(c), world);
+        if (x < span.x0 || x > span.x1 || span.x1 - span.x0 < 2 * halfWidth()) continue;
+        c.nextCursorPlay = t + 8;
+        c.facing = dx >= 0 ? 1 : -1;
+        const gap = halfWidth() * 1.8;
+        if (Math.abs(dx) > gap + 8) walkTo(c, x - c.facing * gap, { then: 'watch' });
+      }
+    },
+
+    input(ev) {
+      // A click from an overlay while placing the perch; its own position beats the polled cursor.
+      if (ev.type === 'pin') {
+        if (Number.isFinite(ev.x) && Number.isFinite(ev.y)) cursor = { x: ev.x, y: ev.y };
+        return this.confirmPin();
+      }
+      if (ev.type === 'cancelPin') { placing = false; return; }
+      if (ev.id === TOY && ev.type === 'grab' && toy && !held) {
+        held = TOY; toy.vx = 0; toy.vy = 0; batted.clear(); return;
+      }
+      if (ev.type === 'release' && held === TOY) { held = null; return; }
+      const c = ev.id ? cats.get(ev.id) : (held ? cats.get(held) : null);
+      if (ev.type === 'pet' && c) petCat(c);
+      else if (ev.type === 'grab' && c && !held) {
+        held = c.id; c.surface = { type: 'air' }; set(c, 'held');
+        if (cursor) { c.x = cursor.x; c.y = cursor.y; }
+      } else if (ev.type === 'release' && held) {
+        const hc = cats.get(held); held = null;
+        if (hc) { if (ev.x != null) { hc.x = ev.x; hc.y = ev.y; } release(hc); }
+      }
+    },
+
+    get held() { return held; },
+
+    tick() {
+      const t = now(), dt = Math.min(0.1, Math.max(0, t - last));
+      last = t;
+      if (quietUntil && t >= quietUntil) endQuiet();
+      if (world) {
+        playWithToy(t, dt);
+        for (const c of [...cats.values()]) {
+          const d = displayOf(c);
+          if (d != null && world.blocked.has(d) && c.state !== 'held') continue;   // waiting behind a fullscreen app
+          update(c, t, dt);
+        }
+      }
+      for (let i = floaties.length - 1; i >= 0; i--) if ((t - floaties[i].t0) / FLOAT_LIFE >= 1) floaties.splice(i, 1);
+
+      const frameCats = [...cats.values()].map(c => {
+        const tt = t + c.seed;
+        const face = ['pet','bellyroll'].includes(c.state) ? 'happy' : c.state === 'fall' ? 'wide' : (tt % 4.1) < 0.14 ? 'blink' : 'open';
+        return {
+          id: c.id, name: c.def.name, hasPhotos: !!c.def.photos, x: c.x, y: c.y, state: c.state, pose: c.state === 'sniff' ? 'stand' : c.state, face, t: tt, since: c.t0 + c.seed,
+          facing: c.facing, partner: c.data.partner ?? null, onCushion: !!c.data.onCushion, twitch: (tt % 6.7) < 0.2,
+        };
+      });
+      // Placing counts as moving so the cushion preview keeps up with the pointer.
+      const moving = held || placing || (toy && (toy.vx || toy.vy)) || floaties.some(f => f.fast) || [...cats.values()].some(c => !RESTING.has(c.state));
+      return {
+        cats: frameCats,
+        toy: toy && { x: toy.x, y: toy.y },
+        cushion: world && cushionPosition(world, placing ? this.previewPin() : pin, cushionHalf()),
+        placing,
+        floaties: floaties.map(f => ({ key: f.key, ch: f.ch, color: f.color, x: f.x, y: f.y, u: (t - f.t0) / FLOAT_LIFE })),
+        held,
+        rate: Math.min(held ? 16 : moving ? 50 : 250, loopRate()),
+      };
+    },
+  };
+}
