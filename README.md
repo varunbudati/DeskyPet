@@ -1,6 +1,25 @@
 # DesktopPet
 
+**Desktop pets for Windows — add a cat that walks across your screen, rides along with your windows, naps, and plays.**
+
+[![Download](https://img.shields.io/badge/Download-Windows%20Installer-blue)](https://github.com/varunbudati/DeskyPet/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+![Platform: Windows](https://img.shields.io/badge/Platform-Windows-0078D4)
+
 Desk cats for Windows. They walk along the bottom of your screens, hop onto your windows and ride along when you drag one, nap, chase a toy and let you pet them. Two starter cats, Molly and Ciggy, come built in. Add your own cat from a few pickers, or from photos of the real one.
+
+## About
+
+DesktopPet is a free, open-source desktop companion built with Electron. It adds animated cats to your Windows desktop without accounts, telemetry, or network-based updates. Cats can be fully stylized pixel art or custom photo cut-outs of real cats.
+
+### Features
+
+- Walk, climb, nap, chase toys, and interact with open windows
+- Pet and drag cats across one or more monitors
+- Use built-in pixel cats or add your own
+- Create a pixel cat with live coat and color pickers
+- Create a photo cat from local images with a guided AI workflow
+- Keep everything local: no accounts or telemetry
 
 ![Cats on a desktop, pixel look](docs/images/desktop-pixel.png)
 
