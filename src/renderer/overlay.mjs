@@ -6,6 +6,7 @@ import { INITIAL, clickThrough } from './logic/clickthrough.mjs';
 import { normalizeSettings, SIZE } from './logic/settings.mjs';
 import * as pixel from './looks/pixel.mjs';
 import * as photo from './looks/photo.mjs';
+import { setStyle } from './looks/style.mjs';
 import { DEFAULT_PIXEL, pairKey } from './logic/catdef.mjs';
 import { TOY } from './logic/props.mjs';
 
@@ -39,15 +40,6 @@ let sentIgnore = true;           // click-through state last sent to the main pr
 let lastCursor = null;
 let hovered = null;
 
-// Style writes only when a value really changes: every write costs the GPU
-// process a recomposite of the transparent overlay.
-function setStyle(el, prop, value) {
-  const cache = el._dp || (el._dp = {});
-  if (cache[prop] === value) return;
-  cache[prop] = value;
-  el.style[prop] = value;
-}
-
 // Pixel when the setting says so, or the cat has no photos (or isn't known
 // yet, or its photos failed to load); otherwise photo.
 const hasPhotos = id => !!cats.get(id)?.photos && !broken.has(id);
@@ -68,6 +60,7 @@ function spriteFor(id) {
   if (!s) {
     s = (want === 'photo' ? photo : pixel).createSprite(want === 'photo' ? catFor(id) : id);
     s.lookName = want;
+    if (want === 'photo') s.onLoad = render;   // a picture's real shape is known only once it loads
     // A missing frame of an animated pose is skipped (photo.draw shows the last good one);
     // the cat is drawn as pixel only when her still picture, or every frame of the pose, failed.
     if (want === 'photo') s.img.addEventListener('error', () => { if (photo.frameFailed(s)) broken.add(id); render(); });
@@ -174,6 +167,7 @@ function render() {
       const combined = { id: key, baseUrl: info.url, rev: info.rev, photos: { poses: { cuddle: { file: info.url, h: info.h, facing: info.facing } }, states: { cuddle: 'cuddle' } } };
       cs = photo.createSprite(combined);
       cs.combined = combined;
+      cs.onLoad = render;
       cs.img.addEventListener('error', () => { brokenPairs.add(key); render(); });
       stage.appendChild(cs.el);
       cuddleSprites.set(key, cs);
