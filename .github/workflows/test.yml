@@ -87,7 +87,11 @@ jobs:
   # so this job runs on the public repository only.
   mac:
     if: github.repository == 'varunbudati/DeskyPet'
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel]   # Apple Silicon and Intel
+    runs-on: ${{ matrix.runner }}
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
@@ -113,6 +117,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mac-check
+          name: mac-check-${{ matrix.runner }}
           path: ci-out/
           retention-days: 7

@@ -415,11 +415,18 @@ function start() {
   // other URL for this.
   ipcMain.handle('app:version', () => app.getVersion());
   ipcMain.handle('updates:check', async () => {
-    const result = await updates.checkForUpdate({
-      fetch: (url, opts) => net.fetch(url, opts), version: app.getVersion(),
-      kind: UPDATE_KIND, feed: updates.updateFeed(process.env.DP_UPDATE_FEED),
-    });
-    if (result.status === 'error') console.error('[DesktopPet] update check failed');
+    const feed = updates.updateFeed(process.env.DP_UPDATE_FEED);
+    let why = 'no answer';
+    const fetch = async (url, opts) => {
+      try {
+        const res = await net.fetch(url, opts);
+        why = res.ok ? 'an answer that is not a release' : `HTTP ${res.status}`;
+        return res;
+      } catch (err) { why = (err && err.message) || String(err); throw err; }
+    };
+    if (process.env.DP_DEBUG) process.stdout.write(`[update] checking ${feed.latestUrl}\n`);
+    const result = await updates.checkForUpdate({ fetch, version: app.getVersion(), kind: UPDATE_KIND, feed });
+    if (result.status === 'error') console.error(`[DesktopPet] update check failed: ${why}`);
     if (!installing) pendingUpdate = result.asset || null;   // an install under way keeps its file
     return { status: result.status, current: result.current, latest: result.latest, canInstall: !!pendingUpdate, how: updater.howFor(UPDATE_KIND) };
   });
