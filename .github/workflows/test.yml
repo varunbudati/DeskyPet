@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -66,5 +67,39 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: linux-check
+          path: ci-out/
+          retention-days: 7
+
+  # macOS runners use a private repository's free minutes ten times as fast,
+  # so this job runs on the public repository only.
+  mac:
+    if: github.repository == 'varunbudati/DeskyPet'
+    runs-on: macos-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      # actions/checkout cannot fetch this SHA-256 repository, so fetch it by hand.
+      - name: Fetch the repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/$REPO"
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')" fetch --depth=1 origin "$REF"
+          git checkout --detach FETCH_HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: bash tools/mac-ci.sh
+      - name: Keep the screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-check
           path: ci-out/
           retention-days: 7

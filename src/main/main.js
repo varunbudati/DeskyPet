@@ -23,6 +23,7 @@ const STATUS_MS = 1000;
 if (wantsXWayland(process.platform, process.env)) app.commandLine.appendSwitch('ozone-platform', 'x11');
 const tracker = loadTracker();
 const LOGIN_LABEL = process.platform === 'win32' ? 'Start with Windows' : 'Start at login';
+const MAC = process.platform === 'darwin';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 if (process.platform === 'win32') app.setAppUserModelId('app.deskypet.desktoppet');   // Windows only: other systems have no such call
@@ -39,6 +40,7 @@ let activityKey = '';
 let composited = true;         // false on X11 while no compositing manager runs
 let compositorNoted = false;
 let noCompositorSince = 0;
+let started = false;           // true once everything below is running
 const COMPOSITOR_GRACE_MS = 10000;   // at login the desktop's compositor may start a little after us
 
 const live = w => !!w && !w.isDestroyed();
@@ -115,14 +117,22 @@ function createOverlay(display) {
     ...display.bounds, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
     resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
     skipTaskbar: true, focusable: false, hasShadow: false, alwaysOnTop: true,
+    ...(MAC ? { enableLargerThanScreen: true } : {}),   // don't let macOS push the overlay down out of the menu bar
     webPreferences: { preload: path.join(__dirname, '..', 'preload.cjs'), backgroundThrottling: false, sandbox: true, contextIsolation: true },
   });
   const o = { win, display, ready: false, covered: false, cursorKey: '', hadContent: true };
   overlays.set(display.id, o);
   win.setAlwaysOnTop(true, 'screen-saver');
+  // macOS: on every desktop (Space). Fullscreen apps get a Space of their own, which the cats stay out of.
+  if (MAC) win.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true });
   win.setIgnoreMouseEvents(true);
   win.loadURL('app://pet/src/renderer/overlay.html');
-  win.once('ready-to-show', () => { if (live(win)) { win.setBounds(o.display.bounds); updateVisibility(o); } });
+  win.once('ready-to-show', () => {
+    if (!live(win)) return;
+    win.setBounds(o.display.bounds);
+    if (process.env.DP_DEBUG) process.stdout.write(`[overlay] display ${JSON.stringify(o.display.bounds)} window ${JSON.stringify(win.getBounds())}\n`);
+    updateVisibility(o);
+  });
   // Whatever goes wrong in an overlay, clicks must reach the user's windows.
   win.on('unresponsive', () => { if (live(win)) win.setIgnoreMouseEvents(true); });
   win.webContents.on('render-process-gone', () => {
@@ -185,9 +195,11 @@ function brainLoop() {
 /* ---------------- windows, displays, fullscreen ---------------- */
 
 // Physical pixels <-> global DIPs: Electron's own conversion on Windows,
+// none on macOS (Quartz already reports points, which are DIPs there),
 // worked out from each display's pixel origin and scale elsewhere.
 function converter() {
   if (process.platform === 'win32') return { toDip: r => screen.screenToDipRect(null, r), toPhys: r => screen.dipToScreenRect(null, r) };
+  if (MAC) return { toDip: r => r, toPhys: r => r };
   const all = screen.getAllDisplays();
   return { toDip: r => physToDip(r, all), toPhys: r => dipToPhys(r, all) };
 }
@@ -216,7 +228,10 @@ function pump() {
   if (key !== lastWorld) {
     lastWorld = key;
     brain.setWorld(world);
-    if (process.env.DP_DEBUG) process.stdout.write(`[world] ${windows.length} windows, covered: ${displays.filter(d => d.covered).length}\n`);
+    if (process.env.DP_DEBUG) {
+      const top = windows[0] ? ` (top ${windows[0].left},${windows[0].top},${windows[0].right},${windows[0].bottom})` : '';
+      process.stdout.write(`[world] ${windows.length} windows${top}, covered: ${displays.filter(d => d.covered).length}\n`);
+    }
   }
 }
 
@@ -293,6 +308,7 @@ function applyLoginItem() {
     enabled: settings.startWithWindows, isPackaged: app.isPackaged, execPath: process.execPath,
     appPath: app.getAppPath(), portableFile: linux ? process.env.APPIMAGE : process.env.PORTABLE_EXECUTABLE_FILE,
   });
+  if (MAC) { app.setLoginItemSettings({ openAtLogin: opts.openAtLogin }); return; }
   if (!linux) { app.setLoginItemSettings(opts); return; }
   try { applyAutostart(opts); } catch (err) { console.error('[DesktopPet] could not change start at login', err); }
 }
@@ -317,6 +333,8 @@ function rebuildTray() {
 const APP_URL = 'app://pet/src/renderer/app/index.html';
 
 function openApp() {
+  if (process.env.DP_DEBUG) process.stdout.write('[app] window opened\n');
+  if (MAC) app.focus({ steal: true });   // a menu bar app is never frontmost on its own
   if (live(appWin)) {
     if (appWin.isMinimized()) appWin.restore();
     appWin.show(); appWin.moveTop(); appWin.focus();
@@ -432,6 +450,8 @@ function start() {
   });
 
   app.on('second-instance', () => openApp());
+  // macOS starts no second instance: opening the app again from Finder or Launchpad reopens this one.
+  app.on('activate', () => { if (started) openApp(); });
   app.on('window-all-closed', e => e.preventDefault());
 
   app.whenReady().then(async () => {
@@ -452,10 +472,13 @@ function start() {
     brain.setSettings(settings);
     await hideNewCatsPastMax([]);   // none known yet: the first six shown stay out, the ones the brain picks
     serveApp();
-    tray = new Tray(nativeImage.createFromPath(path.join(ROOT, 'assets', 'icons', 'tray.png')));
+    // macOS: no Dock icon (the packaged app also says so in Info.plist), and a
+    // black-and-clear template icon that the menu bar tints for light or dark.
+    if (MAC) app.dock?.hide();
+    tray = new Tray(nativeImage.createFromPath(path.join(ROOT, 'assets', 'icons', MAC ? 'trayTemplate.png' : 'tray.png')));
     tray.setToolTip('DesktopPet');
-    // Linux trays open the menu themselves (and have no popUpContextMenu).
-    if (process.platform !== 'linux') tray.on('click', () => tray.popUpContextMenu());
+    // Only Windows needs telling to open the menu on a left click; macOS and Linux trays do it themselves.
+    if (process.platform === 'win32') tray.on('click', () => tray.popUpContextMenu());
     if (process.env.DP_DEBUG) process.stdout.write(`[track] ${tracker.kind}\n`);
     guarded(checkCompositing)();
     reconcileOverlays();
@@ -467,6 +490,7 @@ function start() {
     if (tracker.compositing) setInterval(guarded(checkCompositing), 2000);
     setInterval(guarded(() => { for (const o of overlays.values()) if (live(o.win) && o.win.isVisible()) o.win.setAlwaysOnTop(true, 'screen-saver'); }), 3000);
     brainLoop();
+    started = true;
     // DP_DEBUG=1: print where each cat is every 2 s (for diagnosing behaviour on a real desktop).
     if (process.env.DP_DEBUG) setInterval(() => {
       const line = [...brain.cats.values()].map(c => `${c.id}:${c.state}@${Math.round(c.x)},${Math.round(c.y)}/${c.surface.type}${c.surface.id ?? ''}`).join('  ');

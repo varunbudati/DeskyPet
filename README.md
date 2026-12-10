@@ -1,12 +1,12 @@
 # DesktopPet
 
-**Desktop pets for Windows and Linux: add a cat that walks across your screen, rides along with your windows, naps, and plays.**
+**Desktop pets for Windows, macOS and Linux: add a cat that walks across your screen, rides along with your windows, naps, and plays.**
 
-[![Download](https://img.shields.io/badge/Download-Windows%20%7C%20Linux-blue)](https://github.com/varunbudati/DeskyPet/releases)
+[![Download](https://img.shields.io/badge/Download-Windows%20%7C%20macOS%20%7C%20Linux-blue)](https://github.com/varunbudati/DeskyPet/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-![Platform: Windows | Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-0078D4)
+![Platform: Windows | macOS | Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4)
 
-Desk cats for Windows and Linux. They walk along the bottom of your screens, hop onto your windows and ride along when you drag one, nap, chase a toy and let you pet them. Two starter cats, Molly and Ciggy, come built in. Add your own cat from a few pickers, or from photos of the real one.
+Desk cats for Windows, macOS and Linux. They walk along the bottom of your screens, hop onto your windows and ride along when you drag one, nap, chase a toy and let you pet them. Two starter cats, Molly and Ciggy, come built in. Add your own cat from a few pickers, or from photos of the real one.
 
 ## About
 
@@ -33,6 +33,18 @@ Every cat has two looks, switched any time from the tray icon: **pixel art** (dr
 
 Download `DesktopPet-Setup-x.y.z.exe` from [Releases](https://github.com/varunbudati/DeskyPet/releases) and run it. It installs for the current user, no admin rights needed. The installer is not code-signed, so Windows SmartScreen may say "Windows protected your PC": choose **More info**, then **Run anyway**.
 
+### macOS
+
+Download `DesktopPet-x.y.z-arm64.dmg` (Apple Silicon: M1 and later) or `DesktopPet-x.y.z-x64.dmg` (Intel Macs) from [Releases](https://github.com/varunbudati/DeskyPet/releases), open it, and drag DesktopPet into Applications. It needs macOS 13 (Ventura) or newer.
+
+The app is not signed with an Apple developer certificate yet, so macOS stops it the first time:
+
+1. Open DesktopPet from Applications. macOS says it can't check it for malicious software; choose **Done** (or **OK**).
+2. Right after that, open **System Settings > Privacy & Security**, scroll down to the message about DesktopPet, and choose **Open Anyway** (the button shows for about an hour after a blocked launch). Confirm, and it starts. From then on it opens normally.
+3. If macOS instead says the app "is damaged and can't be opened", run `xattr -dr com.apple.quarantine /Applications/DesktopPet.app` in Terminal, then open it again. Nothing is wrong with the app: that is how macOS treats unsigned apps downloaded from the internet.
+
+DesktopPet lives in the menu bar (a cat head icon), with no Dock icon. If the menu bar is too full to show it (the notch on newer MacBooks can hide icons), open DesktopPet again from Applications to bring up its window. Everything works as on Windows; cats show on every desktop, and stay out of apps in full screen.
+
 ### Linux
 
 Download one of these from [Releases](https://github.com/varunbudati/DeskyPet/releases) (64-bit PCs):
@@ -52,13 +64,14 @@ Two more things to know:
 
 ### Build from source
 
-You need Windows 10 or 11, or Linux, and Node.js 22.12 or newer (Electron 45 needs it to install, and `npm test` relies on `node --test` expanding the file pattern itself).
+You need Windows 10 or 11, macOS 13 or newer, or Linux, and Node.js 22.12 or newer (Electron 45 needs it to install, and `npm test` relies on `node --test` expanding the file pattern itself).
 
 ```bash
 npm install
 npm start          # run it
 npm run dist       # build dist/DesktopPet-Setup-<version>.exe (on Windows)
 npm run dist:linux # build the AppImage and .deb in dist/ (on Linux)
+npm run dist:mac   # build the .dmg for this Mac in dist/ (on macOS)
 ```
 
 ## Using it
@@ -81,11 +94,11 @@ Up to six cats can be out at once. Open the app window, choose **Add a cat**, th
 
 ![The Add a cat page](docs/images/app-add.png)
 
-**Photo cat (with an AI assistant).** On the **Photo cat with AI** tab, choose the folder with your photos and copy the prompt it makes. Paste it into an AI coding assistant such as Claude Code, Codex or Cursor. The assistant follows the guide [docs/ADD_A_CAT.md](docs/ADD_A_CAT.md): it sets up Python, picks the best photo for each pose, cuts the cat out on your PC and writes the cat's folder. Press **Reload cats** and she appears. The installer ships the tools and the guide in its `resources\kit` folder, and when the Photo cat tab makes its prompt they are copied to `%APPDATA%\DesktopPet\kit` (on Linux `~/.config/DesktopPet/kit`), where the prompt points the assistant. Your cats live in `%APPDATA%\DesktopPet\cats` (on Linux `~/.config/DesktopPet/cats`). You need Python 3.11 or newer; ffmpeg only if you want animated poses from videos.
+**Photo cat (with an AI assistant).** On the **Photo cat with AI** tab, choose the folder with your photos and copy the prompt it makes. Paste it into an AI coding assistant such as Claude Code, Codex or Cursor. The assistant follows the guide [docs/ADD_A_CAT.md](docs/ADD_A_CAT.md): it sets up Python, picks the best photo for each pose, cuts the cat out on your PC and writes the cat's folder. Press **Reload cats** and she appears. The installer ships the tools and the guide in its `resources\kit` folder, and when the Photo cat tab makes its prompt they are copied to the `kit` folder in DesktopPet's data folder, where the prompt points the assistant; your cats live in its `cats` folder. The data folder is `%APPDATA%\DesktopPet` on Windows, `~/Library/Application Support/DesktopPet` on macOS and `~/.config/DesktopPet` on Linux. You need Python 3.11 or newer; ffmpeg only if you want animated poses from videos.
 
 ## Privacy
 
-The app never touches the network on its own: no telemetry, no accounts, and no automatic updates check. The Check for updates button in Settings sends one request to GitHub, only when you click it, to read the latest release number. Your settings and cats stay in `%APPDATA%\DesktopPet` (on Linux `~/.config/DesktopPet`). Cutting a cat out of a photo runs locally (the cut-out model is a one-time download of about 224 MB by the tools, not by the app). The one exception is the AI route: the assistant you choose reads your photos to pick poses, so they are seen by that AI service. Use only photos you are happy to share with it. Photos with people in them are best left out.
+The app never touches the network on its own: no telemetry, no accounts, and no automatic updates check. The Check for updates button in Settings sends one request to GitHub, only when you click it, to read the latest release number. Your settings and cats stay in DesktopPet's data folder (`%APPDATA%\DesktopPet`, `~/Library/Application Support/DesktopPet` on macOS, `~/.config/DesktopPet` on Linux). Cutting a cat out of a photo runs locally (the cut-out model is a one-time download of about 224 MB by the tools, not by the app). The one exception is the AI route: the assistant you choose reads your photos to pick poses, so they are seen by that AI service. Use only photos you are happy to share with it. Photos with people in them are best left out.
 
 ## Development
 
@@ -96,6 +109,7 @@ bash tools/run-app-checks.sh       # app window checks in headless Chrome, again
 bash tools/check-pixels.sh compare # pixel-art snapshot check (448 renders must be identical)
 npm run validate-cat -- <folder>   # check a cat folder
 bash tools/linux-ci.sh             # the Linux checks CI runs on a virtual X display (Linux only; see the script for what it needs)
+bash tools/mac-ci.sh               # the macOS checks CI runs (macOS only; opens TextEdit and installs to ~/Applications)
 ```
 
 The three check scripts start `python -m http.server`, so they need Python on PATH, and Chrome at its default install path or `CHROME=<path>` set (`PORT=<n>` changes the default port 8765).
