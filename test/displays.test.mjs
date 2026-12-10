@@ -118,3 +118,51 @@ test('an empty frame touches no screen', () => {
   assert.equal(frameTouches(frameWith(), screenA), false);
   assert.equal(frameTouches(frameWith(), screenB), false);
 });
+
+const { physToDip, dipToPhys, pixelBounds } = require('../src/main/displays.js');
+// X11-style: a 200% laptop at pixel origin (0,0) and a 100% monitor to its right at pixel x 2880.
+const laptop = { id: 1, bounds: { x: 0, y: 0, width: 1440, height: 900 }, scaleFactor: 2, nativeOrigin: { x: 0, y: 0 } };
+const monitor = { id: 2, bounds: { x: 1440, y: 0, width: 1920, height: 1080 }, scaleFactor: 1, nativeOrigin: { x: 2880, y: 0 } };
+
+test('pixelBounds uses the pixel origin when the system gives one, else scales the DIP origin', () => {
+  assert.deepEqual(pixelBounds(monitor), { x: 2880, y: 0, width: 1920, height: 1080 });
+  assert.deepEqual(pixelBounds({ bounds: { x: 100, y: 50, width: 800, height: 600 }, scaleFactor: 1.5 }), { x: 150, y: 75, width: 1200, height: 900 });
+});
+
+test('physToDip scales by the display a window is on', () => {
+  assert.deepEqual(physToDip({ x: 200, y: 400, width: 1000, height: 600 }, [laptop, monitor]), { x: 100, y: 200, width: 500, height: 300 });
+  assert.deepEqual(physToDip({ x: 3000, y: 100, width: 800, height: 600 }, [laptop, monitor]), { x: 1560, y: 100, width: 800, height: 600 });
+});
+
+test('physToDip picks the display under a window\'s centre, or the nearest one', () => {
+  // Mostly on the monitor, poking left onto the laptop.
+  assert.deepEqual(physToDip({ x: 2800, y: 0, width: 400, height: 300 }, [laptop, monitor]), { x: 1360, y: 0, width: 400, height: 300 });
+  // Off every screen, below the laptop.
+  assert.deepEqual(physToDip({ x: 0, y: 2000, width: 200, height: 200 }, [laptop, monitor]), { x: 0, y: 1000, width: 100, height: 100 });
+});
+
+test('dipToPhys undoes physToDip, and a display maps to its own pixel rectangle', () => {
+  for (const r of [{ x: 100, y: 200, width: 500, height: 300 }, { x: 1560, y: 100, width: 800, height: 600 }]) {
+    assert.deepEqual(physToDip(dipToPhys(r, [laptop, monitor]), [laptop, monitor]), r);
+  }
+  assert.deepEqual(dipToPhys(laptop.bounds, [laptop, monitor]), { x: 0, y: 0, width: 2880, height: 1800 });
+  assert.deepEqual(dipToPhys(monitor.bounds, [laptop, monitor]), { x: 2880, y: 0, width: 1920, height: 1080 });
+});
+
+test('with no displays the conversions leave the rect as it is', () => {
+  const r = { x: 1, y: 2, width: 3, height: 4 };
+  assert.deepEqual(physToDip(r, []), r);
+  assert.deepEqual(dipToPhys(r, []), r);
+});
+
+test('a window centred exactly on the seam belongs to the display on the right', () => {
+  // Centre at pixel x 2880, where the monitor starts: converted at the monitor's 100%.
+  assert.deepEqual(physToDip({ x: 2680, y: 0, width: 400, height: 300 }, [laptop, monitor]), { x: 1240, y: 0, width: 400, height: 300 });
+});
+
+test('a monitor left of the primary (negative coordinates) at 125%', () => {
+  const left = { id: 3, bounds: { x: -1536, y: 0, width: 1536, height: 864 }, scaleFactor: 1.25, nativeOrigin: { x: -1920, y: 0 } };
+  const main = { id: 4, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 1, nativeOrigin: { x: 0, y: 0 } };
+  assert.deepEqual(physToDip({ x: -1920, y: 0, width: 1000, height: 500 }, [left, main]), { x: -1536, y: 0, width: 800, height: 400 });
+  assert.deepEqual(dipToPhys(left.bounds, [left, main]), { x: -1920, y: 0, width: 1920, height: 1080 });
+});

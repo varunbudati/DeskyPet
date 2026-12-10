@@ -17,11 +17,11 @@ Rules:
 - Never delete or move the user's original photos or videos.
 - Privacy: the cut-outs are made on this PC. But you read the photos to choose the poses, so they are seen by whichever AI service you run on. Say so to the user in one line before you start. Do not upload photos anywhere else.
 
-Below, `<kit>` is the kit folder, `<cat>` is the cat folder, `<id>` its name, `<Name>` the cat's name, `<photos>` the photos folder. The commands are written for Windows.
+Below, `<kit>` is the kit folder, `<cat>` is the cat folder, `<id>` its name, `<Name>` the cat's name, `<photos>` the photos folder. The commands are written for Windows. On Linux or macOS use `python3` where they say `python`, `.venv/bin/python` where they say `.venv\Scripts\python.exe`, and `/` in paths.
 
 ## Step 1. Set up Python in the kit folder
 
-You need Python 3.11 or newer (`python --version`; 3.12 is known to work). The cut-out package, rembg, requires 3.11 or newer. If it is missing, tell the user to install it (`winget install Python.Python.3.12`) and stop.
+You need Python 3.11 or newer (`python --version`; 3.12 is known to work). The cut-out package, rembg, requires 3.11 or newer. If it is missing, tell the user to install it (`winget install Python.Python.3.12`; on Linux the distribution's packages, such as `sudo apt install python3 python3-venv`) and stop.
 
 ```
 cd <kit>
@@ -32,7 +32,7 @@ python -m venv .venv
 Use `.venv\Scripts\python.exe` for every Python command below (no activation needed). The install takes a few minutes. The first time a cut-out runs, it downloads the cut-out model once (about 224 MB); after that everything is offline.
 
 - HEIC and HEIF photos (iPhone) work out of the box.
-- ffmpeg is needed **only for videos**. Check `ffmpeg -version`. If it is missing and the user has videos worth using, install it with `winget install Gyan.FFmpeg` (it may need a new terminal to be on PATH), or pass `--ffmpeg <full path to ffmpeg.exe>` to `make_walk.py`. If you cannot get ffmpeg, skip the videos and say so.
+- ffmpeg is needed **only for videos**. Check `ffmpeg -version`. If it is missing and the user has videos worth using, install it with `winget install Gyan.FFmpeg` (it may need a new terminal to be on PATH; on Linux `sudo apt install ffmpeg` or the distribution's equivalent), or pass `--ffmpeg <full path to ffmpeg.exe>` to `make_walk.py`. If you cannot get ffmpeg, skip the videos and say so.
 
 ## Step 2. Screen the photos
 

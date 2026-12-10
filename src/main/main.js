@@ -8,9 +8,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { loadSettings, saveSettings, normalize } = require('./store');
-const { displayIsCovered, loginItemOptions, frameTouches, displayLabel } = require('./displays');
+const { displayIsCovered, loginItemOptions, frameTouches, displayLabel, physToDip, dipToPhys } = require('./displays');
 const { menuTemplate } = require('./tray');
-const wintrack = require('./wintrack');
+const { loadTracker, wantsXWayland } = require('./track');
+const { applyAutostart } = require('./autostart');
 const { ensureKit, appFile, overlayCat, listCat } = require('./cats');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -18,8 +19,13 @@ const TRACK_MS = 125;
 const CURSOR_MS = 33;
 const STATUS_MS = 1000;
 
+// Under Wayland, run through XWayland so the overlays can be placed and kept on top.
+if (wantsXWayland(process.platform, process.env)) app.commandLine.appendSwitch('ozone-platform', 'x11');
+const tracker = loadTracker();
+const LOGIN_LABEL = process.platform === 'win32' ? 'Start with Windows' : 'Start at login';
+
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
-app.setAppUserModelId('app.deskypet.desktoppet');
+if (process.platform === 'win32') app.setAppUserModelId('app.deskypet.desktoppet');   // Windows only: other systems have no such call
 
 let settings, brain, tray, appWin, statusTimer;
 let catstore, catdef, settingsLogic, updates;   // ES modules, loaded at start
@@ -30,6 +36,10 @@ let kitErrors = [];
 const overlays = new Map();   // display id -> { win, display, ready, covered, cursorKey }
 let lastWorld = '';
 let activityKey = '';
+let composited = true;         // false on X11 while no compositing manager runs
+let compositorNoted = false;
+let noCompositorSince = 0;
+const COMPOSITOR_GRACE_MS = 10000;   // at login the desktop's compositor may start a little after us
 
 const live = w => !!w && !w.isDestroyed();
 // Timers must never throw: an uncaught error in the main process shows a dialog.
@@ -143,7 +153,7 @@ function reconcileOverlays() {
 
 function updateVisibility(o) {
   if (!live(o.win)) return;
-  const show = !settings.paused && !o.covered;
+  const show = !settings.paused && !o.covered && composited;
   if (show && !o.win.isVisible()) { o.win.showInactive(); o.win.setAlwaysOnTop(true, 'screen-saver'); }
   else if (!show && o.win.isVisible()) { o.win.setIgnoreMouseEvents(true); o.win.hide(); }
 }
@@ -174,36 +184,83 @@ function brainLoop() {
 
 /* ---------------- windows, displays, fullscreen ---------------- */
 
+// Physical pixels <-> global DIPs: Electron's own conversion on Windows,
+// worked out from each display's pixel origin and scale elsewhere.
+function converter() {
+  if (process.platform === 'win32') return { toDip: r => screen.screenToDipRect(null, r), toPhys: r => screen.dipToScreenRect(null, r) };
+  const all = screen.getAllDisplays();
+  return { toDip: r => physToDip(r, all), toPhys: r => dipToPhys(r, all) };
+}
+
 function pump() {
   if (settings.paused) return;
-  const list = wintrack.listWindows();
-  const fg = wintrack.foreground();
+  const list = tracker.listWindows();
+  const fg = tracker.foreground();
   const rects = list.map(w => w.rectPhys);
+  const { toDip, toPhys } = converter();
 
   const displays = wantedDisplays().map(d => {
     const o = overlays.get(d.id);
-    const covered = displayIsCovered(rects, fg ? fg.rectPhys : null, screen.dipToScreenRect(null, d.bounds));
+    const covered = displayIsCovered(rects, fg ? fg.rectPhys : null, toPhys(d.bounds));
     if (o && o.covered !== covered) { o.covered = covered; updateVisibility(o); }
     return { id: d.id, bounds: d.bounds, work: d.workArea, covered };
   });
   // Global DIPs: each window converted by the display it is on.
   const windows = list.map(w => {
     const r = w.rectPhys;
-    const d = screen.screenToDipRect(null, { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top });
+    const d = toDip({ x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top });
     return { id: w.id, left: Math.round(d.x), top: Math.round(d.y), right: Math.round(d.x + d.width), bottom: Math.round(d.y + d.height) };
   });
   const world = { windows, displays };
   const key = JSON.stringify(world);
-  if (key !== lastWorld) { lastWorld = key; brain.setWorld(world); }
+  if (key !== lastWorld) {
+    lastWorld = key;
+    brain.setWorld(world);
+    if (process.env.DP_DEBUG) process.stdout.write(`[world] ${windows.length} windows, covered: ${displays.filter(d => d.covered).length}\n`);
+  }
+}
+
+// On X11 see-through windows need a compositing manager: without one every
+// overlay would be an opaque black sheet over its screen. So the overlays are
+// hidden until one runs, then made again (a window made without one stays
+// opaque). Wayland and the other systems always composite. The note about it
+// waits until none has run for a while, so a compositor still starting at
+// login doesn't bring it up.
+function checkCompositing() {
+  const on = tracker.compositing ? tracker.compositing() : null;
+  if (on === null) return;
+  if (on !== composited) {
+    composited = on;
+    if (process.env.DP_DEBUG) process.stdout.write(`[compositor] ${on ? 'running' : 'none: cats hidden'}\n`);
+    if (on) {
+      for (const o of overlays.values()) if (live(o.win)) o.win.destroy();
+      overlays.clear();
+      reconcileOverlays();
+      return;
+    }
+    noCompositorSince = Date.now();
+    for (const o of overlays.values()) updateVisibility(o);
+  }
+  if (!on && !compositorNoted && Date.now() - noCompositorSince >= COMPOSITOR_GRACE_MS) {
+    compositorNoted = true;
+    dialog.showMessageBox({
+      type: 'info', title: 'DesktopPet', buttons: ['OK'],
+      message: 'The cats are hidden: your desktop has no compositor running.',
+      detail: 'DesktopPet draws the cats in see-through windows, and on X11 those need a compositor. Turn on compositing in your desktop\'s settings (in Xfce: Window Manager Tweaks, then Compositor), or run one such as picom. The cats come back as soon as it is running.',
+    }).catch(() => {});
+  }
 }
 
 // Poll the cursor instead of forwarding mouse events: forwarding installs a
-// system-wide mouse hook that wakes the app on every mouse report.
+// system-wide mouse hook that wakes the app on every mouse report. Where the
+// pointer can't be seen, the overlays never learn it is over a cat, so they
+// stay click-through.
 function pollCursor() {
   if (settings.paused) return;
-  const p = screen.getCursorScreenPoint();
-  brain.setCursor(p.x, p.y);
-  if (brain.held && !wintrack.primaryButtonDown()) brain.input({ type: 'release' });
+  const p = tracker.cursorKnown ? screen.getCursorScreenPoint() : null;
+  if (p) brain.setCursor(p.x, p.y);
+  if (brain.held && tracker.primaryButtonDown() === false) brain.input({ type: 'release' });
+  if (!p) return;
   for (const o of overlays.values()) {
     if (!o.ready || !live(o.win) || !o.win.isVisible()) continue;
     const b = o.display.bounds;
@@ -228,11 +285,16 @@ async function change(patch) {
   rebuildTray();
 }
 
+// The setting is still called startWithWindows; on Linux it writes an XDG
+// autostart entry (an AppImage registers the AppImage file, not its temporary mount).
 function applyLoginItem() {
-  app.setLoginItemSettings(loginItemOptions({
+  const linux = process.platform === 'linux';
+  const opts = loginItemOptions({
     enabled: settings.startWithWindows, isPackaged: app.isPackaged, execPath: process.execPath,
-    appPath: app.getAppPath(), portableFile: process.env.PORTABLE_EXECUTABLE_FILE,
-  }));
+    appPath: app.getAppPath(), portableFile: linux ? process.env.APPIMAGE : process.env.PORTABLE_EXECUTABLE_FILE,
+  });
+  if (!linux) { app.setLoginItemSettings(opts); return; }
+  try { applyAutostart(opts); } catch (err) { console.error('[DesktopPet] could not change start at login', err); }
 }
 
 function broadcast() {
@@ -243,7 +305,7 @@ function broadcast() {
 function rebuildTray() {
   if (!tray) return;
   const template = menuTemplate(settings, screen.getAllDisplays(), screen.getPrimaryDisplay().id, change, {
-    openApp: () => openApp(), quit: () => app.quit(), ...brain.activities, tossToy: () => brain.tossToy(),
+    openApp: () => openApp(), quit: () => app.quit(), ...brain.activities, tossToy: () => brain.tossToy(), loginLabel: LOGIN_LABEL,
     beginPin: () => brain.beginPin(),
     removePin: () => brain.removePin(), toggleQuiet: () => brain.toggleQuiet(),
   }, catList.cats, catdef.MAX_SHOWN);
@@ -392,13 +454,17 @@ function start() {
     serveApp();
     tray = new Tray(nativeImage.createFromPath(path.join(ROOT, 'assets', 'icons', 'tray.png')));
     tray.setToolTip('DesktopPet');
-    tray.on('click', () => tray.popUpContextMenu());
+    // Linux trays open the menu themselves (and have no popUpContextMenu).
+    if (process.platform !== 'linux') tray.on('click', () => tray.popUpContextMenu());
+    if (process.env.DP_DEBUG) process.stdout.write(`[track] ${tracker.kind}\n`);
+    guarded(checkCompositing)();
     reconcileOverlays();
     if (settings.startWithWindows) applyLoginItem();   // keep the registered path current
     for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, guarded(reconcileOverlays));
     guarded(pump)();
     setInterval(guarded(pump), TRACK_MS);
     setInterval(guarded(pollCursor), CURSOR_MS);
+    if (tracker.compositing) setInterval(guarded(checkCompositing), 2000);
     setInterval(guarded(() => { for (const o of overlays.values()) if (live(o.win) && o.win.isVisible()) o.win.setAlwaysOnTop(true, 'screen-saver'); }), 3000);
     brainLoop();
     // DP_DEBUG=1: print where each cat is every 2 s (for diagnosing behaviour on a real desktop).

@@ -5,10 +5,16 @@ const path = require('node:path');
 
 // The kit a person's AI assistant works from, copied flat into kitDir. In
 // development the files come from the repo; packaged, from resources/kit.
-// Sources that do not exist are skipped.
+// catdef.mjs is part of the app itself, so it always comes from the app's own
+// files (inside app.asar when packaged): electron-builder leaves a file out of
+// the app on Linux when extraResources also copies it. Sources that do not
+// exist are skipped.
 function kitSources(root, packagedKit) {
+  const catdef = { from: path.join(root, 'src', 'renderer', 'logic', 'catdef.mjs'), name: 'catdef.mjs' };
   if (packagedKit) {
-    try { return fs.readdirSync(packagedKit).map(n => ({ from: path.join(packagedKit, n), name: n })); } catch { return []; }
+    let shipped = [];
+    try { shipped = fs.readdirSync(packagedKit).filter(n => n !== 'catdef.mjs').map(n => ({ from: path.join(packagedKit, n), name: n })); } catch { /* no kit folder */ }
+    return [...shipped, catdef];
   }
   const list = [];
   try {
@@ -16,7 +22,7 @@ function kitSources(root, packagedKit) {
   } catch { /* no tools dir */ }
   list.push({ from: path.join(root, 'tools', 'requirements.txt'), name: 'requirements.txt' });
   list.push({ from: path.join(root, 'tools', 'validate_cat.mjs'), name: 'validate_cat.mjs' });
-  list.push({ from: path.join(root, 'src', 'renderer', 'logic', 'catdef.mjs'), name: 'catdef.mjs' });
+  list.push(catdef);
   list.push({ from: path.join(root, 'docs', 'ADD_A_CAT.md'), name: 'ADD_A_CAT.md' });
   return list;
 }
@@ -40,7 +46,8 @@ function ensureKit(kitDir, root, packagedKit) {
     const sig = `${st.size}:${st.mtimeMs}`;
     const to = path.join(kitDir, name);
     if (seen[name] === sig && fs.existsSync(to)) { next[name] = sig; continue; }
-    try { fs.copyFileSync(from, to); next[name] = sig; } catch (e) {
+    // Read and write rather than copyFileSync: the source may be inside app.asar.
+    try { fs.writeFileSync(to, fs.readFileSync(from)); next[name] = sig; } catch (e) {
       errors.push(`${name}: ${e.message}`);
       if (seen[name]) next[name] = seen[name];
     }

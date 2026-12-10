@@ -1,13 +1,13 @@
 # Architecture
 
-DesktopPet is an Electron app (Windows only) written as plain ES modules with no build step. One idea runs through it: **cats are data**. The brain, the looks and the app window know nothing about particular cats; they read a list of cat definitions.
+DesktopPet is an Electron app (Windows and Linux) written as plain ES modules with no build step. One idea runs through it: **cats are data**. The brain, the looks and the app window know nothing about particular cats; they read a list of cat definitions.
 
 ## Processes
 
 ```
 main process (src/main)                         renderer windows
   brain (src/renderer/logic, no DOM)   frame     overlay x one per display  -> draws cats, hit-tests the cursor
-  window tracker (Win32 via koffi) ──────────>   app window (src/renderer/app) -> Cats, Cat, Add, Settings pages
+  window tracker (src/main/track) ───────────>   app window (src/renderer/app) -> Cats, Cat, Add, Settings pages
   cursor poll, tray, settings, cat loader  <───  input events, settings and cat changes over IPC
 ```
 
@@ -16,9 +16,10 @@ Coordinates shared between the brain and the overlays are global DIPs (the whole
 ### Main process (`src/main/`)
 
 - `main.js`: starts everything. Creates a transparent, click-through, always-on-top overlay per display, runs the brain loop, polls the cursor (no mouse hook) and the open windows, hides a display's overlay while a fullscreen app covers it, owns the app window, registers the `app://` protocol that serves the repo files and the user cats' pictures (images only) to the renderers, and handles all IPC (the window's calls are `settings:get`, `settings:set`, `settings:displays`, `cats:*`, and the update calls `app:version`, `updates:check` and `updates:openPage`).
-- `wintrack.js`: lists the visible top-level windows (z-order, on-screen frame in physical pixels) from Win32 through `koffi`.
-- `displays.js`: pure helpers: choosing a display, converting physical window rectangles to DIPs, fullscreen detection, display labels.
-- `store.js`: loads and saves `settings.json` in `%APPDATA%\DesktopPet`; validation lives in `logic/settings.mjs`.
+- `track/`: how main sees the desktop. `index.js` picks a tracker for the system and documents the shape they share: the visible app windows (top of the z-order first, frames in physical pixels), the focused window, and whether the primary mouse button is down. `win32.js` reads them from Win32 through `koffi`. `x11.js` reads them from the X server through libxcb (also via `koffi`), using the window manager's EWMH properties; `ewmh.js` holds its pure rules (which windows count, the visible frame) and it also reports whether a compositing manager runs, without which main keeps the overlays hidden. `none.js` is the fallback for a system without a tracker, Wayland included: no windows, so cats walk along the bottoms of the screens. Under Wayland main also runs the app through XWayland, so the overlays can be placed and kept on top.
+- `displays.js`: pure helpers: choosing a display, converting between physical pixels and DIPs (Electron does this on Windows; `physToDip` and `dipToPhys` do it elsewhere), fullscreen detection, display labels.
+- `store.js`: loads and saves `settings.json` in the app's data folder (`%APPDATA%\DesktopPet`, on Linux `~/.config/DesktopPet`); validation lives in `logic/settings.mjs`.
+- `autostart.js`: start at login on Linux, as an XDG autostart entry (Windows uses Electron's `setLoginItemSettings`). The setting is still called `startWithWindows`.
 - `catstore.mjs`: reads cat folders from disk, validates them, and creates, updates and removes user cats; builds the prompt for the photo-cat route. Also used by the node tests.
 - `cats.js`: copies the AI kit into `%APPDATA%\DesktopPet\kit` and turns cats into the plain copies sent to the renderers (overlays get no folder paths).
 - `tray.js`: builds the tray menu from the current settings.

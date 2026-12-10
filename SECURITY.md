@@ -11,13 +11,13 @@ Security fixes go into the latest release only. To update, use **Check for updat
 
 ## What counts
 
-DesktopPet is a Windows app built with Electron. Its windows run sandboxed with context isolation and a strict Content Security Policy. The app never uses the network on its own; the only request it makes is the update check, one GET to GitHub's releases API, sent only when you click **Check for updates**.
+DesktopPet is a desktop app for Windows and Linux built with Electron. Its windows run sandboxed with context isolation and a strict Content Security Policy. The app never uses the network on its own; the only request it makes is the update check, one GET to GitHub's releases API, sent only when you click **Check for updates**.
 
 Reports are welcome about:
 
 - the app itself, including its windows, the preload bridge and the main process;
-- the installer;
-- cat files and how the app loads them from `%APPDATA%\DesktopPet\cats` (for example, a cat folder that can make the app run code or read files it shouldn't);
+- the installer, the AppImage and the .deb package;
+- cat files and how the app loads them from `%APPDATA%\DesktopPet\cats` (on Linux `~/.config/DesktopPet/cats`) (for example, a cat folder that can make the app run code or read files it shouldn't);
 - the add-a-cat kit tools in `tools/` that ship with the app;
 - the update check.
 
@@ -32,7 +32,7 @@ Please don't open a public issue for a security problem. Report it privately thr
 
 Please include:
 
-- the DesktopPet version (shown in Settings) and your Windows version;
+- the DesktopPet version (shown in Settings), and your Windows version or Linux distribution and desktop;
 - steps to reproduce, and a sample cat folder if one is involved;
 - what an attacker could do with it.
 

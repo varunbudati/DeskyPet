@@ -2,10 +2,12 @@
 // Every change is saved at once; changes made elsewhere (the tray) show up here.
 import { h, segmented, toggle } from '../ui.mjs';
 
-const SWITCHES = [
+// The setting keeps its old name everywhere; only Windows calls it Start with Windows.
+const loginLabel = platform => (platform && platform !== 'win32' ? 'Start at login' : 'Start with Windows');
+const switchList = platform => [
   ['cursorPlay', 'React to cursor', 'Cats come over to watch the pointer.'],
   ['paused', 'Pause (hide cats)', 'Hides every cat until you turn it off.'],
-  ['startWithWindows', 'Start with Windows', 'Opens DesktopPet when you sign in.'],
+  ['startWithWindows', loginLabel(platform), 'Opens DesktopPet when you sign in.'],
 ];
 
 // Look, size and activity as segmented controls. The Cats page shows a
@@ -69,7 +71,7 @@ export function mount(root, app) {
     ...state.displays.map(d => [d.id, `Only ${d.label}`]),
   ]);
 
-  const switches = SWITCHES.map(([key, label, hint]) => {
+  const switches = switchList(window.petApp?.platform).map(([key, label, hint]) => {
     const sw = toggle(label, on => set({ [key]: on }));
     return { key, sw, el: h('label', { class: 'switch-row' }, h('span', { class: 'txt' }, h('b', { text: label }), h('small', { text: hint })), sw) };
   });

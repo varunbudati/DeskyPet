@@ -1,0 +1,67 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+const { trackerKind, loadTracker, isWayland, wantsXWayland } = require('../src/main/track/index.js');
+const { noTracker } = require('../src/main/track/none.js');
+
+test('Windows gets the Win32 tracker, every other system the fallback', () => {
+  assert.equal(trackerKind('win32'), 'win32');
+  assert.equal(trackerKind('darwin'), 'none');
+  assert.equal(trackerKind('linux'), 'none');
+  assert.equal(trackerKind('freebsd'), 'none');
+});
+
+test('Linux on X11 gets the X11 tracker; Wayland, or no display at all, the fallback', () => {
+  assert.equal(trackerKind('linux', { DISPLAY: ':0', XDG_SESSION_TYPE: 'x11' }), 'x11');
+  assert.equal(trackerKind('linux', { DISPLAY: ':0' }), 'x11');
+  assert.equal(trackerKind('linux', { DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0', XDG_SESSION_TYPE: 'wayland' }), 'none');
+  assert.equal(trackerKind('linux', { DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0' }), 'none', 'no session type: WAYLAND_DISPLAY decides');
+  assert.equal(trackerKind('linux', {}), 'none');
+});
+
+test('a Wayland session runs through XWayland when there is one, and its pointer is not trusted', () => {
+  const wayland = { DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0', XDG_SESSION_TYPE: 'wayland' };
+  assert.equal(isWayland(wayland), true);
+  assert.equal(isWayland({ DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0', XDG_SESSION_TYPE: 'x11' }), false, 'an X11 session with a nested Wayland display');
+  assert.equal(wantsXWayland('linux', wayland), true);
+  assert.equal(wantsXWayland('linux', { WAYLAND_DISPLAY: 'wayland-0', XDG_SESSION_TYPE: 'wayland' }), false, 'no XWayland to run through');
+  assert.equal(wantsXWayland('linux', { DISPLAY: ':0', XDG_SESSION_TYPE: 'x11' }), false);
+  assert.equal(wantsXWayland('win32', wayland), false);
+  const t = loadTracker('linux', wayland);
+  assert.equal(t.kind, 'none');
+  assert.equal(t.cursorKnown, false);
+});
+
+test('the fallback sees no windows and cannot tell the mouse button', () => {
+  const t = noTracker();
+  assert.equal(t.kind, 'none');
+  assert.equal(t.cursorKnown, true);
+  assert.deepEqual(t.listWindows(), []);
+  assert.equal(t.foreground(), null);
+  assert.equal(t.primaryButtonDown(), null, 'null, so main never drops a held cat on its own');
+  assert.equal(noTracker({ cursorKnown: false }).cursorKnown, false);
+});
+
+test('a system without a tracker of its own loads the fallback', () => {
+  const t = loadTracker('darwin', {});
+  assert.equal(t.kind, 'none');
+  assert.equal(t.cursorKnown, true, 'Electron still sees the pointer there');
+});
+
+// Read-only Win32 calls against this desktop: the shapes main relies on.
+test('the Win32 tracker lists this desktop\'s windows', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  const t = loadTracker('win32', {});
+  assert.equal(t.kind, 'win32');
+  assert.equal(t.cursorKnown, true);
+  const list = t.listWindows(0);   // no window belongs to pid 0, so none is skipped as ours
+  assert.ok(Array.isArray(list));
+  for (const w of list) {
+    assert.ok(Number.isFinite(w.id));
+    const r = w.rectPhys;
+    assert.ok(r.right > r.left && r.bottom > r.top, `window ${w.id} has an empty frame`);
+  }
+  const fg = t.foreground(0);
+  assert.ok(fg === null || (Number.isFinite(fg.id) && Number.isFinite(fg.rectPhys.left)));
+  assert.equal(typeof t.primaryButtonDown(), 'boolean');
+});
