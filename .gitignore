@@ -7,3 +7,4 @@ spike/
 .superpowers/
 __pycache__/
 *.zip
+ci-out/

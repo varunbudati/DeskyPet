@@ -1,0 +1,58 @@
+name: linux-release
+
+# Builds the Linux packages of a published release, runs the Linux checks on
+# them, and attaches the AppImage and .deb to that release. Run by hand:
+#   gh workflow run linux-release.yml -f tag=v1.2.3
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v1.1.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      # actions/checkout cannot fetch this SHA-256 repository, so fetch the tag by hand.
+      - name: Fetch the tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "not a release tag: $TAG"; exit 1; }
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/$REPO"
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" fetch --depth=1 origin "refs/tags/$TAG"
+          git checkout --detach FETCH_HEAD
+          [[ -f tools/linux-ci.sh ]] || { echo "$TAG was released before the Linux build existed; only later releases have Linux packages"; exit 1; }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install the X11 test tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends xvfb openbox xterm xdotool x11-utils x11-xserver-utils xcompmgr imagemagick desktop-file-utils gdb
+      - run: npm ci
+      - run: bash tools/linux-ci.sh
+      - name: Attach the packages to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: gh release upload "$TAG" dist/*.AppImage dist/*.deb --repo "$REPO" --clobber
+      - name: Keep the screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-check
+          path: ci-out/
+          retention-days: 7

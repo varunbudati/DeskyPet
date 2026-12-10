@@ -48,6 +48,21 @@ test('overlayCat and listCat carry the revision; overlays get no folder path', (
   assert.equal(listCat(cat).dir, 'C:/cats/pk');
 });
 
+test('ensureKit, packaged: the shipped kit plus catdef.mjs from the app itself, never a stale shipped copy', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kit-'));
+  try {
+    const put = (p, text) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
+    const app = path.join(tmp, 'app.asar'), shipped = path.join(tmp, 'resources', 'kit'), kit = path.join(tmp, 'kit');
+    put(path.join(app, 'src', 'renderer', 'logic', 'catdef.mjs'), 'export const MAX_SHOWN = 6;');
+    put(path.join(shipped, 'make_cutout.py'), 'py');
+    put(path.join(shipped, 'ADD_A_CAT.md'), 'guide');
+    put(path.join(shipped, 'catdef.mjs'), 'an old copy');
+    assert.deepEqual(ensureKit(kit, app, shipped).errors, []);
+    assert.deepEqual(fs.readdirSync(kit).filter(n => !n.startsWith('.')).sort(), ['ADD_A_CAT.md', 'catdef.mjs', 'make_cutout.py']);
+    assert.equal(fs.readFileSync(path.join(kit, 'catdef.mjs'), 'utf8'), 'export const MAX_SHOWN = 6;');
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test('ensureKit: copies a kit file only when the source changed, so edits survive; reports files it cannot copy', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kit-'));
   try {

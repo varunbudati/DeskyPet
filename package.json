@@ -2,7 +2,7 @@
   "name": "desktop-pet",
   "productName": "DesktopPet",
   "version": "1.0.2",
-  "description": "Desk cats for Windows: pixel or photo cats that walk, climb onto your windows, nap and play. Add your own cat.",
+  "description": "Desk cats for Windows and Linux: pixel or photo cats that walk, climb onto your windows, nap and play. Add your own cat.",
   "author": "varunbudati",
   "license": "MIT",
   "homepage": "https://github.com/varunbudati/DeskyPet",
@@ -14,7 +14,8 @@
     "start": "electron .",
     "test": "node --test test/*.test.mjs",
     "validate-cat": "node tools/validate_cat.mjs",
-    "dist": "electron-builder --win nsis"
+    "dist": "electron-builder --win nsis",
+    "dist:linux": "electron-builder --linux AppImage deb"
   },
   "build": {
     "appId": "app.deskypet.desktoppet",
@@ -26,11 +27,21 @@
     ],
     "extraResources": [
       { "from": "tools", "to": "kit", "filter": ["*.py", "requirements.txt", "validate_cat.mjs"] },
-      { "from": "src/renderer/logic/catdef.mjs", "to": "kit/catdef.mjs" },
       { "from": "docs/ADD_A_CAT.md", "to": "kit/ADD_A_CAT.md" }
     ],
     "win": {
       "icon": "assets/icons/app.png"
+    },
+    "linux": {
+      "icon": "assets/icons/app.png",
+      "category": "Utility",
+      "executableName": "desktoppet",
+      "synopsis": "Desk cats that walk, climb onto your windows, nap and play",
+      "maintainer": "varunbudati <163327785+varunbudati@users.noreply.github.com>",
+      "artifactName": "DesktopPet-${version}-${arch}.${ext}"
+    },
+    "deb": {
+      "artifactName": "desktoppet_${version}_${arch}.${ext}"
     },
     "nsis": {
       "oneClick": true,

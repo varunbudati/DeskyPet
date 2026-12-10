@@ -15,6 +15,50 @@ function toLocalDip(rectPhys, display, screenToDipRect) {
   return { left, top, right: left + Math.round(r.width), bottom: top + Math.round(r.height) };
 }
 
+// A display's rectangle in physical pixels. On X11 Electron gives its pixel
+// origin (nativeOrigin); elsewhere the DIP origin is scaled.
+function pixelBounds(d) {
+  const s = d.scaleFactor || 1;
+  const o = d.nativeOrigin || { x: Math.round(d.bounds.x * s), y: Math.round(d.bounds.y * s) };
+  return { x: o.x, y: o.y, width: Math.round(d.bounds.width * s), height: Math.round(d.bounds.height * s) };
+}
+
+// The display holding the centre of `rect`, else the nearest one. `boundsOf`
+// gives a display's rectangle in the same units as `rect`. A centre on the
+// seam between two displays belongs to the right or lower one.
+function displayFor(rect, displays, boundsOf) {
+  const cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2;
+  const inside = displays.find(d => {
+    const b = boundsOf(d);
+    return cx >= b.x && cx < b.x + b.width && cy >= b.y && cy < b.y + b.height;
+  });
+  if (inside) return inside;
+  let best = null, bestDist = Infinity;
+  for (const d of displays) {
+    const b = boundsOf(d);
+    const dx = Math.max(b.x - cx, 0, cx - (b.x + b.width)), dy = Math.max(b.y - cy, 0, cy - (b.y + b.height));
+    if (dx * dx + dy * dy < bestDist) { best = d; bestDist = dx * dx + dy * dy; }
+  }
+  return best;
+}
+
+// Physical-pixel rect <-> global DIP rect, scaled by the display the rect is
+// on. Windows has Electron's screenToDipRect and dipToScreenRect for this;
+// these do the same from `screen.getAllDisplays()` on other systems.
+function physToDip(r, displays) {
+  const d = displayFor(r, displays, pixelBounds);
+  if (!d) return { ...r };
+  const p = pixelBounds(d), s = d.scaleFactor || 1;
+  return { x: d.bounds.x + (r.x - p.x) / s, y: d.bounds.y + (r.y - p.y) / s, width: r.width / s, height: r.height / s };
+}
+
+function dipToPhys(r, displays) {
+  const d = displayFor(r, displays, x => x.bounds);
+  if (!d) return { ...r };
+  const p = pixelBounds(d), s = d.scaleFactor || 1;
+  return { x: p.x + (r.x - d.bounds.x) * s, y: p.y + (r.y - d.bounds.y) * s, width: r.width * s, height: r.height * s };
+}
+
 // A foreground window covering the whole display (video, game) hides the cats.
 function isFullscreen(fg, disp) {
   if (!fg) return false;
@@ -53,4 +97,4 @@ function displayLabel(d, primaryId) {
   return `${d.label || 'Display'} · ${w}×${h}${d.id === primaryId ? ' (main)' : ''}`;
 }
 
-module.exports = { pickDisplay, toLocalDip, isFullscreen, displayIsCovered, loginItemOptions, frameTouches, displayLabel };
+module.exports = { pickDisplay, toLocalDip, pixelBounds, physToDip, dipToPhys, isFullscreen, displayIsCovered, loginItemOptions, frameTouches, displayLabel };

@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('pet', {
 
 const invoke = (ch, ...a) => ipcRenderer.invoke(ch, ...a);
 contextBridge.exposeInMainWorld('petApp', {
+  // 'win32', 'linux' or 'darwin': only for wording, such as Start with Windows or Start at login.
+  platform: process.platform,
   getCats: () => invoke('cats:list'),
   reloadCats: () => invoke('cats:reload'),
   saveCat: def => invoke('cats:saveUser', def),

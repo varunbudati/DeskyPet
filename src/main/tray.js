@@ -38,7 +38,7 @@ function menuTemplate(settings, displays, primaryId, change, actions, cats = [],
     { type: 'separator' },
     { label: 'React to cursor', type: 'checkbox', checked: settings.cursorPlay, click: item => change({ cursorPlay: item.checked }) },
     { label: 'Pause (hide cats)', type: 'checkbox', checked: settings.paused, click: item => change({ paused: item.checked }) },
-    { label: 'Start with Windows', type: 'checkbox', checked: settings.startWithWindows, click: item => change({ startWithWindows: item.checked }) },
+    { label: actions.loginLabel || 'Start with Windows', type: 'checkbox', checked: settings.startWithWindows, click: item => change({ startWithWindows: item.checked }) },
     { type: 'separator' },
     { label: 'Quit', click: actions.quit },
   ];

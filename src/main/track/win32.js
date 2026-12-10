@@ -1,5 +1,6 @@
-// Lists the visible top-level windows (top of the z-order first) with their
-// on-screen frame in physical pixels, straight from Win32 via koffi.
+// The Windows tracker: lists the visible top-level windows (top of the
+// z-order first) with their on-screen frame in physical pixels, straight from
+// Win32 via koffi. See index.js for the shape every tracker shares.
 'use strict';
 const koffi = require('koffi');
 
@@ -89,4 +90,4 @@ function primaryButtonDown() {
   return (GetAsyncKeyState(swapped ? 0x02 : 0x01) & 0x8000) !== 0;
 }
 
-module.exports = { listWindows, foreground, primaryButtonDown };
+module.exports = { kind: 'win32', cursorKnown: true, listWindows, foreground, primaryButtonDown };

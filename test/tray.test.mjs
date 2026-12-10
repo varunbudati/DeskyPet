@@ -27,3 +27,9 @@ test('tray: unchecked cats are disabled once maxShown are out; click works witho
   items(t, cats)[0].click({ checked: false });
   assert.deepEqual(calls[0], { cats: { a: { shown: false } } });
 });
+
+test('tray: the start-at-login item is worded for the system', () => {
+  const login = t => t.find(i => i.type === 'checkbox' && /^Start /.test(i.label));
+  assert.equal(login(menuTemplate({ cats: {} }, [], 1, () => {}, actions, [], 2)).label, 'Start with Windows');
+  assert.equal(login(menuTemplate({ cats: {} }, [], 1, () => {}, { ...actions, loginLabel: 'Start at login' }, [], 2)).label, 'Start at login');
+});
