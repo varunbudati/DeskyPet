@@ -10,7 +10,7 @@ Desk cats for Windows, macOS and Linux. They walk along the bottom of your scree
 
 ## About
 
-DesktopPet is a free, open-source desktop companion built with Electron. It adds animated cats to your desktop without accounts or telemetry, and it never checks for updates on its own (the Check for updates button in Settings sends one request to GitHub, only when you click it). Cats can be fully stylized pixel art or custom photo cut-outs of real cats.
+DesktopPet is a free, open-source desktop companion built with Electron. It adds animated cats to your desktop without accounts or telemetry, and it never checks for updates on its own (the Check for updates button in Settings sends one request to GitHub, only when you click it, and Download and install fetches the new version from GitHub only when you click that). Cats can be fully stylized pixel art or custom photo cut-outs of real cats.
 
 ### Features
 
@@ -98,7 +98,7 @@ Up to six cats can be out at once. Open the app window, choose **Add a cat**, th
 
 ## Privacy
 
-The app never touches the network on its own: no telemetry, no accounts, and no automatic updates check. The Check for updates button in Settings sends one request to GitHub, only when you click it, to read the latest release number. Your settings and cats stay in DesktopPet's data folder (`%APPDATA%\DesktopPet`, `~/Library/Application Support/DesktopPet` on macOS, `~/.config/DesktopPet` on Linux). Cutting a cat out of a photo runs locally (the cut-out model is a one-time download of about 224 MB by the tools, not by the app). The one exception is the AI route: the assistant you choose reads your photos to pick poses, so they are seen by that AI service. Use only photos you are happy to share with it. Photos with people in them are best left out.
+The app never touches the network on its own: no telemetry, no accounts, and no automatic updates check. The Check for updates button in Settings sends one request to GitHub, only when you click it, to read the latest release number. If a newer version is out, **Download and install** downloads that version's file for your system from the GitHub release, checks it against the SHA-256 checksum GitHub lists for it, and installs it: on Windows, macOS and with the AppImage DesktopPet then starts again on the new version; the .deb opens in your software installer. That happens only when you click it. Your settings and cats stay in DesktopPet's data folder (`%APPDATA%\DesktopPet`, `~/Library/Application Support/DesktopPet` on macOS, `~/.config/DesktopPet` on Linux). Cutting a cat out of a photo runs locally (the cut-out model is a one-time download of about 224 MB by the tools, not by the app). The one exception is the AI route: the assistant you choose reads your photos to pick poses, so they are seen by that AI service. Use only photos you are happy to share with it. Photos with people in them are best left out.
 
 ## Development
 

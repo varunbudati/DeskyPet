@@ -34,6 +34,19 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # The installer builds and the update click-through take minutes, which a private
+      # repository's free Windows minutes count twice: public repository only.
+      - name: Install, then update through Download and install
+        if: github.repository == 'varunbudati/DeskyPet'
+        shell: bash
+        run: bash tools/windows-ci.sh
+      - name: Keep the logs
+        if: always() && github.repository == 'varunbudati/DeskyPet'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-check
+          path: ci-out/
+          retention-days: 7
 
   linux:
     runs-on: ubuntu-24.04

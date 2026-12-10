@@ -4,6 +4,7 @@
 #   2. the .dmg build for this Mac's architecture (unsigned: ad-hoc signed, not notarized)
 #   3. the app from the .dmg: it starts with no Dock icon and no window, sees an open
 #      window, keeps each overlay exactly on its display, and draws cats (screenshot)
+#   4. Download and install: the installed app updates itself to a 9.9.9 build from a local feed
 # Written for macOS's own bash 3.2. Logs and screenshots go to $OUT.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -67,4 +68,35 @@ grep '^\[overlay\] ' "$OUT/app.log" || fail "no overlay was shown"
 grep '^\[overlay\] ' "$OUT/app.log" | while read -r _ _ d _ w; do
   [ "$d" = "$w" ] || fail "an overlay moved off its display: $d vs $w"
 done
+
+echo "== Download and install: the app updates itself"
+CSC_IDENTITY_AUTO_DISCOVERY=false CSC_FOR_PULL_REQUEST=true npx electron-builder --mac dmg "--$ARCH" --publish never \
+  -c.extraMetadata.version=9.9.9 -c.directories.output=dist-next >"$OUT/build-next.log" 2>&1
+PORT=8777
+FEED="$(mktemp -d)"
+mkdir -p "$FEED/download/v9.9.9"
+cp dist-next/*.dmg "$FEED/download/v9.9.9/"
+node tools/update-feed.mjs "$FEED" "http://127.0.0.1:$PORT" 9.9.9
+python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$FEED" >"$OUT/feed.log" 2>&1 &
+feed=$!
+open --env DP_DEBUG=1 --env "DP_UPDATE_FEED=http://127.0.0.1:$PORT" --stdout "$OUT/update.log" --stderr "$OUT/update.err" "$APP" --args --remote-debugging-port=9223
+sleep 15
+old=$(pgrep -x DesktopPet | head -1) || { cat "$OUT/update.err"; fail "the app did not start for the update"; }
+open "$APP"   # opening it again brings up its window
+node tools/update-e2e.mjs 9223 9.9.9 || { cat "$OUT/update.log" "$OUT/update.err"; kill "$feed"; fail "Download and install did not start installing"; }
+for _ in $(seq 60); do kill -0 "$old" 2>/dev/null || break; sleep 1; done
+kill -0 "$old" 2>/dev/null && fail "the old app did not quit"
+for _ in $(seq 60); do
+  v=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist" 2>/dev/null || true)
+  now=$(pgrep -x DesktopPet | head -1 || true)
+  [ "$v" = "9.9.9" ] && [ -n "$now" ] && [ "$now" != "$old" ] && break
+  sleep 1
+done
+echo "after the update: version $v, running as pid ${now:-none}"
+[ "$v" = "9.9.9" ] || fail "the installed app is still $v"
+[ -n "$now" ] && [ "$now" != "$old" ] || fail "the updated app did not start"
+codesign --verify --deep --strict "$APP" || fail "the updated app's signature does not verify"
+[ ! -e "$HOME/Applications/.DesktopPet-update.app" ] || fail "the staged copy was left behind"
+pkill -x DesktopPet || true
+kill "$feed" 2>/dev/null || true
 echo "all macOS checks passed"

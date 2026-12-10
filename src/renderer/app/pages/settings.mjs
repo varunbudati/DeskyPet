@@ -27,29 +27,80 @@ export function lookControls(app, prefix = '', short = false) {
   };
 }
 
-// The Updates box. Nothing is asked of main until the button is pressed,
-// and then once per press (the button is off while the answer is awaited).
+// The Updates box. Nothing is asked of main until a button is pressed, and
+// then once per press (the buttons are off while the answer is awaited).
+const INSTALL_NOTES = {
+  restart: 'Downloads it from GitHub, checks it, installs it and starts DesktopPet again.',
+  installer: 'Downloads it from GitHub, checks it and opens it in your software installer.',
+};
+const OPENED = {
+  deb: 'The update is open in your software installer. Install it there, then open DesktopPet again.',
+  'mac-drag': 'The update is open in Finder. Drag DesktopPet into your Applications folder, replacing the old one, then open it again.',
+  'appimage-folder': "DesktopPet can't replace its own file where it is, so the new AppImage is shown in its folder. Use it in place of the old one.",
+};
+const FAILED = {
+  checksum: "The download didn't match the checksum GitHub lists for it, so it was deleted. Try again, or use the download page.",
+  download: "Couldn't download the update. Check your internet connection and try again.",
+  install: "Couldn't install the update. Try the download page instead.",
+  busy: 'The update is already downloading. It installs when the download finishes.',
+};
+
 function updatesBox() {
   const api = window.petApp;
   const version = h('p', { class: 'note ver', text: 'Version' });
   const check = h('button', { type: 'button', class: 'btn ghost small', text: 'CHECK FOR UPDATES' });
+  const install = h('button', { type: 'button', class: 'btn small', text: 'DOWNLOAD AND INSTALL', hidden: true });
   const open = h('button', { type: 'button', class: 'btn small', text: 'OPEN DOWNLOAD PAGE', hidden: true });
   const msg = h('p', { class: 'note upd-msg', role: 'status', 'aria-live': 'polite' });
-  let alive = true;
+  const pct = h('p', { class: 'note upd-pct', hidden: true });   // not a live region: it changes several times a second
+  const note = h('p', { class: 'note upd-note', hidden: true });
+  const buttons = [check, install, open];
+  let alive = true, stopProgress = null;
 
   api.getVersion().then(v => { if (alive) version.textContent = `Version ${v}`; }, () => { version.textContent = ''; });
 
   check.addEventListener('click', async () => {
     check.disabled = true;
-    open.hidden = true;
+    open.hidden = install.hidden = note.hidden = true;
     msg.textContent = 'Checking...';
     let r;
     try { r = await api.checkForUpdates(); } catch { r = { status: 'error' }; }
     if (!alive) return;
     check.disabled = false;
     if (r?.status === 'current') msg.textContent = 'You have the latest version.';
-    else if (r?.status === 'available' && typeof r.latest === 'string') { msg.textContent = `Version ${r.latest} is available.`; open.hidden = false; }
-    else msg.textContent = "Couldn't check for updates. Check your internet connection and try again.";
+    else if (r?.status === 'available' && typeof r.latest === 'string') {
+      msg.textContent = `Version ${r.latest} is available.`;
+      open.hidden = false;
+      if (r.canInstall) {
+        install.hidden = false;
+        note.textContent = INSTALL_NOTES[r.how] || '';
+        note.hidden = !note.textContent;
+      }
+    } else msg.textContent = "Couldn't check for updates. Check your internet connection and try again.";
+  });
+  install.addEventListener('click', async () => {
+    for (const b of buttons) b.disabled = true;
+    msg.textContent = 'Downloading the update...';
+    pct.textContent = '0%';
+    pct.hidden = false;
+    stopProgress = api.onUpdateProgress?.(p => {
+      if (!alive || !p) return;
+      if (p.phase === 'installing') { msg.textContent = 'Installing the update...'; pct.hidden = true; }
+      else if (p.total > 0) pct.textContent = `${Math.floor((100 * p.received) / p.total)}%`;
+    }) || null;
+    let r;
+    try { r = await api.installUpdate(); } catch { r = { status: 'error', reason: 'install' }; }
+    stopProgress?.();
+    stopProgress = null;
+    if (!alive) return;
+    pct.hidden = true;
+    // Restarting: the buttons stay off, the app is about to close.
+    if (r?.status === 'restarting') { msg.textContent = 'Installing. DesktopPet will close and start again in a moment.'; return; }
+    for (const b of buttons) b.disabled = false;
+    if (r?.status === 'opened') {
+      msg.textContent = OPENED[r.how] || OPENED.deb;
+      install.hidden = note.hidden = true;
+    } else msg.textContent = FAILED[r?.reason] || FAILED.install;
   });
   open.addEventListener('click', () => { api.openDownloadPage().catch(() => { msg.textContent = "Couldn't open the download page."; }); });
 
@@ -57,8 +108,10 @@ function updatesBox() {
     h('h2', { class: 'lbl', id: 'updates-h', text: 'UPDATES' }),
     version,
     h('div', { class: 'row' }, check, h('span', { class: 'note upd-hint', text: 'Checks GitHub once, only when you click.' })),
-    msg, open);
-  return { box, stop() { alive = false; } };
+    msg, pct,
+    h('div', { class: 'row' }, install, open),
+    note);
+  return { box, stop() { alive = false; stopProgress?.(); } };
 }
 
 export function mount(root, app) {

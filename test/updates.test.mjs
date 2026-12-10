@@ -85,3 +85,66 @@ test('a body that stalls after the headers also times out', async () => {
   const stall = (_url, { signal }) => Promise.resolve({ ok: true, json: () => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))) });
   assert.equal((await run(stall, '1.0.1', 20)).status, 'error');
 });
+
+import { assetName, pickAsset, updateFeed, DOWNLOAD_PREFIX, MAX_ASSET_BYTES } from '../src/renderer/logic/updates.mjs';
+
+const SHA = 'a'.repeat(64);
+const file = (name, extra = {}) => ({ name, size: 1000, digest: `sha256:${SHA}`, browser_download_url: `${DOWNLOAD_PREFIX}v1.3.0/${name}`, ...extra });
+const release = (...assets) => ({ tag_name: 'v1.3.0', assets });
+
+test('each kind of install gets its own release file', () => {
+  assert.equal(assetName('nsis', '1.3.0'), 'DesktopPet-Setup-1.3.0.exe');
+  assert.equal(assetName('mac-arm64', '1.3.0'), 'DesktopPet-1.3.0-arm64.dmg');
+  assert.equal(assetName('mac-x64', '1.3.0'), 'DesktopPet-1.3.0-x64.dmg');
+  assert.equal(assetName('appimage', '1.3.0'), 'DesktopPet-1.3.0-x86_64.AppImage');
+  assert.equal(assetName('deb', '1.3.0'), 'desktoppet_1.3.0_amd64.deb');
+  assert.equal(assetName(null, '1.3.0'), null);
+  assert.equal(assetName('portable', '1.3.0'), null);
+});
+
+test('pickAsset returns the checked file for this install', () => {
+  const r = release(file('DesktopPet-Setup-1.3.0.exe'), file('DesktopPet-1.3.0-arm64.dmg'));
+  assert.deepEqual(pickAsset(r, 'mac-arm64', '1.3.0'), { name: 'DesktopPet-1.3.0-arm64.dmg', url: `${DOWNLOAD_PREFIX}v1.3.0/DesktopPet-1.3.0-arm64.dmg`, size: 1000, sha256: SHA });
+  assert.equal(pickAsset(r, 'deb', '1.3.0'), null, 'no file for this install');
+});
+
+test('pickAsset refuses a file from anywhere but the release page, or without a checksum or size', () => {
+  const name = 'DesktopPet-Setup-1.3.0.exe';
+  for (const extra of [
+    { browser_download_url: `https://evil.example/v1.3.0/${name}` },
+    { browser_download_url: `${DOWNLOAD_PREFIX}v1.2.0/${name}` },
+    { browser_download_url: `${DOWNLOAD_PREFIX}v1.3.0/../${name}` },
+    { digest: undefined }, { digest: `sha1:${'a'.repeat(40)}` }, { digest: `sha256:${'A'.repeat(64)}` }, { digest: 'sha256:abc' },
+    { size: 0 }, { size: -5 }, { size: 1.5 }, { size: '1000' }, { size: MAX_ASSET_BYTES + 1 },
+  ]) assert.equal(pickAsset(release(file(name, extra)), 'nsis', '1.3.0'), null, JSON.stringify(extra));
+  assert.equal(pickAsset({ tag_name: 'v1.3.0' }, 'nsis', '1.3.0'), null, 'no assets list');
+  assert.equal(pickAsset(null, 'nsis', '1.3.0'), null);
+});
+
+test('the update feed is GitHub unless pointed at this computer', () => {
+  assert.deepEqual(updateFeed(undefined), { latestUrl: LATEST_URL, prefix: DOWNLOAD_PREFIX });
+  assert.deepEqual(updateFeed('http://127.0.0.1:8777'), { latestUrl: 'http://127.0.0.1:8777/releases/latest', prefix: 'http://127.0.0.1:8777/download/' });
+  for (const v of ['https://evil.example', 'http://localhost:8777', 'http://127.0.0.1:8777/x', 'http://127.0.0.1.evil.example:80', 'http://10.0.0.1:80', '']) {
+    assert.deepEqual(updateFeed(v), { latestUrl: LATEST_URL, prefix: DOWNLOAD_PREFIX }, v);
+  }
+});
+
+test('with a kind, the check also gives the file that updates this copy', async () => {
+  const body = release(file('DesktopPet-1.3.0-x86_64.AppImage'));
+  const fetch = async () => ({ ok: true, json: async () => body });
+  const r = await checkForUpdate({ fetch, version: '1.2.0', kind: 'appimage' });
+  assert.equal(r.status, 'available');
+  assert.equal(r.asset.name, 'DesktopPet-1.3.0-x86_64.AppImage');
+  assert.deepEqual(await checkForUpdate({ fetch, version: '1.3.0', kind: 'appimage' }), { status: 'current', current: '1.3.0', latest: '1.3.0', asset: null });
+  assert.deepEqual(await checkForUpdate({ fetch, version: '1.2.0', kind: null }), { status: 'available', current: '1.2.0', latest: '1.3.0', asset: null }, 'a copy that cannot update itself');
+  assert.deepEqual(await checkForUpdate({ fetch: async () => { throw new Error('offline'); }, version: '1.2.0', kind: 'deb' }), { status: 'error', current: '1.2.0', latest: null, asset: null });
+});
+
+test('a local feed is asked instead of GitHub, and its files are accepted', async () => {
+  const feed = updateFeed('http://127.0.0.1:8777');
+  const seen = [];
+  const body = release(file('DesktopPet-Setup-1.3.0.exe', { browser_download_url: 'http://127.0.0.1:8777/download/v1.3.0/DesktopPet-Setup-1.3.0.exe' }));
+  const r = await checkForUpdate({ fetch: async url => { seen.push(url); return { ok: true, json: async () => body }; }, version: '1.2.0', kind: 'nsis', feed });
+  assert.deepEqual(seen, ['http://127.0.0.1:8777/releases/latest']);
+  assert.equal(r.asset.url, 'http://127.0.0.1:8777/download/v1.3.0/DesktopPet-Setup-1.3.0.exe');
+});

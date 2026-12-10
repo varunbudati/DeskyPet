@@ -5,6 +5,7 @@
 #   3. the installed .deb: it starts, sees an open window, draws cats (before/after
 #      screenshots), and writes its start-at-login entry; with no compositor it hides the cats
 #   4. the AppImage starts
+#   5. Download and install: a copied AppImage updates itself to a 9.9.9 build from a local feed
 # Needs xvfb openbox xterm xdotool x11-utils x11-xserver-utils xcompmgr imagemagick
 # desktop-file-utils gdb, and sudo to install the .deb. Logs and screenshots go to $OUT.
 set -euo pipefail
@@ -45,6 +46,7 @@ run_app() {
     fail "$name quit by itself"
   fi
   [[ -n "${SHOT:-}" ]] && import -window root "$OUT/$SHOT"
+  pkill -P "$app" 2>/dev/null || true   # an AppImage's launcher runs the app as its child
   kill "$app"; wait "$app" 2>/dev/null || true
   sleep 1
 }
@@ -100,4 +102,31 @@ xcompmgr >>"$OUT/xcompmgr.log" 2>&1 & pids+=($!)
 chmod +x dist/*.AppImage
 run_app appimage 20 "$(ls dist/*.AppImage)" --appimage-extract-and-run
 grep -q '^\[track\] x11$' "$OUT/appimage.log" || fail "the AppImage did not start"
+
+echo "== Download and install: the AppImage updates itself"
+pkill -f desktoppet 2>/dev/null || true; sleep 2   # nothing left from the runs above may hold the single-instance lock
+npx electron-builder --linux AppImage --publish never -c.extraMetadata.version=9.9.9 -c.directories.output=dist-next >"$OUT/build-next.log" 2>&1
+NEXT="$(ls dist-next/*.AppImage)"
+PORT=8777
+FEED="$(mktemp -d)"
+mkdir -p "$FEED/download/v9.9.9"
+cp "$NEXT" "$FEED/download/v9.9.9/"
+node tools/update-feed.mjs "$FEED" "http://127.0.0.1:$PORT" 9.9.9
+python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$FEED" >"$OUT/feed.log" 2>&1 & pids+=($!)
+mkdir -p "$HOME/apps"
+cp "$(ls dist/*.AppImage)" "$HOME/apps/DesktopPet.AppImage"
+chmod +x "$HOME/apps/DesktopPet.AppImage"
+export APPIMAGE_EXTRACT_AND_RUN=1   # no FUSE needed, here and in the copy the update starts
+DP_DEBUG=1 DP_UPDATE_FEED="http://127.0.0.1:$PORT" "$HOME/apps/DesktopPet.AppImage" --remote-debugging-port=9223 >"$OUT/update.log" 2>&1 &
+old=$!
+sleep 15
+"$HOME/apps/DesktopPet.AppImage" >/dev/null 2>&1 || true   # a second launch opens the running app's window
+node tools/update-e2e.mjs 9223 9.9.9 || { cat "$OUT/update.log"; fail "Download and install did not start installing"; }
+for _ in $(seq 60); do kill -0 "$old" 2>/dev/null || break; sleep 1; done
+kill -0 "$old" 2>/dev/null && fail "the old app did not quit"
+[ "$(sha256sum <"$HOME/apps/DesktopPet.AppImage")" = "$(sha256sum <"$NEXT")" ] || fail "the AppImage was not replaced by the update"
+for _ in $(seq 30); do pgrep -f desktoppet >/dev/null && break; sleep 1; done
+pgrep -af desktoppet | head -3
+pgrep -f desktoppet >/dev/null || fail "the updated app did not start"
+pkill -f desktoppet || true
 echo "all Linux checks passed"

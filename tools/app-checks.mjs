@@ -317,8 +317,9 @@ const CHECKS = {
     expect(check && msg, 'no Updates box');
     expect($('.upd-box .ver').textContent === 'Version 1.0.1', `version line: "${$('.upd-box .ver').textContent}"`);
     expect(msg.getAttribute('role') === 'status' && msg.getAttribute('aria-live') === 'polite', 'status line is not a polite live region');
-    expect(count('checkForUpdates') === 0 && count('openDownloadPage') === 0, 'main was asked before any click');
+    expect(count('checkForUpdates') === 0 && count('openDownloadPage') === 0 && count('installUpdate') === 0, 'main was asked before any click');
     expect(button('OPEN DOWNLOAD PAGE').hidden, 'the download button shows before an answer');
+    expect(button('DOWNLOAD AND INSTALL').hidden, 'the install button shows before an answer');
 
     let calls = 0, answer, release;
     api().checkForUpdates = () => { calls++; return new Promise(r => { release = () => r(answer); }); };
@@ -344,7 +345,48 @@ const CHECKS = {
     check.click();
     await wait(20);
     expect(msg.textContent.startsWith("Couldn't check"), 'a rejected call did not read as an error');
-    return 'idle until clicked, one request per click, ' + answers.join('/') + ' and a rejection read right';
+
+    // Download and install: offered only when main can install this copy.
+    api().checkForUpdates = async () => ({ status: 'available', current: '1.0.1', latest: '1.1.0', canInstall: false, how: null });
+    check.click();
+    await wait(20);
+    expect(button('DOWNLOAD AND INSTALL').hidden && !button('OPEN DOWNLOAD PAGE').hidden, 'install offered to a copy that cannot install');
+    expect($('.upd-note').hidden, 'an install note without an install button');
+    api().checkForUpdates = async () => ({ status: 'available', current: '1.0.1', latest: '1.1.0', canInstall: true, how: 'restart' });
+    const endings = [];
+    for (const [reply, text, buttonsBack] of [
+      [{ status: 'error', reason: 'checksum' }, "The download didn't match the checksum GitHub lists for it, so it was deleted. Try again, or use the download page.", true],
+      [{ status: 'error', reason: 'download' }, "Couldn't download the update. Check your internet connection and try again.", true],
+      [{ status: 'error' }, "Couldn't install the update. Try the download page instead.", true],
+      [{ status: 'error', reason: 'busy' }, 'The update is already downloading. It installs when the download finishes.', true],
+      [{ status: 'opened', how: 'deb' }, 'The update is open in your software installer. Install it there, then open DesktopPet again.', true],
+      [{ status: 'restarting' }, 'Installing. DesktopPet will close and start again in a moment.', false],
+    ]) {
+      check.click();
+      await wait(20);
+      const install = button('DOWNLOAD AND INSTALL');
+      expect(!install.hidden, 'no install button for an update this copy can install');
+      expect($('.upd-note').textContent === 'Downloads it from GitHub, checks it, installs it and starts DesktopPet again.' && !$('.upd-note').hidden, `install note: "${$('.upd-note').textContent}"`);
+      let progress = null, release;
+      api().onUpdateProgress = f => { progress = f; return () => { progress = null; }; };
+      api().installUpdate = () => new Promise(r => { release = () => r(reply); });
+      install.click();
+      expect(msg.textContent === 'Downloading the update...' && install.disabled && check.disabled, 'not downloading after the click');
+      install.click();   // a disabled button ignores this
+      progress({ received: 37, total: 100 });
+      expect($('.upd-pct').textContent === '37%' && !$('.upd-pct').hidden, `progress reads "${$('.upd-pct').textContent}"`);
+      progress({ phase: 'installing' });
+      expect(msg.textContent === 'Installing the update...' && $('.upd-pct').hidden, 'the install step is not shown');
+      release();
+      await wait(20);
+      expect(msg.textContent === text, `after ${JSON.stringify(reply)}: "${msg.textContent}"`);
+      expect(progress === null, 'still listening for progress after the answer');
+      expect($('.upd-pct').hidden, 'the percentage stayed up');
+      expect(check.disabled === !buttonsBack, `buttons ${check.disabled ? 'off' : 'on'} after ${reply.status}`);
+      if (reply.status === 'opened') expect(button('DOWNLOAD AND INSTALL').hidden, 'install still offered after the installer opened');
+      endings.push(reply.reason || reply.status);
+    }
+    return 'idle until clicked, one request per click, ' + answers.join('/') + ', a rejection read right; install: ' + endings.join('/');
   },
 
   // Main doesn't answer at start (the first getCats fails): an error panel
