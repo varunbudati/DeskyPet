@@ -26,6 +26,11 @@ contextBridge.exposeInMainWorld('petApp', {
   getSettings: () => invoke('settings:get'),
   setSettings: patch => invoke('settings:set', patch),
   displays: () => invoke('settings:displays'),
+  getVersion: () => invoke('app:version'),
+  // One request to GitHub, made by main, only when called: { status: 'current' | 'available' | 'error', current, latest }.
+  checkForUpdates: () => invoke('updates:check'),
+  // Opens the releases page (a fixed address that main chooses).
+  openDownloadPage: () => invoke('updates:openPage'),
   onChange: cb => ipcRenderer.on('settings', (_e, s) => cb(s)),
   // The cat list again after any reload (from this window or elsewhere).
   onCats: cb => ipcRenderer.on('cats:changed', (_e, list) => cb(list)),

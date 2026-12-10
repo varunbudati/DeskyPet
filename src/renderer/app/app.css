@@ -192,6 +192,11 @@ main::-webkit-scrollbar-thumb:hover { background: var(--ghost-hi); }
 /* ---------- Settings page ---------- */
 .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; align-items: start; }
 .box.wide { grid-column: 1 / -1; }
+.upd-box .ver { margin: 0 0 12px; }
+.upd-box .upd-hint { margin: 0; }
+.upd-box .upd-msg { margin: 12px 0 0; color: var(--text); font-size: 12.5px; min-height: 1.4em; }
+.upd-box .btn[hidden] { display: none; }
+.upd-box .btn + .btn, .upd-box .upd-msg + .btn { margin-top: 10px; }
 .field + .field { margin-top: 18px; }
 
 .seg { display: inline-flex; box-shadow: 3px 3px 0 var(--edge); }
