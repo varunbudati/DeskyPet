@@ -6,7 +6,7 @@ Security fixes go into the latest release only. To update, use **Check for updat
 
 | Version | Supported |
 | ------- | --------- |
-| 1.2.x (latest release) | Yes |
+| 1.3.x (latest release) | Yes |
 | Anything older than the latest release | No |
 
 ## What counts
