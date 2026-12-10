@@ -79,11 +79,13 @@ cp dist-next/*.dmg "$FEED/download/v9.9.9/"
 node tools/update-feed.mjs "$FEED" "http://127.0.0.1:$PORT" 9.9.9
 python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$FEED" >"$OUT/feed.log" 2>&1 &
 feed=$!
+for _ in $(seq 30); do curl -sf "http://127.0.0.1:$PORT/releases/latest" >/dev/null && break; sleep 1; done
+curl -sf "http://127.0.0.1:$PORT/releases/latest" >/dev/null || { cat "$OUT/feed.log"; fail "the update feed is not being served"; }
 open --env DP_DEBUG=1 --env "DP_UPDATE_FEED=http://127.0.0.1:$PORT" --stdout "$OUT/update.log" --stderr "$OUT/update.err" "$APP" --args --remote-debugging-port=9223
 sleep 15
 old=$(pgrep -x DesktopPet | head -1) || { cat "$OUT/update.err"; fail "the app did not start for the update"; }
 open "$APP"   # opening it again brings up its window
-node tools/update-e2e.mjs 9223 9.9.9 || { cat "$OUT/update.log" "$OUT/update.err"; kill "$feed"; fail "Download and install did not start installing"; }
+node tools/update-e2e.mjs 9223 9.9.9 || { grep -E '^\[update\]|update check failed|update failed' "$OUT/update.log" "$OUT/update.err"; cat "$OUT/feed.log"; kill "$feed"; fail "Download and install did not start installing"; }
 for _ in $(seq 60); do kill -0 "$old" 2>/dev/null || break; sleep 1; done
 kill -0 "$old" 2>/dev/null && fail "the old app did not quit"
 for _ in $(seq 60); do
