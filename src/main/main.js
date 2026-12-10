@@ -22,7 +22,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 app.setAppUserModelId('app.deskypet.desktoppet');
 
 let settings, brain, tray, appWin, statusTimer;
-let catstore, catdef, settingsLogic;   // ES modules, loaded at start
+let catstore, catdef, settingsLogic, updates;   // ES modules, loaded at start
 let catList = { cats: [], problems: [], pairs: {} };
 let userRoot;                  // <userData>/cats
 let kitReady = false;
@@ -325,6 +325,15 @@ function start() {
     return screen.getAllDisplays().map(d => ({ id: d.id, label: displayLabel(d, pid) }));
   });
 
+  // Updates: one GET to GitHub, only when the user clicks the button. Main never opens any other URL for this.
+  ipcMain.handle('app:version', () => app.getVersion());
+  ipcMain.handle('updates:check', async () => {
+    const result = await updates.checkForUpdate({ fetch: (url, opts) => net.fetch(url, opts), version: app.getVersion() });
+    if (result.status === 'error') console.error('[DesktopPet] update check failed');
+    return result;
+  });
+  ipcMain.handle('updates:openPage', async () => { await shell.openExternal(updates.DOWNLOAD_PAGE); });
+
   ipcMain.handle('cats:list', () => ({ cats: catList.cats.map(listCat), problems: catList.problems }));
   ipcMain.handle('cats:reload', () => reloadCats());
   ipcMain.handle('cats:saveUser', async (_e, def) => {
@@ -369,6 +378,7 @@ function start() {
     catdef = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'catdef.mjs')).href);
     catstore = await import(pathToFileURL(path.join(ROOT, 'src', 'main', 'catstore.mjs')).href);
     settingsLogic = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'settings.mjs')).href);
+    updates = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'updates.mjs')).href);
     userRoot = path.join(app.getPath('userData'), 'cats');
     fs.mkdirSync(userRoot, { recursive: true });
     catList = catstore.loadCats(catRoots());

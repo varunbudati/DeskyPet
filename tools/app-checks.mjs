@@ -307,6 +307,46 @@ const CHECKS = {
     return 'asked main again, showing its settings (size L, look pixel)';
   },
 
+  // The Updates box: nothing is asked of main until the button is pressed, the
+  // button is off while waiting (no double request), and every answer reads right.
+  async updates() {
+    await go('#/settings');
+    await wait(20);
+    const msg = $('.upd-msg');
+    const check = button('CHECK FOR UPDATES');
+    expect(check && msg, 'no Updates box');
+    expect($('.upd-box .ver').textContent === 'Version 1.0.1', `version line: "${$('.upd-box .ver').textContent}"`);
+    expect(msg.getAttribute('role') === 'status' && msg.getAttribute('aria-live') === 'polite', 'status line is not a polite live region');
+    expect(count('checkForUpdates') === 0 && count('openDownloadPage') === 0, 'main was asked before any click');
+    expect(button('OPEN DOWNLOAD PAGE').hidden, 'the download button shows before an answer');
+
+    let calls = 0, answer, release;
+    api().checkForUpdates = () => { calls++; return new Promise(r => { release = () => r(answer); }); };
+    const answers = [];
+    for (const [reply, text, shows] of [
+      [{ status: 'current', current: '1.0.1', latest: '1.0.1' }, 'You have the latest version.', false],
+      [{ status: 'available', current: '1.0.1', latest: '1.1.0' }, 'Version 1.1.0 is available.', true],
+      [{ status: 'error', current: '1.0.1', latest: null }, "Couldn't check for updates. Check your internet connection and try again.", false],
+    ]) {
+      answer = reply;
+      check.click();
+      expect(msg.textContent === 'Checking...' && check.disabled, 'not waiting after the click');
+      check.click();   // a disabled button ignores this
+      release();
+      await wait(20);
+      expect(msg.textContent === text, `status "${msg.textContent}", wanted "${text}"`);
+      expect(!check.disabled, 'the button stayed off');
+      expect(button('OPEN DOWNLOAD PAGE').hidden === !shows, `download button hidden=${button('OPEN DOWNLOAD PAGE').hidden} for ${reply.status}`);
+      answers.push(reply.status);
+    }
+    expect(calls === 3, `${calls} requests for 3 clicks`);
+    api().checkForUpdates = () => Promise.reject(ipcError('updates:check', 'boom'));
+    check.click();
+    await wait(20);
+    expect(msg.textContent.startsWith("Couldn't check"), 'a rejected call did not read as an error');
+    return 'idle until clicked, one request per click, ' + answers.join('/') + ' and a rejection read right';
+  },
+
   // Main doesn't answer at start (the first getCats fails): an error panel
   // with RETRY, which starts the window.
   async 'startup-retry'() {
@@ -373,6 +413,12 @@ export function fail(name, why) { if (name) report(name, `FAIL ${why}`); }
 
 // Screenshot states (tools/app-preview.html?shot=<name>).
 const SHOTS = {
+  // The Settings page after pressing CHECK FOR UPDATES (?update=current|available|error|slow picks the answer).
+  async updates() {
+    await go('#/settings');
+    for (let i = 0; i < 50 && !button('CHECK FOR UPDATES'); i++) await wait(50);
+    button('CHECK FOR UPDATES').click();
+  },
   async 'add-make'() {
     await go('#/add');
     type($('#cat-name'), 'Domino');

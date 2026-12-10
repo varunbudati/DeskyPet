@@ -10,7 +10,7 @@ Desk cats for Windows. They walk along the bottom of your screens, hop onto your
 
 ## About
 
-DesktopPet is a free, open-source desktop companion built with Electron. It adds animated cats to your Windows desktop without accounts, telemetry, or network-based updates. Cats can be fully stylized pixel art or custom photo cut-outs of real cats.
+DesktopPet is a free, open-source desktop companion built with Electron. It adds animated cats to your Windows desktop without accounts or telemetry, and it never checks for updates on its own (the Check for updates button in Settings sends one request to GitHub, only when you click it). Cats can be fully stylized pixel art or custom photo cut-outs of real cats.
 
 ### Features
 
@@ -65,7 +65,7 @@ Up to six cats can be out at once. Open the app window, choose **Add a cat**, th
 
 ## Privacy
 
-The app never touches the network: no telemetry, no accounts, no updates check. Your settings and cats stay in `%APPDATA%\DesktopPet`. Cutting a cat out of a photo runs locally (the cut-out model is a one-time download of about 224 MB by the tools, not by the app). The one exception is the AI route: the assistant you choose reads your photos to pick poses, so they are seen by that AI service. Use only photos you are happy to share with it. Photos with people in them are best left out.
+The app never touches the network on its own: no telemetry, no accounts, and no automatic updates check. The Check for updates button in Settings sends one request to GitHub, only when you click it, to read the latest release number. Your settings and cats stay in `%APPDATA%\DesktopPet`. Cutting a cat out of a photo runs locally (the cut-out model is a one-time download of about 224 MB by the tools, not by the app). The one exception is the AI route: the assistant you choose reads your photos to pick poses, so they are seen by that AI service. Use only photos you are happy to share with it. Photos with people in them are best left out.
 
 ## Development
 

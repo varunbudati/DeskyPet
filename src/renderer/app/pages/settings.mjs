@@ -25,6 +25,40 @@ export function lookControls(app, prefix = '', short = false) {
   };
 }
 
+// The Updates box. Nothing is asked of main until the button is pressed,
+// and then once per press (the button is off while the answer is awaited).
+function updatesBox() {
+  const api = window.petApp;
+  const version = h('p', { class: 'note ver', text: 'Version' });
+  const check = h('button', { type: 'button', class: 'btn ghost small', text: 'CHECK FOR UPDATES' });
+  const open = h('button', { type: 'button', class: 'btn small', text: 'OPEN DOWNLOAD PAGE', hidden: true });
+  const msg = h('p', { class: 'note upd-msg', role: 'status', 'aria-live': 'polite' });
+  let alive = true;
+
+  api.getVersion().then(v => { if (alive) version.textContent = `Version ${v}`; }, () => { version.textContent = ''; });
+
+  check.addEventListener('click', async () => {
+    check.disabled = true;
+    open.hidden = true;
+    msg.textContent = 'Checking...';
+    let r;
+    try { r = await api.checkForUpdates(); } catch { r = { status: 'error' }; }
+    if (!alive) return;
+    check.disabled = false;
+    if (r?.status === 'current') msg.textContent = 'You have the latest version.';
+    else if (r?.status === 'available' && typeof r.latest === 'string') { msg.textContent = `Version ${r.latest} is available.`; open.hidden = false; }
+    else msg.textContent = "Couldn't check for updates. Check your internet connection and try again.";
+  });
+  open.addEventListener('click', () => { api.openDownloadPage().catch(() => { msg.textContent = "Couldn't open the download page."; }); });
+
+  const box = h('div', { class: 'box wide upd-box' },
+    h('h2', { class: 'lbl', id: 'updates-h', text: 'UPDATES' }),
+    version,
+    h('div', { class: 'row' }, check, h('span', { class: 'note upd-hint', text: 'Checks GitHub once, only when you click.' })),
+    msg, open);
+  return { box, stop() { alive = false; } };
+}
+
 export function mount(root, app) {
   const { state } = app;
   const set = patch => app.setSettings(patch);
@@ -40,6 +74,7 @@ export function mount(root, app) {
     return { key, sw, el: h('label', { class: 'switch-row' }, h('span', { class: 'txt' }, h('b', { text: label }), h('small', { text: hint })), sw) };
   });
 
+  const upd = updatesBox();
   const field = (id, title, ...kids) => h('div', { class: 'field' }, h('h2', { class: 'lbl', id, text: title }), ...kids);
   root.append(h('section', { class: 'page settings-page' },
     h('div', { class: 'settings-grid' },
@@ -50,7 +85,8 @@ export function mount(root, app) {
       h('div', { class: 'box' },
         h('h2', { class: 'lbl', text: 'BEHAVIOUR' }), ...switches.map(s => s.el)),
       h('div', { class: 'box wide' },
-        field('screens-h', 'SCREENS', screens.el, h('p', { class: 'note', text: 'With every screen on, cats walk from one to the next.' }))))));
+        field('screens-h', 'SCREENS', screens.el, h('p', { class: 'note', text: 'With every screen on, cats walk from one to the next.' }))),
+      upd.box)));
 
   function refresh() {
     const s = state.settings;
@@ -62,6 +98,7 @@ export function mount(root, app) {
 
   fillScreens(); refresh();
   return {
+    unmount() { upd.stop(); },
     update(what) {
       if (what === 'status') return;
       if (what === 'displays') fillScreens();

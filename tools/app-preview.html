@@ -112,6 +112,15 @@
     // Like main: a patch's cats replace whole entries; everyone hears the result before the call answers.
     setSettings: async patch => { window.stub.tray(patch); return settings; },
     displays: async () => displays,
+    getVersion: async () => '1.0.1',
+    // ?update=current|available|error|slow picks the answer; nothing here touches the network.
+    checkForUpdates: async () => {
+      const mode = q.get('update') || 'current';
+      if (mode === 'slow') return new Promise(() => {});
+      return mode === 'available' ? { status: 'available', current: '1.0.1', latest: '1.1.0' }
+        : mode === 'error' ? { status: 'error', current: '1.0.1', latest: null } : { status: 'current', current: '1.0.1', latest: '1.0.1' };
+    },
+    openDownloadPage: async () => {},
     onChange: f => subs.settings.push(f),
     onCats: f => subs.cats.push(f),
     onStatus: f => subs.status.push(f),

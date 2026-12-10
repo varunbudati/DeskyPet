@@ -15,7 +15,7 @@ Coordinates shared between the brain and the overlays are global DIPs (the whole
 
 ### Main process (`src/main/`)
 
-- `main.js`: starts everything. Creates a transparent, click-through, always-on-top overlay per display, runs the brain loop, polls the cursor (no mouse hook) and the open windows, hides a display's overlay while a fullscreen app covers it, owns the app window, registers the `app://` protocol that serves the repo files and the user cats' pictures (images only) to the renderers, and handles all IPC.
+- `main.js`: starts everything. Creates a transparent, click-through, always-on-top overlay per display, runs the brain loop, polls the cursor (no mouse hook) and the open windows, hides a display's overlay while a fullscreen app covers it, owns the app window, registers the `app://` protocol that serves the repo files and the user cats' pictures (images only) to the renderers, and handles all IPC (the window's calls are `settings:get`, `settings:set`, `settings:displays`, `cats:*`, and the update calls `app:version`, `updates:check` and `updates:openPage`).
 - `wintrack.js`: lists the visible top-level windows (z-order, on-screen frame in physical pixels) from Win32 through `koffi`.
 - `displays.js`: pure helpers: choosing a display, converting physical window rectangles to DIPs, fullscreen detection, display labels.
 - `store.js`: loads and saves `settings.json` in `%APPDATA%\DesktopPet`; validation lives in `logic/settings.mjs`.
@@ -32,7 +32,7 @@ Pure modules, loaded by the main process and by the simulator page alike.
 - `behavior.mjs`: what a cat does next (hop, leap or climb to a ledge, roam to another screen, nap, play).
 - `attach.mjs`: riding along with a window as it moves. `props.mjs`: the cushion and the toy mouse.
 - `clickthrough.mjs`: when clicks pass through an overlay. `settings.mjs`: settings and defaults.
-- `catdef.mjs`: the `cat.json` format, defaults and validation. `describe.mjs`: turns "orange tabby, white chest" into a pixel design. `metrics.mjs`: sprite sizes, anchors and pose lookup.
+- `updates.mjs`: the Check for updates logic (`compareVersions`, and `checkForUpdate`, which takes `net.fetch` and the app version as arguments). `catdef.mjs`: the `cat.json` format, defaults and validation. `describe.mjs`: turns "orange tabby, white chest" into a pixel design. `metrics.mjs`: sprite sizes, anchors and pose lookup.
 
 ### Overlays and looks
 
@@ -75,7 +75,7 @@ Each loaded cat also gets a revision, worked out from the size and modified time
 
 ## The AI kit
 
-The photo-cat route is an AI assistant following [ADD_A_CAT.md](ADD_A_CAT.md) with a small toolkit: `tools/make_cutout.py` and `make_walk.py` (local background removal with rembg), `requirements.txt`, `validate_cat.mjs`, and `catdef.mjs`. The installer ships them as `resources/kit/`; at run time main copies them to `%APPDATA%\DesktopPet\kit` (from `tools/` and `docs/` when running from source) the first time the Photo-cat prompt is made, and afterwards re-copies a file only when the app's own copy changed (tracked in `.kit-state.json`), so edits a user made there are kept; and the Add page's prompt points the assistant there. The app itself does no photo processing and never sends anything anywhere.
+The photo-cat route is an AI assistant following [ADD_A_CAT.md](ADD_A_CAT.md) with a small toolkit: `tools/make_cutout.py` and `make_walk.py` (local background removal with rembg), `requirements.txt`, `validate_cat.mjs`, and `catdef.mjs`. The installer ships them as `resources/kit/`; at run time main copies them to `%APPDATA%\DesktopPet\kit` (from `tools/` and `docs/` when running from source) the first time the Photo-cat prompt is made, and afterwards re-copies a file only when the app's own copy changed (tracked in `.kit-state.json`), so edits a user made there are kept; and the Add page's prompt points the assistant there. The app itself does no photo processing and never sends your photos or cats anywhere.
 
 ## Testing
 
@@ -88,6 +88,6 @@ The photo-cat route is an AI assistant following [ADD_A_CAT.md](ADD_A_CAT.md) wi
 ## Design constraints
 
 - At most six cats out at once (`MAX_SHOWN`).
-- No network access from the app.
+- No network access from the app on its own: no automatic or background checks. The one request is the Settings page's **Check for updates** button: main (not the renderer, whose CSP allows no connections) makes a single GET to `https://api.github.com/repos/varunbudati/DeskyPet/releases/latest` with only `Accept` and `User-Agent: DesktopPet/<version>` headers, reads `tag_name` and discards the rest. `app:version` returns the version, `updates:check` returns `{ status: 'current' | 'available' | 'error', current, latest }` (it never throws), and `updates:openPage` opens the fixed releases page; the renderer cannot pass a URL.
 - Light on the CPU: the brain's tick rate drops when nothing moves, and the idle target is under 2% total CPU with two cats (measured: 0.9–1.6% with 2 cats, 1.9–2.9% with 6; all processes, 60 s per look, two screens, 8 logical cores; six cats in the pixel look cost the most).
 - A failing overlay, cat or photo must never block the user's clicks or take the app down: overlays fall back to click-through, a broken cat folder is skipped, a broken photo falls back to the pixel look.
