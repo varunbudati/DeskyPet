@@ -12,6 +12,7 @@ const { displayIsCovered, loginItemOptions, frameTouches, displayLabel, physToDi
 const { menuTemplate } = require('./tray');
 const { loadTracker, wantsXWayland } = require('./track');
 const { applyAutostart } = require('./autostart');
+const updater = require('./updater');
 const { ensureKit, appFile, overlayCat, listCat } = require('./cats');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -24,6 +25,8 @@ if (wantsXWayland(process.platform, process.env)) app.commandLine.appendSwitch('
 const tracker = loadTracker();
 const LOGIN_LABEL = process.platform === 'win32' ? 'Start with Windows' : 'Start at login';
 const MAC = process.platform === 'darwin';
+// How this copy was installed decides the file that updates it (null: it can't update itself).
+const UPDATE_KIND = updater.installKind({ platform: process.platform, arch: process.arch, isPackaged: app.isPackaged, env: process.env, execPath: process.execPath });
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 if (process.platform === 'win32') app.setAppUserModelId('app.deskypet.desktoppet');   // Windows only: other systems have no such call
@@ -41,6 +44,8 @@ let composited = true;         // false on X11 while no compositing manager runs
 let compositorNoted = false;
 let noCompositorSince = 0;
 let started = false;           // true once everything below is running
+let pendingUpdate = null;      // the checked release file from the last check (the window never sees its address)
+let installing = false;
 const COMPOSITOR_GRACE_MS = 10000;   // at login the desktop's compositor may start a little after us
 
 const live = w => !!w && !w.isDestroyed();
@@ -405,12 +410,54 @@ function start() {
     return screen.getAllDisplays().map(d => ({ id: d.id, label: displayLabel(d, pid) }));
   });
 
-  // Updates: one GET to GitHub, only when the user clicks the button. Main never opens any other URL for this.
+  // Updates: one GET to GitHub, only when the user clicks the button; the
+  // download only when they click Download and install. Main never opens any
+  // other URL for this.
   ipcMain.handle('app:version', () => app.getVersion());
   ipcMain.handle('updates:check', async () => {
-    const result = await updates.checkForUpdate({ fetch: (url, opts) => net.fetch(url, opts), version: app.getVersion() });
+    const result = await updates.checkForUpdate({
+      fetch: (url, opts) => net.fetch(url, opts), version: app.getVersion(),
+      kind: UPDATE_KIND, feed: updates.updateFeed(process.env.DP_UPDATE_FEED),
+    });
     if (result.status === 'error') console.error('[DesktopPet] update check failed');
-    return result;
+    if (!installing) pendingUpdate = result.asset || null;   // an install under way keeps its file
+    return { status: result.status, current: result.current, latest: result.latest, canInstall: !!pendingUpdate, how: updater.howFor(UPDATE_KIND) };
+  });
+  ipcMain.handle('updates:install', async e => {
+    if (!live(appWin) || e.sender !== appWin.webContents) return { status: 'error', reason: 'install' };   // the app window only
+    if (installing) return { status: 'error', reason: 'busy' };
+    const asset = pendingUpdate;
+    if (!asset) return { status: 'error', reason: 'install' };
+    installing = true;
+    let last = 0, restarting = false;
+    const tell = msg => { if (!e.sender.isDestroyed()) e.sender.send('updates:progress', msg); };
+    try {
+      const file = await updater.download(asset, {
+        fetch: (url, opts) => net.fetch(url, opts), dir: path.join(app.getPath('userData'), 'updates'),
+        onProgress: (received, total) => {
+          const now = Date.now();
+          if (now - last < 200 && received < total) return;
+          last = now;
+          tell({ received, total });
+        },
+      });
+      tell({ phase: 'installing' });
+      const outcome = await updater.install(UPDATE_KIND, file, {
+        pid: process.pid, execPath: process.execPath, env: process.env, sha256: asset.sha256,
+        openPath: p => shell.openPath(p), showItemInFolder: p => shell.showItemInFolder(p),
+      });
+      if (process.env.DP_DEBUG) process.stdout.write(`[update] ${asset.name}: ${outcome.status}${outcome.how ? ' ' + outcome.how : ''}\n`);
+      if (outcome.status === 'restarting') {
+        restarting = true;   // stays "installing" until the app is gone
+        setTimeout(() => app.quit(), 500);   // the answer reaches the window first
+      }
+      return outcome;
+    } catch (err) {
+      console.error('[DesktopPet] update failed:', err && err.message);
+      return { status: 'error', reason: (err && err.reason) || 'install' };
+    } finally {
+      if (!restarting) installing = false;
+    }
   });
   ipcMain.handle('updates:openPage', async () => { await shell.openExternal(updates.DOWNLOAD_PAGE); });
 
@@ -461,6 +508,7 @@ function start() {
     catstore = await import(pathToFileURL(path.join(ROOT, 'src', 'main', 'catstore.mjs')).href);
     settingsLogic = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'settings.mjs')).href);
     updates = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'updates.mjs')).href);
+    updater.cleanDownloads(path.join(app.getPath('userData'), 'updates'));
     userRoot = path.join(app.getPath('userData'), 'cats');
     fs.mkdirSync(userRoot, { recursive: true });
     catList = catstore.loadCats(catRoots());

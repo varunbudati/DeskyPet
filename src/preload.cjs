@@ -33,6 +33,15 @@ contextBridge.exposeInMainWorld('petApp', {
   checkForUpdates: () => invoke('updates:check'),
   // Opens the releases page (a fixed address that main chooses).
   openDownloadPage: () => invoke('updates:openPage'),
+  // Downloads, checks and installs the release file the last check found (main keeps its address):
+  // { status: 'restarting' } | { status: 'opened', how } | { status: 'error', reason }.
+  installUpdate: () => invoke('updates:install'),
+  // { received, total } while the download runs. Returns a function that stops listening.
+  onUpdateProgress: cb => {
+    const f = (_e, p) => cb(p);
+    ipcRenderer.on('updates:progress', f);
+    return () => ipcRenderer.removeListener('updates:progress', f);
+  },
   onChange: cb => ipcRenderer.on('settings', (_e, s) => cb(s)),
   // The cat list again after any reload (from this window or elsewhere).
   onCats: cb => ipcRenderer.on('cats:changed', (_e, list) => cb(list)),
