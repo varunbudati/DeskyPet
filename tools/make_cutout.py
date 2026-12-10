@@ -176,8 +176,9 @@ def main() -> None:
         raise SystemExit(f"{cat_dir / 'cat.json'} does not exist yet: pass --name \"<the cat's name>\" to create it.")
 
     out = cat_dir / "photos" / f"{args.pose}.png"
+    cut = cut_out(open_photo(args.photo), clean=args.clean, brighten=args.brighten)
     out.parent.mkdir(parents=True, exist_ok=True)
-    cut_out(open_photo(args.photo), clean=args.clean, brighten=args.brighten).save(out)
+    cut.save(out)
 
     pose = {"file": f"photos/{args.pose}.png", "h": args.height, "facing": args.facing}
     file = register_pose(cat_dir, args.name, args.pose, pose, states)

@@ -9,6 +9,7 @@ const warmed = new Set();         // the full frame urls (joined) of each animat
 export const hasCombinedCuddle = true;
 
 import { resolvePose, frameFile, photoUrl } from '../logic/metrics.mjs';
+import { setStyle } from './style.mjs';
 export { resolvePose };
 
 // The cat list changed (start, RELOAD CATS): forget every hit mask and
@@ -36,7 +37,7 @@ export function createSprite(cat) {
   img.draggable = false;
   el.appendChild(img);
   const sprite = {
-    id: cat?.id, el, img, file: '', url: '', warm: null, frames: null, bad: new Set(), lastGood: '', pose: 'sit', facing: 1, mirror: false, w: 100, h: 100,
+    id: cat?.id, el, img, file: '', url: '', warm: null, frames: null, bad: new Set(), lastGood: '', ratio: 1, onLoad: null, pose: 'sit', facing: 1, mirror: false, w: 100, h: 100,
     get width() { return this.w; },
     get height() { return this.h; },
     anchor() {
@@ -51,7 +52,12 @@ export function createSprite(cat) {
       return x >= 0 && y >= 0 && x < m.w && y < m.h && m.alpha[y * m.w + x] === 1;
     },
   };
-  img.addEventListener('load', () => { sprite.lastGood = sprite.file; });
+  img.addEventListener('load', () => {
+    sprite.lastGood = sprite.file;
+    // draw() sized the sprite before the picture's shape was known: draw again.
+    const r = img.naturalHeight ? img.naturalWidth / img.naturalHeight : 1;
+    if (r !== sprite.ratio && sprite.onLoad) sprite.onLoad();
+  });
   return sprite;
 }
 
@@ -96,11 +102,12 @@ export function draw(sprite, { cat, pose, t, facing = 1, photoFactor = 1, since 
   sprite.mirror = pose !== 'climb' && p.facing !== 0 && p.facing !== facing;
   const h = Math.round(p.h * photoFactor);
   const ratio = sprite.img.naturalWidth ? sprite.img.naturalWidth / sprite.img.naturalHeight : 1;
+  sprite.ratio = ratio;
   sprite.h = h; sprite.w = Math.round(h * ratio);
-  sprite.el.style.width = sprite.w + 'px';
-  sprite.el.style.height = h + 'px';
-  sprite.img.style.width = '100%';
-  sprite.img.style.height = '100%';
+  setStyle(sprite.el, 'width', sprite.w + 'px');
+  setStyle(sprite.el, 'height', h + 'px');
+  setStyle(sprite.img, 'width', '100%');
+  setStyle(sprite.img, 'height', '100%');
 
   // Movement cues on the inner image (the engine owns the outer transform).
   const dt = t - since;
@@ -117,7 +124,7 @@ export function draw(sprite, { cat, pose, t, facing = 1, photoFactor = 1, since 
   else if (pose === 'climb') fx = `rotate(${Math.sin(dt * 8) * 3}deg)`;
   else if (pose === 'held') { fx = `rotate(${Math.sin(t * 3) * 6}deg)`; origin = '50% 0%'; }
   else if (pose === 'fall') fx = `rotate(${Math.sin(dt * 20) * 4}deg)`;
-  sprite.img.style.transformOrigin = origin;
-  sprite.img.style.transform = fx;
+  setStyle(sprite.img, 'transformOrigin', origin);
+  setStyle(sprite.img, 'transform', fx);
   return true;
 }

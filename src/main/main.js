@@ -43,7 +43,7 @@ function serveApp() {
     return net.fetch(pathToFileURL(file).href).then(async res => {
       if (!file.endsWith('.mjs')) return res;
       return new Response(await res.arrayBuffer(), { headers: { 'content-type': 'text/javascript' } });
-    });
+    }).catch(() => new Response('Not found', { status: 404 }));
   });
 }
 
