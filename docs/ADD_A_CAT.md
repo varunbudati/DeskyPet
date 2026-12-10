@@ -21,7 +21,7 @@ Below, `<kit>` is the kit folder, `<cat>` is the cat folder, `<id>` its name, `<
 
 ## Step 1. Set up Python in the kit folder
 
-You need Python 3.11 or newer (`python --version`; 3.12 is known to work). The cut-out package, rembg, requires 3.11 or newer. If it is missing, tell the user to install it (`winget install Python.Python.3.12`; on Linux the distribution's packages, such as `sudo apt install python3 python3-venv`) and stop.
+You need Python 3.11 or newer (`python --version`; 3.12 is known to work). The cut-out package, rembg, requires 3.11 or newer. If it is missing, tell the user to install it (`winget install Python.Python.3.12`; on macOS `brew install python@3.12` or the installer from python.org; on Linux the distribution's packages, such as `sudo apt install python3 python3-venv`) and stop.
 
 ```
 cd <kit>
@@ -32,7 +32,7 @@ python -m venv .venv
 Use `.venv\Scripts\python.exe` for every Python command below (no activation needed). The install takes a few minutes. The first time a cut-out runs, it downloads the cut-out model once (about 224 MB); after that everything is offline.
 
 - HEIC and HEIF photos (iPhone) work out of the box.
-- ffmpeg is needed **only for videos**. Check `ffmpeg -version`. If it is missing and the user has videos worth using, install it with `winget install Gyan.FFmpeg` (it may need a new terminal to be on PATH; on Linux `sudo apt install ffmpeg` or the distribution's equivalent), or pass `--ffmpeg <full path to ffmpeg.exe>` to `make_walk.py`. If you cannot get ffmpeg, skip the videos and say so.
+- ffmpeg is needed **only for videos**. Check `ffmpeg -version`. If it is missing and the user has videos worth using, install it with `winget install Gyan.FFmpeg` (it may need a new terminal to be on PATH; on macOS `brew install ffmpeg`; on Linux `sudo apt install ffmpeg` or the distribution's equivalent), or pass `--ffmpeg <full path to ffmpeg.exe>` to `make_walk.py`. If you cannot get ffmpeg, skip the videos and say so.
 
 ## Step 2. Screen the photos
 

@@ -1,5 +1,5 @@
 // Picks how DesktopPet sees the desktop. Every tracker has the same shape:
-//   kind                'win32', 'x11' or 'none'
+//   kind                'win32', 'x11', 'mac' or 'none'
 //   cursorKnown         can screen.getCursorScreenPoint() see the pointer anywhere?
 //   listWindows()       the visible app windows, top of the z-order first, as
 //                       [{ id, rectPhys: { left, top, right, bottom } }] in physical pixels
@@ -26,6 +26,7 @@ function wantsXWayland(platform, env) {
 
 function trackerKind(platform, env = {}) {
   if (platform === 'win32') return 'win32';
+  if (platform === 'darwin') return 'mac';
   if (platform === 'linux' && !isWayland(env) && env.DISPLAY) return 'x11';
   return 'none';
 }
@@ -34,6 +35,7 @@ function loadTracker(platform = process.platform, env = process.env) {
   const kind = trackerKind(platform, env);
   try {
     if (kind === 'win32') return require('./win32');
+    if (kind === 'mac') return require('./mac');
     if (kind === 'x11') {
       const x11 = require('./x11');
       if (!x11.connect()) console.error(`[DesktopPet] could not reach the X server on ${env.DISPLAY}; trying again later`);

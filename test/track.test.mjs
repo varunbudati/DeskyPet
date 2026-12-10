@@ -5,9 +5,9 @@ const require = createRequire(import.meta.url);
 const { trackerKind, loadTracker, isWayland, wantsXWayland } = require('../src/main/track/index.js');
 const { noTracker } = require('../src/main/track/none.js');
 
-test('Windows gets the Win32 tracker, every other system the fallback', () => {
+test('Windows and macOS get their own trackers; a system without one the fallback', () => {
   assert.equal(trackerKind('win32'), 'win32');
-  assert.equal(trackerKind('darwin'), 'none');
+  assert.equal(trackerKind('darwin'), 'mac');
   assert.equal(trackerKind('linux'), 'none');
   assert.equal(trackerKind('freebsd'), 'none');
 });
@@ -44,7 +44,7 @@ test('the fallback sees no windows and cannot tell the mouse button', () => {
 });
 
 test('a system without a tracker of its own loads the fallback', () => {
-  const t = loadTracker('darwin', {});
+  const t = loadTracker('freebsd', {});
   assert.equal(t.kind, 'none');
   assert.equal(t.cursorKnown, true, 'Electron still sees the pointer there');
 });
