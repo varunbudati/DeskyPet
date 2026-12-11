@@ -222,7 +222,9 @@ function tile(cat, t) {
   const img = h('img', { alt: '', src: photoUrl(cat, t.file), decoding: 'async', draggable: 'false' });
   const li = h('li', { class: `tile${t.loop ? ' loop' : ''}${t.borrows ? ' borrowed' : ''}` }, img,
     t.loop && h('span', { class: 'loop-mark', 'aria-hidden': 'true', text: '▶' }),
+    t.count > 1 && h('span', { class: 'count-mark', 'aria-hidden': 'true', text: `+${t.count - 1}` }),
     h('span', { class: 'tl' }, t.label, t.loop && h('span', { class: 'sr', text: ', a filmed loop' }),
+      t.count > 1 && h('span', { class: 'sr', text: `, one of ${t.count} photos` }),
       t.borrows && h('span', { class: 'uses', text: ` (uses ${t.borrows})` })));
   img.addEventListener('error', () => li.classList.add('broken'));
   return li;

@@ -87,8 +87,8 @@ test('poseTiles: one tile per photo state; loops flagged; unmapped states say wh
   const tiles = poseTiles(photos);
   assert.deepEqual(tiles.map(t => t.state), ['sit', 'sleep', 'loaf', 'walk', 'stretch', 'bat', 'pet', 'fall', 'climb', 'held', 'bellyroll']);
   const by = Object.fromEntries(tiles.map(t => [t.state, t]));
-  assert.deepEqual(by.sit, { state: 'sit', label: 'sit', file: 'p/up.png', loop: false, borrows: null });
-  assert.deepEqual(by.sleep, { state: 'sleep', label: 'sleep', file: 'p/nap0.png', loop: true, borrows: null });
+  assert.deepEqual(by.sit, { state: 'sit', label: 'sit', file: 'p/up.png', loop: false, borrows: null, count: 1 });
+  assert.deepEqual(by.sleep, { state: 'sleep', label: 'sleep', file: 'p/nap0.png', loop: true, borrows: null, count: 1 });
   assert.equal(by.climb.borrows, 'sit');
   assert.equal(by.climb.file, 'p/up.png');
   assert.equal(by.bat.label, 'bat toy');
@@ -98,6 +98,19 @@ test('poseTiles: one tile per photo state; loops flagged; unmapped states say wh
   const t2 = poseTiles({ poses: { a: { file: 'a.png', h: 1 }, b: { file: 'b.png', h: 1 } }, states: { walk: 'b' } });
   assert.equal(t2.find(t => t.state === 'sit').borrows, 'a');
   assert.equal(t2.find(t => t.state === 'walk').borrows, null);
+});
+
+test('poseTiles: a behaviour with several photos shows the first and counts them', () => {
+  const photos = {
+    poses: { up: { file: 'p/up.png', h: 100 }, nap: { file: 'p/nap.png', h: 60 } },
+    states: { sit: ['up', 'nap'] },
+  };
+  const by = Object.fromEntries(poseTiles(photos).map(t => [t.state, t]));
+  assert.equal(by.sit.count, 2);
+  assert.equal(by.sit.file, 'p/up.png');
+  assert.equal(by.sit.borrows, null);
+  assert.equal(by.climb.count, 2);
+  assert.equal(by.climb.borrows, 'sit');
 });
 
 test('reloadNews: the asked-for cat arriving, getting photos, failing to load, or nothing yet', () => {

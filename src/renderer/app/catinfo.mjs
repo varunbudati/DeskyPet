@@ -2,7 +2,7 @@
 // one-line summary, the designer's coat and pattern rules, the photo pose
 // tiles, and what a reload brought. Pure, so node tests load it too.
 import { COATS, COLLARS } from '../logic/describe.mjs';
-import { resolvePose } from '../logic/metrics.mjs';
+import { poseList, resolvePose } from '../logic/metrics.mjs';
 
 const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
 const hex = parts => '#' + parts.map(v => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0')).join('');
@@ -92,10 +92,10 @@ export const PHOTO_STATES = ['sit', 'sleep', 'loaf', 'walk', 'stretch', 'bat', '
 const STATE_WORDS = { bat: 'bat toy', pet: 'petted', bellyroll: 'roll' };
 
 // One tile per photo state: the file the photo look shows for it, whether
-// that pose is a filmed loop, and, for a state the cat has no photo of, what
-// it borrows (her sit photo, or else her first pose).
+// that pose is a filmed loop, how many photos it rotates through, and, for a
+// state the cat has no photo of, what it borrows (her sit photo, or else her first pose).
 export function poseTiles(photos) {
-  const has = s => !!photos.states?.[s] && !!photos.poses[photos.states[s]];
+  const has = s => [].concat(photos.states?.[s] ?? []).some(n => !!photos.poses[n]);
   return PHOTO_STATES.map(state => {
     const pose = resolvePose(photos, state);
     return {
@@ -103,6 +103,7 @@ export function poseTiles(photos) {
       label: STATE_WORDS[state] || state,
       file: pose.file,
       loop: !!pose.frames?.length,
+      count: poseList(photos, state).length,
       borrows: has(state) ? null : state !== 'sit' && has('sit') ? 'sit' : pose.name,
     };
   });

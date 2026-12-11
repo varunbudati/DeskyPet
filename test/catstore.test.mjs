@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadCats, saveUserCat, updateUserCat, removeUserCat, uniqueUserId, buildPrompt, promptCatDir } from '../src/main/catstore.mjs';
+import { loadCats, serialize, saveUserCat, updateUserCat, removeUserCat, uniqueUserId, buildPrompt, promptCatDir } from '../src/main/catstore.mjs';
 
 let tmp;
 beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'catstore-')); });
@@ -36,7 +36,7 @@ test('loadCats: good cat, bad json, missing pose file', () => {
   assert.equal(good.source, 'user');
   const gappy = r.cats.find(c => c.id === 'gappy');
   assert.deepEqual(Object.keys(gappy.photos.poses), ['sit']);
-  assert.deepEqual({ ...gappy.photos.states }, { sit: 'sit' });
+  assert.deepEqual({ ...gappy.photos.states }, { sit: ['sit'] });
   assert.deepEqual(r.pairs, {});
 });
 
@@ -47,7 +47,7 @@ test('loadCats: a starter pairs/ folder is not a cat, a user pairs/ folder is', 
   const r = loadCats([{ dir: starter, source: 'starter', urlBase: 'assets/cats/' }]);
   assert.deepEqual(r.problems, []);
   assert.equal(r.cats.length, 0);
-  assert.equal(r.pairs['a+b'].url, 'assets/cats/pairs/a+b-cuddle.png');
+  assert.equal(r.pairs['a+b'].cuddles[0].url, 'assets/cats/pairs/a+b-cuddle.png');
   const user = path.join(tmp, 'user-pairs');
   put(user, 'pairs/photo.png', 'x');
   const userProblems = loadCats([{ dir: user, source: 'user', urlBase: 'user://cats/' }]).problems;
@@ -85,8 +85,8 @@ test('loadCats: missing root is fine; pairs come from the starter root', () => {
     { dir: path.join(tmp, 'nope'), source: 'user', urlBase: 'u/' },
   ]);
   assert.deepEqual(r.cats, []);
-  assert.deepEqual(r.pairs, { 'ciggy+molly': { url: 'assets/cats/pairs/c.png', h: 118, facing: 0 } });
-  assert.deepEqual(r.problems.map(p => [p.id, p.errors]), [['pairs.json', ['pair a+b: needs a cuddle with a safe file path and a height above 0']]]);
+  assert.deepEqual(r.pairs, { 'ciggy+molly': { cuddles: [{ url: 'assets/cats/pairs/c.png', h: 118, facing: 0 }] } });
+  assert.deepEqual(r.problems.map(p => [p.id, p.errors]), [['pairs.json', ['pair a+b: cuddle 0 needs a safe file path and a height above 0']]]);
 });
 
 test('loadCats: a corrupt pairs.json, and bad or unsafe pair entries, are problems, not silence', () => {
@@ -258,8 +258,22 @@ test('loadPairs: a pair picture that exists gets a revision; one that does not h
   put(starter, 'pairs/ab.png', 'x');
   const { pairs } = loadCats([{ dir: starter, source: 'starter', urlBase: 'assets/cats/' }]);
   assert.equal(typeof pairs['a+b'].rev, 'string');
-  assert.equal(pairs['a+b'].url, 'assets/cats/pairs/ab.png');
+  assert.equal(pairs['a+b'].cuddles[0].url, 'assets/cats/pairs/ab.png');
   assert.equal('rev' in pairs['c+d'], false);
+});
+
+test('loadPairs: a cuddle list gives every picture a url, with one revision over the files', () => {
+  const starter = path.join(tmp, 'starter');
+  put(starter, 'pairs.json', JSON.stringify({ 'a+b': { cuddle: [{ file: 'pairs/one.png', h: 90, facing: 1 }, { file: 'pairs/two.png', h: 80, facing: 0 }] } }));
+  put(starter, 'pairs/one.png', 'x');
+  put(starter, 'pairs/two.png', 'y');
+  const { pairs, problems } = loadCats([{ dir: starter, source: 'starter', urlBase: 'assets/cats/' }]);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(pairs['a+b'].cuddles, [
+    { url: 'assets/cats/pairs/one.png', h: 90, facing: 1 },
+    { url: 'assets/cats/pairs/two.png', h: 80, facing: 0 },
+  ]);
+  assert.equal(typeof pairs['a+b'].rev, 'string');
 });
 
 test('a cat.json saved with a UTF-8 BOM (Notepad) loads and can be edited', () => {
@@ -310,4 +324,22 @@ test('updateUserCat refuses a bad name and leaves the file untouched', () => {
   put(root, 'tom/cat.json', text);
   assert.throws(() => updateUserCat(root, 'tom', { name: '   ' }), /name is required/);
   assert.equal(fs.readFileSync(path.join(root, 'tom', 'cat.json'), 'utf8'), text);
+});
+
+test('loadCats: a list state loses only the poses whose files are missing', () => {
+  const root = path.join(tmp, 'cats');
+  const pose = n => ({ file: `photos/${n}.png`, h: 100, facing: 0 });
+  put(root, 'duo/cat.json', JSON.stringify({ name: 'Duo', photos: { poses: { a: pose('a'), b: pose('b') }, states: { sit: ['a', 'b'] } } }));
+  put(root, 'duo/photos/a.png', 'x');
+  const r = loadCats([{ dir: root, source: 'user', urlBase: 'user://cats/' }]);
+  assert.deepEqual({ ...r.cats[0].photos.states }, { sit: ['a'] });
+  assert.deepEqual(r.problems.map(p => p.errors), [['pose b: missing file photos/b.png']]);
+});
+
+test('saving a cat writes a one-pose state as a string and a longer list as an array', () => {
+  const pose = n => ({ file: `photos/${n}.png`, h: 100, facing: 0 });
+  const written = JSON.parse(serialize({ id: 'x', name: 'X', pixel: {}, traits: {},
+    photos: { poses: { a: pose('a'), b: pose('b') }, states: { sit: ['a'], loaf: ['a', 'b'] } } }));
+  assert.equal(written.photos.states.sit, 'a');
+  assert.deepEqual(written.photos.states.loaf, ['a', 'b']);
 });

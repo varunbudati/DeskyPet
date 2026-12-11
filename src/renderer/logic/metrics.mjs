@@ -8,21 +8,34 @@ const PIXEL_ANCHORS = { climb: [47, 45], held: [32, 3] };
 export const pixelAnchor = pose => PIXEL_ANCHORS[pose] || [32, 45];
 export const PIXEL_HEIGHT = 34;   // visible cat height in logical px
 
-// The photo pose for a state: the one the cat's states name, else its sit
-// pose, else the first pose it has.
-export function resolvePose(photos, state) {
-  const named = photos.states?.[state];
-  const name = named && photos.poses[named] ? named
-    : photos.states?.sit && photos.poses[photos.states.sit] ? photos.states.sit : Object.keys(photos.poses)[0];
+// The pose names a state may show: its own list, else the sit list, else the
+// first pose. A state holds a list (normalised cats) or a single name.
+export function poseList(photos, state) {
+  // Normalised cats hold a list of existing names: hand it back as it is (no copy on per-frame paths).
+  const v = photos.states?.[state];
+  if (Array.isArray(v) && v.length && v.every(n => photos.poses[n])) return v;
+  const known = v => [].concat(v ?? []).filter(n => photos.poses[n]);
+  const own = known(photos.states?.[state]);
+  if (own.length) return own;
+  const sit = known(photos.states?.sit);
+  return sit.length ? sit : [Object.keys(photos.poses)[0]];
+}
+
+// The photo pose for a state: entry `pick` of its list (wrapping round).
+export function resolvePose(photos, state, pick = 0) {
+  const list = poseList(photos, state);
+  const n = Math.trunc(pick);
+  const i = Number.isFinite(n) ? ((n % list.length) + list.length) % list.length : 0;
+  const name = list[i];
   return { name, ...photos.poses[name] };
 }
 
 // { height, anchorY } in DIPs for a cat in a pose, in the given look and size.
 // A cat without photos is drawn from its pixel design in every look.
-export function metrics(look, cat, pose, size) {
+export function metrics(look, cat, pose, size, pick = 0) {
   const s = SIZE[size] || SIZE.M;
   if (look === 'photo' && cat?.photos) {
-    const h = resolvePose(cat.photos, pose).h * s.photo;
+    const h = resolvePose(cat.photos, pose, pick).h * s.photo;
     return { height: h, anchorY: pose === 'held' ? h * 0.12 : h };
   }
   return { height: PIXEL_HEIGHT * s.scale, anchorY: pixelAnchor(pose)[1] * s.scale };

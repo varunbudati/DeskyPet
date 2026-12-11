@@ -12,6 +12,9 @@ and dashes, at most 24 characters). If it has no cat.json yet, one is created
 --facing: 1 if the cat faces right in the photo, -1 if left, 0 if it faces the camera.
 --states: which behaviours should use this photo (walk, stand, sit, pet, loaf,
           sleep, jump, fall, climb, held, cuddle, stretch, bat, bellyroll).
+          It replaces whatever photo those behaviours had.
+--add-to-states: the same names, but this photo is added to each behaviour's
+          list instead of replacing it; the app picks one each time.
 """
 import argparse
 import json
@@ -78,8 +81,9 @@ def remove_stale(cat_dir: Path, pose_name: str, animated: bool) -> None:
                 pass
 
 
-def register_pose(cat_dir: Path, name, pose_name: str, pose: dict, states: list) -> Path:
-    """Write photos.poses[pose_name] and photos.states into cat_dir/cat.json (created if missing)."""
+def register_pose(cat_dir: Path, name, pose_name: str, pose: dict, states: list, add_states=()) -> Path:
+    """Write photos.poses[pose_name] and photos.states into cat_dir/cat.json (created if missing).
+    states replaces each state's photo; add_states appends this pose to each state's list."""
     file = cat_dir / "cat.json"
     if file.exists():
         try:
@@ -102,6 +106,12 @@ def register_pose(cat_dir: Path, name, pose_name: str, pose: dict, states: list)
     photos["poses"][pose_name] = pose
     for s in states:
         photos["states"][s] = pose_name
+    for s in add_states:
+        cur = photos["states"].get(s)
+        names = [cur] if isinstance(cur, str) else [n for n in cur if isinstance(n, str)] if isinstance(cur, list) else []
+        if pose_name not in names:
+            names.append(pose_name)
+        photos["states"][s] = names[0] if len(names) == 1 else names
     data["photos"] = photos
     # Write the whole file or nothing: a temp file beside it, then an atomic replace.
     tmp = file.with_name(file.name + ".tmp")
@@ -160,7 +170,8 @@ def main() -> None:
     ap.add_argument("--name", help="the cat's name; required when cat.json does not exist yet")
     ap.add_argument("--height", type=int, default=100, help="height on screen in px at size M")
     ap.add_argument("--facing", type=int, choices=[-1, 0, 1], default=0)
-    ap.add_argument("--states", default="", help="comma-separated behaviours that should use this photo")
+    ap.add_argument("--states", default="", help="comma-separated behaviours that should use this photo (replaces their photo)")
+    ap.add_argument("--add-to-states", default="", help="comma-separated behaviours that get this photo as one more choice (the app picks one each time)")
     ap.add_argument("--clean", action="store_true", help="remove thin strands caught with the cat (cords, fringes)")
     ap.add_argument("--brighten", type=float, default=1.0, help="brightness factor for a dark or backlit photo, e.g. 1.6")
     args = ap.parse_args()
@@ -170,6 +181,7 @@ def main() -> None:
     if args.pose in RESERVED_POSE_NAMES:
         raise SystemExit(f"Pose name '{args.pose}' is reserved: choose another name.")
     states = check_states(args.states)
+    add_states = check_states(args.add_to_states)
     check_height(args.height)
     cat_dir = check_cat_dir(args.cat_dir)
     if not (cat_dir / "cat.json").exists() and not args.name:
@@ -181,7 +193,7 @@ def main() -> None:
     cut.save(out)
 
     pose = {"file": f"photos/{args.pose}.png", "h": args.height, "facing": args.facing}
-    file = register_pose(cat_dir, args.name, args.pose, pose, states)
+    file = register_pose(cat_dir, args.name, args.pose, pose, states, add_states)
     print(f"Saved {out} and updated {file}.")
 
 

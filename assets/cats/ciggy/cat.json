@@ -36,12 +36,12 @@
       },
       "sit": {
         "file": "photos/sit.png",
-        "h": 128,
+        "h": 75,
         "facing": 0
       },
       "loaf": {
         "file": "photos/loaf.png",
-        "h": 92,
+        "h": 60,
         "facing": 1
       },
       "bellyup": {
@@ -101,22 +101,133 @@
         "file": "photos/lying.png",
         "h": 72,
         "facing": 1
+      },
+      "carpet-sit": {
+        "file": "photos/carpet-sit.png",
+        "h": 80,
+        "facing": -1
+      },
+      "meerkat-sit": {
+        "file": "photos/meerkat-sit.png",
+        "h": 76,
+        "facing": -1
+      },
+      "kitten-sit": {
+        "file": "photos/kitten-sit.png",
+        "h": 55,
+        "facing": 0
+      },
+      "rug-loaf": {
+        "file": "photos/rug-loaf.png",
+        "h": 60,
+        "facing": -1
+      },
+      "cattree-sit": {
+        "file": "photos/cattree-sit.png",
+        "h": 78,
+        "facing": 0
+      },
+      "rug-bellyup": {
+        "file": "photos/rug-bellyup.png",
+        "h": 66,
+        "facing": 1
+      },
+      "rug-belly-stretch2": {
+        "file": "photos/rug-belly-stretch2.png",
+        "h": 70,
+        "facing": -1
+      },
+      "stairs-sit": {
+        "file": "photos/stairs-sit.png",
+        "h": 86,
+        "facing": 1
+      },
+      "curled": {
+        "file": "photos/curled.png",
+        "h": 82,
+        "facing": 0
+      },
+      "carpet-stretch": {
+        "file": "photos/carpet-stretch.png",
+        "h": 76,
+        "facing": 1
+      },
+      "lying-stretch": {
+        "file": "photos/lying-stretch.png",
+        "h": 76,
+        "facing": 1
+      },
+      "rug-stretch": {
+        "file": "photos/rug-stretch.png",
+        "h": 70,
+        "facing": 1
+      },
+      "carpet-bellyup-flat": {
+        "file": "photos/carpet-bellyup-flat.png",
+        "h": 90,
+        "facing": 1
+      },
+      "carpet-long-stretch": {
+        "file": "photos/carpet-long-stretch.png",
+        "h": 105,
+        "facing": 0
+      },
+      "carpet-stretch-up": {
+        "file": "photos/carpet-stretch-up.png",
+        "h": 115,
+        "facing": 0
       }
     },
     "states": {
       "walk": "walk",
-      "stretch": "walk",
-      "bat": "walk",
+      "stretch": [
+        "carpet-stretch",
+        "lying-stretch",
+        "rug-stretch"
+      ],
+      "bat": [
+        "walk",
+        "meerkat-sit"
+      ],
       "bellyroll": "roll",
-      "stand": "sit",
-      "sit": "sit",
-      "pet": "lying",
-      "loaf": "rug",
-      "sleep": "bellyup",
-      "jump": "loaf",
-      "fall": "loaf",
+      "stand": [
+        "sit",
+        "kitten-sit"
+      ],
+      "sit": [
+        "sit",
+        "carpet-sit",
+        "meerkat-sit"
+      ],
+      "pet": [
+        "lying",
+        "stairs-sit",
+        "curled"
+      ],
+      "loaf": [
+        "rug",
+        "loaf",
+        "rug-loaf",
+        "cattree-sit"
+      ],
+      "sleep": [
+        "bellyup",
+        "rug-bellyup",
+        "rug-belly-stretch2"
+      ],
+      "jump": [
+        "lying-stretch",
+        "carpet-stretch"
+      ],
+      "fall": [
+        "carpet-bellyup-flat",
+        "carpet-long-stretch"
+      ],
       "climb": "sit",
-      "held": "sit"
+      "held": [
+        "sit",
+        "carpet-stretch-up"
+      ]
     }
   }
 }

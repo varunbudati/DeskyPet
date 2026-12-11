@@ -12,7 +12,10 @@ cat.json yet, one is created (then --name is required).
 Pick a stretch where the cat walks side-on, whole body in frame, ideally one or
 two full strides so the loop closes. --fps sets both how often frames are taken
 and how fast they play back. --facing is the way the cat moves in the clip
-(1 = right). Needs ffmpeg on PATH (or pass --ffmpeg).
+(1 = right). --states replaces whatever photo a behaviour had;
+--add-to-states adds this animation to the behaviour's list instead (the app
+picks one each time). Neither is needed when redoing a pose that is already
+wired. Needs ffmpeg on PATH (or pass --ffmpeg).
 """
 import argparse
 import re
@@ -107,7 +110,8 @@ def main() -> None:
     ap.add_argument("--fps", type=float, default=12, help="frames taken per second, and playback speed")
     ap.add_argument("--height", type=int, default=96, help="height on screen in px at size M")
     ap.add_argument("--facing", type=int, choices=[-1, 0, 1], default=1)
-    ap.add_argument("--states", default="", help="comma-separated behaviours that should use this animation")
+    ap.add_argument("--states", default="", help="comma-separated behaviours that should use this animation (replaces their photo)")
+    ap.add_argument("--add-to-states", default="", help="comma-separated behaviours that get this animation as one more choice (the app picks one each time)")
     ap.add_argument("--clean", action="store_true", help="remove thin strands caught with the cat")
     ap.add_argument("--brighten", type=float, default=1.0, help="brightness factor for a dark clip")
     ap.add_argument("--pingpong", action="store_true", help="play forward then backward: seamless for back-and-forth motion")
@@ -125,6 +129,7 @@ def main() -> None:
         raise SystemExit(f"--fps {args.fps} is out of range: use {FPS_RANGE[0]} to {FPS_RANGE[1]} frames per second.")
     check_height(args.height)
     states = check_states(args.states)
+    add_states = check_states(args.add_to_states)
     cat_dir = check_cat_dir(args.cat_dir)
     if not (cat_dir / "cat.json").exists() and not args.name:
         raise SystemExit(f"{cat_dir / 'cat.json'} does not exist yet: pass --name \"<the cat's name>\" to create it.")
@@ -150,7 +155,7 @@ def main() -> None:
 
     sequence = names + names[-2:0:-1] if args.pingpong and len(names) > 2 else names
     pose = {"file": names[0], "h": args.height, "facing": args.facing, "fps": int(args.fps) if args.fps == int(args.fps) else args.fps, "frames": sequence}
-    file = register_pose(cat_dir, args.name, args.pose, pose, states)
+    file = register_pose(cat_dir, args.name, args.pose, pose, states, add_states)
     print(f"Saved {len(names)} frames to {folder} and updated {file}.")
 
 

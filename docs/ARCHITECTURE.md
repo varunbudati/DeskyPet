@@ -70,7 +70,7 @@ A cat is a folder `<root>/<id>/` containing `cat.json` and optional photos. The 
 }
 ```
 
-`pixel` is the design the pixel look draws. `photos.poses` are transparent PNG cut-outs (or `frames` plus `fps` for a loop) with a height in pixels (16 to 600) and the direction the cat faces; `photos.states` maps the brain's states (walk, sit, sleep, climb and so on) to poses, and a state without a pose borrows `sit`. Pairs of cats can share a joint cuddle picture, listed in `assets/cats/pairs.json`. `npm run validate-cat -- <folder>` checks a folder.
+`pixel` is the design the pixel look draws. `photos.poses` are transparent PNG cut-outs (or `frames` plus `fps` for a loop) with a height in pixels (16 to 600) and the direction the cat faces; `photos.states` maps the brain's states (walk, sit, sleep, climb and so on) to a pose or a list of up to 16 poses, and a state without a pose borrows `sit`. The brain picks one pose per state each time a cat enters it, and the frame carries that choice as `pick`. Pairs of cats can share combined cuddle pictures (one or several), listed in `assets/cats/pairs.json`; the brain picks one for each cuddle so every display draws the same one. `npm run validate-cat -- <folder>` checks a folder.
 
 Each loaded cat also gets a revision, worked out from the size and modified time of her `cat.json` and pictures. Every picture URL carries it (`?r=<rev>`, see `photoUrl` in `metrics.mjs`), so a pose redone under the same file name shows after **Reload cats** instead of the cached picture.
 

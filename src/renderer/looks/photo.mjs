@@ -5,6 +5,7 @@
 
 const masks = new Map();          // full url -> { w, h, alpha: Uint8Array } for hit testing
 const warmed = new Set();         // the full frame urls (joined) of each animated pose whose frames are preloaded
+const preloaded = new Set();      // Image objects of preload(): held so the files stay fetched and cached by the browser
 
 export const hasCombinedCuddle = true;
 
@@ -14,7 +15,18 @@ export { resolvePose };
 
 // The cat list changed (start, RELOAD CATS): forget every hit mask and
 // preloaded loop. Pictures still in use are measured again when next hovered.
-export function clearCaches() { masks.clear(); warmed.clear(); }
+export function clearCaches() { masks.clear(); warmed.clear(); preloaded.clear(); }
+
+// Start loading every still picture of a cat, so a pick made later never
+// shows a blank while its file loads. Loop frames are warmed by draw() instead.
+export function preload(cat) {
+  for (const p of Object.values(cat.photos?.poses || {})) {
+    if (!p.file) continue;
+    const im = new Image();
+    im.src = photoUrl(cat, p.file);
+    preloaded.add(im);
+  }
+}
 
 function maskFor(img, url) {
   if (masks.has(url) || !img.naturalWidth) return masks.get(url);
@@ -74,8 +86,8 @@ export function frameFailed(sprite) {
   return true;
 }
 
-export function draw(sprite, { cat, pose, t, facing = 1, photoFactor = 1, since = 0 }) {
-  const p = resolvePose(cat.photos, pose);
+export function draw(sprite, { cat, pose, pick = 0, t, facing = 1, photoFactor = 1, since = 0 }) {
+  const p = resolvePose(cat.photos, pose, pick);
   if (p.frames && sprite.warm !== p.name) {
     // Decode every frame of an animated pose up front so the loop never flickers
     // (checked when the sprite's pose changes; a sprite draws one cat all its life).

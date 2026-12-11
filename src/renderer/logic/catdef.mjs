@@ -97,6 +97,8 @@ function normalizePose(name, p, errors) {
   return pose;
 }
 
+export const MAX_STATE_POSES = 16;   // most poses one state may list
+
 function normalizePhotos(raw, errors) {
   if (!isObj(raw) || !isObj(raw.poses)) return null;
   const poses = Object.create(null);
@@ -111,7 +113,10 @@ function normalizePhotos(raw, errors) {
   if (isObj(raw.states)) {
     for (const [state, pose] of Object.entries(raw.states)) {
       if (FORBIDDEN_NAMES.includes(state)) { errors.push(`state ${state}: reserved name`); continue; }
-      if (NAME_RE.test(state) && typeof pose === 'string' && Object.hasOwn(poses, pose)) states[state] = pose;
+      if (!NAME_RE.test(state)) continue;
+      // A state names one pose or lists several; keep the known ones, once each.
+      const names = [...new Set([].concat(pose).filter(n => typeof n === 'string' && Object.hasOwn(poses, n)))].slice(0, MAX_STATE_POSES);
+      if (names.length) states[state] = names;
     }
   }
   return { poses, states };
@@ -132,4 +137,26 @@ export function normalizeCat(raw, { id, source } = {}) {
       photos: normalizePhotos(r.photos, errors),
     },
   };
+}
+
+// pairs.json: { "a+b": { cuddle: one picture or a list of them } } -> { pairs:
+// { key: { cuddles: [{ file, h, facing }] } }, errors }. A bad picture is
+// reported and skipped; a pair left with none is left out.
+export function normalizePairs(raw) {
+  const pairs = {};
+  const errors = [];
+  for (const [key, entry] of Object.entries(raw)) {
+    const given = isObj(entry) ? entry.cuddle : undefined;
+    const list = Array.isArray(given) ? given : [given];
+    const cuddles = [];
+    list.forEach((c, i) => {
+      if (!isObj(c) || !isSafeRelPath(c.file) || !(Number.isFinite(c.h) && c.h > 0)) {
+        errors.push(`pair ${key}: cuddle ${i} needs a safe file path and a height above 0`);
+        return;
+      }
+      cuddles.push({ file: c.file, h: c.h, facing: [-1, 0, 1].includes(c.facing) ? c.facing : 0 });
+    });
+    if (cuddles.length) pairs[key] = { cuddles };
+  }
+  return { pairs, errors };
 }

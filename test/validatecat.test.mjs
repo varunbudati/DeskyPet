@@ -131,3 +131,39 @@ test('the command line: exit code from process.exitCode, and a differently writt
   assert.match(bad.stdout, /^FAILED cli-bad: 1 problem$/m);
   assert.equal(spawnSync(process.execPath, [odd], { encoding: 'utf8' }).status, 2);
 });
+
+const listCat = (sitList, extraPoses = {}) => ({ name: 'Lister', photos: { poses: { a: sit, b: sit, ...extraPoses }, states: { sit: sitList } } });
+
+test('a state may list several poses', () => {
+  const r = validateCatDir(make('lister', listCat(['a', 'b']), ['photos/sit.png']));
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.summary, { poses: 2, states: 1 });
+});
+
+test('an unknown name in a list is one error naming it', () => {
+  const r = validateCatDir(make('lister', listCat(['a', 'ghost']), ['photos/sit.png']));
+  assert.equal(r.errors.length, 1);
+  assert.ok(r.errors[0].includes('state sit') && r.errors[0].includes('"ghost"'));
+});
+
+test('a list of more than 16 poses is a warning', () => {
+  const poses = {};
+  const names = [];
+  for (let i = 0; i < 17; i++) { poses[`p${i}`] = sit; names.push(`p${i}`); }
+  const r = validateCatDir(make('lister', listCat(names, poses), ['photos/sit.png']));
+  assert.deepEqual(r.errors, []);
+  assert.ok(r.warnings.includes('state sit: lists 17 poses; only the first 16 are used'));
+});
+
+test('a state that is neither a string nor a list is an error', () => {
+  const r = validateCatDir(make('lister', listCat(5), ['photos/sit.png']));
+  assert.ok(r.errors.some(e => e.includes('state sit')));
+  const r2 = validateCatDir(make('lister2', listCat(['a', 7]), ['photos/sit.png']));
+  assert.ok(r2.errors.some(e => e.includes('state sit')));
+});
+
+test('an empty list for a state is a warning (the loader drops it)', () => {
+  const r = validateCatDir(make('emptylist', { ...good, photos: { poses: { sit }, states: { sit: 'sit', walk: [] } } }, ['photos/sit.png']));
+  assert.deepEqual(r.errors, []);
+  assert.ok(r.warnings.some(w => /walk/.test(w) && /empty/.test(w)), r.warnings.join('|'));
+});

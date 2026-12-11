@@ -73,6 +73,8 @@ function catRoots() {
   ];
 }
 
+// How many cuddle pictures each pair has: the brain picks one per cuddle.
+const pairCounts = () => Object.fromEntries(Object.entries(catList.pairs || {}).map(([k, p]) => [k, p?.cuddles?.length || 1]));
 const catsPayload = () => ({ cats: catList.cats.map(overlayCat), pairs: catList.pairs });
 const sendCats = o => { if (live(o.win)) o.win.webContents.send('cats', catsPayload()); };
 
@@ -90,6 +92,7 @@ async function reloadCats() {
   catList = catstore.loadCats(catRoots());
   await hideNewCatsPastMax(known);
   brain.setCats(catList.cats);
+  brain.setPairs(pairCounts());
   brain.setSettings(settings);
   for (const o of overlays.values()) sendCats(o);
   lastWorld = '';
@@ -524,6 +527,7 @@ function start() {
       for (const p of catList.problems) process.stdout.write(`[cats] problem ${p.id}: ${p.errors.join('; ')}\n`);
     }
     brain = createBrain({ cats: catList.cats });
+    brain.setPairs(pairCounts());
     brain.setSettings(settings);
     await hideNewCatsPastMax([]);   // none known yet: the first six shown stay out, the ones the brain picks
     serveApp();
