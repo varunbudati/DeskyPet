@@ -1,9 +1,86 @@
 {
   "ciggy+molly": {
-    "cuddle": {
-      "file": "pairs/molly+ciggy-cuddle.png",
-      "h": 118,
-      "facing": 0
-    }
+    "cuddle": [
+      {
+        "file": "pairs/molly+ciggy-cuddle.png",
+        "h": 90,
+        "facing": 0
+      },
+      {
+        "file": "pairs/molly+ciggy-nose-boop.png",
+        "h": 90,
+        "facing": 0
+      },
+      {
+        "file": "pairs/molly+ciggy-blep-pair.png",
+        "h": 100,
+        "facing": 0
+      },
+      {
+        "file": "pairs/molly+ciggy-gaze.png",
+        "h": 85,
+        "facing": 0
+      },
+      {
+        "file": "pairs/molly+ciggy-huddle.png",
+        "h": 82,
+        "facing": 0
+      },
+      {
+        "file": "pairs/molly+ciggy-redtree.png",
+        "h": 88,
+        "facing": 0
+      },
+      {
+        "file": "pairs/molly+ciggy-lounge.png",
+        "h": 90,
+        "facing": 0
+      },
+      {
+        "file": "pairs/molly+ciggy-cuddle-kittens.png",
+        "h": 55,
+        "facing": 0
+      },
+      {
+        "file": "pairs/molly+ciggy-kitten-yinyang.png",
+        "h": 72,
+        "facing": 0
+      },
+      {
+        "file": "pairs/molly+ciggy-kittens-blanket.png",
+        "h": 66,
+        "facing": 0
+      },
+      {
+        "file": "pairs/molly+ciggy-kittens-blue.png",
+        "h": 50,
+        "facing": 0
+      },
+      {
+        "file": "pairs/molly+ciggy-kittens-peek.png",
+        "h": 50,
+        "facing": 0
+      },
+      {
+        "file": "pairs/molly+ciggy-kittens-shelf.png",
+        "h": 48,
+        "facing": 0
+      },
+      {
+        "file": "pairs/molly+ciggy-kittens-sit-pair.png",
+        "h": 66,
+        "facing": 0
+      },
+      {
+        "file": "pairs/molly+ciggy-cowboy-toy.png",
+        "h": 105,
+        "facing": 0
+      },
+      {
+        "file": "pairs/molly+ciggy-paperbag.png",
+        "h": 60,
+        "facing": 0
+      }
+    ]
   }
 }

@@ -344,6 +344,11 @@ label.lbl { display: block; }
   position: absolute; top: 0; right: 0; padding: 0 3px 1px 4px;
   background: var(--gold); color: var(--bg); font-size: 9px; line-height: 13px;
 }
+.count-mark {
+  position: absolute; top: 0; left: 0; padding: 0 4px 1px 3px;
+  background: var(--ghost); color: var(--gold); border: 1px solid var(--gold); border-width: 0 1px 1px 0;
+  font-size: 9px; line-height: 12px;
+}
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .empty { margin: 0; color: var(--soft); }
 .cat-foot { display: flex; align-items: center; gap: 14px; margin-top: 22px; }

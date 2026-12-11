@@ -59,7 +59,7 @@ The poses (use these names for the pose and in `--states`; the same names are th
 | `jump` | jumping between surfaces | a mid-leap or stretched pose (falls back to `sit`) |
 | `cuddle` | two cats cuddling | a cosy lying pose (falls back to `sit`) |
 
-Any state you do not give a photo to shows the `sit` photo. You do not need all of them. Give each state at most one pose; one pose can serve several states (`--states sit,stand,held`).
+Any state you do not give a photo to shows the `sit` photo. You do not need all of them. One pose can serve several states (`--states sit,stand,held`). A state can also have **several poses**: with a few different photos of the cat sitting, the app picks one of them each time the cat starts to sit, so it looks less repetitive. At most 16 poses per state; extra ones are ignored. Give each photo its own pose name (`sit`, `sit2`, `sit3`). Use `--states` for the first photo of a state (it replaces whatever that behaviour had), and `--add-to-states` for each further photo, which adds it to the state's list instead of replacing the photo. In `cat.json` a state is then a list: `"sit": ["sit", "sit2", "sit3"]` (a single pose can still be written as a plain name).
 
 ## Step 3. Cut them out
 
@@ -71,12 +71,17 @@ For each chosen photo, run from `<kit>`:
 
 The first run creates `<cat>\cat.json` (this is why `--name` is required then); later runs change only its `photos` part. It writes `<cat>\photos\<pose>.png`. The arguments:
 
-- `<pose>` (second argument): a short name, only `a-z`, `0-9`, `-`, `_`, at most 32 characters. Using the state's name is simplest.
+- `<pose>` (second argument): a short name, only `a-z`, `0-9`, `-`, `_`, at most 32 characters. Using the state's name is simplest; a second photo for the same state gets its own name (`sit2`).
 - `--cat-dir`: the cat folder, exactly as the user gave it. The tool refuses a folder whose name is not a valid id.
 - `--name`: the cat's name; only needed on the first run, harmless after.
 - `--height`: how tall the cat appears on screen in pixels at the default size (M). Rough values: **100 to 120 sitting or standing, 90 to 100 walking, 60 to 80 lying, curled or loafing, 60 to 70 stretching.** A pose that is wide and low needs a smaller number than a tall one. Keep the cat's apparent size similar across poses. Default 100; it must be 16 to 600 (the tools refuse a value outside that, and DesktopPet would skip such a pose).
 - `--facing`: which way the cat faces **in the photo**: `1` right, `-1` left, `0` towards the camera (or no clear direction). Judge it from the image, not from the file name. The app flips the picture as the cat turns.
 - `--states`: comma-separated states (from the table) that should use this photo. Allowed: `walk, stand, sit, pet, loaf, sleep, jump, fall, climb, held, cuddle, stretch, bat, bellyroll`.
+- `--add-to-states`: comma-separated states (same names) that get this photo as one more choice, next to the photos they already have. Example, a second sitting photo:
+
+  ```
+  .venv\Scripts\python.exe make_cutout.py "<photos>\IMG_2.HEIC" sit2 --cat-dir "<cat>" --height 110 --facing 0 --add-to-states sit
+  ```
 - `--clean`: use when a thin strand of something is caught with the cat (a blind cord, a fringe, whiskers of background).
 - `--brighten 1.6`: for a dark or backlit photo (1.3 to 1.8).
 
@@ -164,7 +169,7 @@ The validator needs Node.js. If `node --version` fails, skip this step (do not i
 
 ## Step 6. Show the user, then hand over
 
-Show the user the result: list each cut-out file by full path (`<cat>\photos\...`), say which states use which pose, show the `pixel` design in words (for example "orange tabby, white chest, green eyes, no collar"), and if you can display images, show the cut-outs. Mention anything you skipped and why (a photo with a person, a blurry pose, no ffmpeg).
+Show the user the result: list each cut-out file by full path (`<cat>\photos\...`), say which states use which poses, show the `pixel` design in words (for example "orange tabby, white chest, green eyes, no collar"), and if you can display images, show the cut-outs. Mention anything you skipped and why (a photo with a person, a blurry pose, no ffmpeg).
 
 Then tell the user: **press RELOAD CATS in DesktopPet (the Add a cat page) and the cat will appear.** Do not start or stop DesktopPet yourself, and do not touch anything else.
 
@@ -174,4 +179,4 @@ Then tell the user: **press RELOAD CATS in DesktopPet (the Add a cat page) and t
 - `... is not a valid cat id`: you passed the wrong folder. Use exactly the folder from the prompt (lowercase letters, digits and dashes).
 - `does not exist yet: pass --name`: the first command for a cat needs `--name "<Name>"`.
 - A pose looks wrong in a viewer: redo it with another photo, `--clean` or `--brighten`.
-- Redoing a pose is safe: running the tool again for the same pose name replaces it. That includes switching a pose between a photo (`make_cutout.py`) and a video loop (`make_walk.py`): the old kind's files (`photos\<pose>.png`, or the frames in `photos\<pose>\`) are removed, so nothing stale is left behind.
+- Redoing a pose is safe: running the tool again for the same pose name replaces it. That includes switching a pose between a photo (`make_cutout.py`) and a video loop (`make_walk.py`): the old kind's files (`photos\<pose>.png`, or the frames in `photos\<pose>\`) are removed, so nothing stale is left behind. A redo keeps the states the pose already has, so give no `--states` or `--add-to-states` when redoing. `--states` REPLACES whatever photo or photos a behaviour had, so never use it to redo a photo that is one of several in a list; it would wipe the others.

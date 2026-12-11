@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createBrain } from '../src/renderer/logic/brain.mjs';
 import { loadCats } from '../src/main/catstore.mjs';
 import { TOY } from '../src/renderer/logic/props.mjs';
+import { SIZE } from '../src/renderer/logic/settings.mjs';
 
 const starters = loadCats([{ dir: fileURLToPath(new URL('../assets/cats', import.meta.url)), source: 'starter', urlBase: 'assets/cats/' }]).cats;
 const A = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, work: { x: 48, y: 0, width: 1872, height: 1080 } };
@@ -459,4 +460,146 @@ test('traits are merged once per definition, not per call', () => {
   assert.notEqual(cat('a').def, def);
   brain.input({ type: 'pet', id: 'a' });
   assert.equal(cat('a').dur, 5, 'a new definition is merged afresh');
+});
+
+// ---- photo variety: one pick per state ----
+const poseSet = hs => Object.fromEntries(hs.map((h, i) => [`p${h}_${i}`, { file: `${h}_${i}.png`, h, facing: 1 }]));
+const variety = (states, extra = {}) => {
+  const poses = poseSet([60, 90, 120, 100, 40, 140]);
+  const names = Object.keys(poses);
+  const byH = h => names.filter(n => poses[n].h === h);
+  const photos = { poses, states: Object.fromEntries(Object.entries(states).map(([s, hs]) => [s, hs.map(h => byH(h)[0])])), ...extra };
+  return photos;
+};
+function pickRig(cats, { pickRandom, settings = {} } = {}) {
+  let clock = 100;
+  const brain = createBrain({ now: () => clock, random: seeded(3), pickRandom, cats });
+  brain.setSettings({ activity: 'playful', look: 'photo', ...settings });
+  brain.setWorld({ windows: [], displays: [A] });
+  return { brain, step: dt => { clock += dt; return brain.tick(); }, cat: id => brain.cats.get(id) };
+}
+
+test('the pick is fixed for the whole state and sent in the frame', () => {
+  const photos = variety({ sit: [100], pet: [60, 90, 120] });
+  const { brain, step, cat } = pickRig([mk('a', { rollChance: 0 }, photos)], { pickRandom: () => 0.9 });
+  brain.input({ type: 'pet', id: 'a' });
+  assert.equal(cat('a').state, 'pet');
+  const picks = new Set();
+  for (let i = 0; i < 20; i++) {
+    const f = step(0.1).cats[0];
+    if (f.state !== 'pet') break;
+    picks.add(f.pick);
+  }
+  assert.equal(picks.size, 1);
+  assert.ok([...picks][0] >= 0 && [...picks][0] < 3);
+});
+
+test('a new state with several photos never repeats the last pick', () => {
+  const photos = variety({ sit: [100], pet: [60, 90, 120] });
+  const { brain, cat } = pickRig([mk('a', { rollChance: 0 }, photos)], { pickRandom: () => 0 });
+  const picks = [];
+  for (let i = 0; i < 6; i++) { cat('a').state = 'sit'; brain.input({ type: 'pet', id: 'a' }); picks.push(cat('a').pick); }
+  for (let i = 1; i < picks.length; i++) assert.notEqual(picks[i], picks[i - 1], picks.join());
+});
+
+test('a state with one photo never calls pickRandom', () => {
+  const photos = variety({ sit: [100], stand: [100] });
+  const pickRandom = () => { throw new Error('pickRandom called'); };
+  const { brain, step } = pickRig([mk('a', {}, photos), mk('b'), mk('c', {}, photos)], { pickRandom });
+  brain.input({ type: 'pet', id: 'a' });
+  for (let t = 0; t < 5; t += 0.05) step(0.05);
+});
+
+test('release falls from her feet using the new fall photo\'s height', () => {
+  const photos = variety({ sit: [100], held: [100], fall: [40, 140] });
+  const { brain, cat } = pickRig([mk('a', {}, photos)], { pickRandom: () => 0.99 });
+  const f = SIZE.M.photo;
+  brain.setCursor(500, 300);
+  brain.input({ type: 'grab', id: 'a' });
+  assert.equal(cat('a').pick, 0);
+  brain.input({ type: 'release' });
+  assert.equal(cat('a').state, 'fall');
+  assert.equal(cat('a').pick, 1);
+  assert.ok(Math.abs(cat('a').y - (300 - 0.12 * 100 * f + 140 * f)) < 0.5, `${cat('a').y}`);
+});
+
+test('sniff takes its heights from the stand list', () => {
+  const photos = variety({ sit: [100], stand: [60, 90, 120] });
+  const w = { id: 55, left: 160, top: 370, right: 980, bottom: 740 };
+  const { brain, step, cat } = pickRig([mk('a', { inspectsEdges: true }, photos)], { pickRandom: () => 0.99 });
+  brain.setWorld({ displays: [A], windows: [w] });
+  Object.assign(cat('a'), { x: 400, y: 370, surface: { type: 'ledge', id: 55, offset: 240 }, state: 'stand', dur: 0 });
+  let f;
+  for (let i = 0; i < 6000 && cat('a').state !== 'sniff'; i++) step(0.05);
+  assert.equal(cat('a').state, 'sniff');
+  f = brain.tick().cats[0];
+  assert.equal(f.pose, 'stand');
+  assert.equal(f.pick, 2, 'picked from the three-photo stand list, not the one-photo sit list');
+});
+
+// ---- photo variety: re-entering a state, hop landings, hearts height ----
+test('re-entering the state she is already in keeps her pick', () => {
+  const photos = variety({ sit: [100], pet: [60, 90, 120] });
+  const { brain, cat } = pickRig([mk('a', { rollChance: 0 }, photos)], { pickRandom: () => 0 });
+  brain.input({ type: 'pet', id: 'a' });
+  const first = cat('a').pick;
+  for (let i = 0; i < 4; i++) { brain.input({ type: 'pet', id: 'a' }); assert.equal(cat('a').pick, first); }
+});
+
+test('the brief stand after landing uses pick 0 and does not disturb the stand memory', () => {
+  const photos = variety({ sit: [100], stand: [60, 90, 120] });
+  const { brain, cat } = pickRig([mk('a', {}, photos)], { pickRandom: () => 0.99 });
+  const c = cat('a');
+  c.state = 'fall'; c.surface = { type: 'air' }; c.data = { vy: 5000 };
+  const before = c.lastPick?.stand;
+  for (let i = 0; i < 40 && c.state === 'fall'; i++) brain.tick();
+  assert.equal(c.state, 'stand');
+  assert.equal(c.pick, 0);
+  assert.equal(c.lastPick?.stand, before);
+});
+
+test('hearts start just above the photo she is shown, not her stand photo', () => {
+  const photos = variety({ sit: [100], stand: [140], pet: [60] });
+  const { brain, step, cat } = pickRig([mk('a', { rollChance: 0 }, photos)], { pickRandom: () => 0 });
+  brain.input({ type: 'pet', id: 'a' });
+  assert.equal(cat('a').state, 'pet');
+  const f = step(0.01);
+  assert.ok(f.floaties.length >= 1);
+  for (const fl of f.floaties) assert.ok(Math.abs(fl.y - (cat('a').y - 60 * SIZE.M.photo - 10)) < 0.01, `${fl.y}`);
+});
+
+// ---- photo variety: one cuddle picture per pair, chosen by the brain ----
+function cuddleRig(counts, pickRandom) {
+  const rig = pickRig([mk('a', {}, starters[0].photos), mk('b', {}, starters[1].photos)], { pickRandom });
+  rig.brain.setPairs(counts);
+  const apart = () => { for (const c of rig.brain.cats.values()) Object.assign(c, { state: 'stand', data: {}, dur: Infinity }); };
+  const together = () => {
+    const [a, b] = [rig.cat('a'), rig.cat('b')];
+    Object.assign(a, { state: 'cuddle', data: { partner: 'b' }, dur: Infinity, x: 500 });
+    Object.assign(b, { state: 'cuddle', data: { partner: 'a' }, dur: Infinity, x: 540, y: a.y, surface: a.surface });
+  };
+  return { ...rig, apart, together };
+}
+
+test('a pair keeps one cuddle picture while together and gets a new one next time', () => {
+  const { step, apart, together } = cuddleRig({ 'a+b': 3 }, () => 0);
+  together();
+  const first = step(0.05).pairPicks['a+b'];
+  assert.ok(first >= 0 && first < 3);
+  for (let k = 0; k < 20; k++) assert.equal(step(0.05).pairPicks['a+b'], first);
+  apart();
+  assert.deepEqual(step(0.05).pairPicks, {});
+  together();
+  const second = step(0.05).pairPicks['a+b'];
+  assert.notEqual(second, first);
+  assert.ok(second >= 0 && second < 3);
+});
+
+test('a pair with one picture (or unknown) picks 0 without calling pickRandom', () => {
+  const { step, together } = cuddleRig({ 'a+b': 1 }, () => { throw new Error('pickRandom called'); });
+  together();
+  assert.equal(step(0.05).pairPicks['a+b'], 0);
+  const r2 = cuddleRig({}, () => { throw new Error('pickRandom called'); });
+  r2.together();
+  assert.equal(r2.step(0.05).pairPicks['a+b'], 0);
 });

@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const local = path.join(here, 'catdef.mjs');
-const { normalizeCat, slugify, isSafeRelPath, RESERVED_IDS } = await import(
+const { normalizeCat, slugify, isSafeRelPath, RESERVED_IDS, MAX_STATE_POSES } = await import(
   pathToFileURL(fs.existsSync(local) ? local : path.join(here, '..', 'src', 'renderer', 'logic', 'catdef.mjs')).href);
 
 const BRAIN_STATES = ['walk', 'stand', 'sit', 'pet', 'loaf', 'sleep', 'jump', 'fall', 'climb', 'held', 'cuddle', 'stretch', 'bat', 'bellyroll'];
@@ -80,7 +80,14 @@ export function validateCatDir(dir) {
     if (isObj(photos.states)) {
       for (const [state, pose] of Object.entries(photos.states)) {
         if (!BRAIN_STATES.includes(state)) warnings.push(`state "${state}" is not a behaviour DesktopPet uses (${BRAIN_STATES.join(', ')}), so it is ignored`);
-        if (typeof pose !== 'string' || !Object.hasOwn(photos.poses, pose)) errors.push(`state ${state}: names the pose "${pose}", which is not in photos.poses`);
+        if (typeof pose !== 'string' && !Array.isArray(pose)) { errors.push(`state ${state}: must be a pose name or a list of pose names`); continue; }
+        const names = [].concat(pose);
+        if (names.length === 0) { warnings.push(`state ${state}: the list is empty, so it is ignored (the state borrows the sit photo)`); continue; }
+        if (names.length > MAX_STATE_POSES) warnings.push(`state ${state}: lists ${names.length} poses; only the first ${MAX_STATE_POSES} are used`);
+        for (const n of names) {
+          if (typeof n !== 'string') errors.push(`state ${state}: a list entry is not a pose name`);
+          else if (!Object.hasOwn(photos.poses, n)) errors.push(`state ${state}: names the pose "${n}", which is not in photos.poses`);
+        }
       }
       if (!Object.hasOwn(photos.states, 'sit')) warnings.push('no "sit" state: poses without their own photo cannot borrow the sit photo, so they will show the first pose');
     } else warnings.push('photos has no "states": no behaviour will use a photo, so nothing shows in the photo look');

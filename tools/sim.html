@@ -26,7 +26,9 @@
 <div id="stage"></div>
 <script type="module">
   import { createBrain } from '../src/renderer/logic/brain.mjs';
-  import { normalizeCat, pairKey } from '../src/renderer/logic/catdef.mjs';
+  import { normalizeCat, normalizePairs, pairKey } from '../src/renderer/logic/catdef.mjs';
+  import { resolvePose, poseList } from '../src/renderer/logic/metrics.mjs';
+  import { SIZE } from '../src/renderer/logic/settings.mjs';
   const q = new URLSearchParams(location.search);
   const W = innerWidth, H = innerHeight;
   const AW = Math.round(W * 0.45), AH = Math.round(H * 0.78);
@@ -67,9 +69,8 @@
   const pumpkin = normalizeCat({ name: 'Pumpkin', pixel: { pattern: 'tuxedo', coat: '#23232b', light: '#f2efe8', white: 'chestSocks', eyes: '#d8c24a', collar: '#d9534f' } }, { id: 'pumpkin', source: 'user' });
   cats.push({ ...pumpkin.cat, photos: null, baseUrl: new URL('pumpkin/', catsBase).href });
   const pairs = {};
-  for (const [key, levels] of Object.entries(await (await fetch(new URL('pairs.json', catsBase))).json())) {
-    const c = levels.cuddle;
-    if (c) pairs[key] = { url: new URL(c.file, catsBase).href, h: c.h, facing: c.facing };
+  for (const [key, p] of Object.entries(normalizePairs(await (await fetch(new URL('pairs.json', catsBase))).json()).pairs)) {
+    pairs[key] = { cuddles: p.cuddles.map(c => ({ url: new URL(c.file, catsBase).href, h: c.h, facing: c.facing })) };
   }
   // two-pairs: Molly and Ciggy again under other ids (same photos), each pair with its own combined picture.
   if (q.get('scenario') === 'two-pairs') {
@@ -81,6 +82,7 @@
     if (base) pairs[pairKey('ciggy2', 'molly2')] = { ...base };
   }
   const brain = createBrain({ cats });
+  brain.setPairs(Object.fromEntries(Object.entries(pairs).map(([k, p]) => [k, p.cuddles.length])));
   const settings = { look: q.get('look') || 'pixel', size: q.get('size') || 'M', activity: q.get('activity') || 'playful' };
   brain.setSettings(settings);
   const sendWorld = () => brain.setWorld({ windows: fake.map(({ id, left, top, right, bottom }) => ({ id, left, top, right, bottom })), displays });
@@ -126,7 +128,7 @@
         if (performance.now() > giveUp) return report(name, false, 'cats never grounded');
         return setTimeout(go, 20);
       }
-      for (const c of brain.cats.values()) Object.assign(c, { state: 'sleep', dur: 600, t0: performance.now() / 1000, data: {} });
+      for (const c of brain.cats.values()) Object.assign(c, { state: 'sleep', pick: 0, dur: 600, t0: performance.now() / 1000, data: {} });
       then?.();
     };
     go();
@@ -179,7 +181,7 @@
       freeze('climb-walls', () => {
         const m = brain.cats.get('molly'), w = fake[0], y = w.top + 220, out = {};
         const hold = side => {
-          Object.assign(m, { state: 'climb', dur: 9999, t0: performance.now() / 1000, x: side === 'left' ? w.left : w.right, y, facing: side === 'left' ? 1 : -1,
+          Object.assign(m, { state: 'climb', pick: 0, dur: 9999, t0: performance.now() / 1000, x: side === 'left' ? w.left : w.right, y, facing: side === 'left' ? 1 : -1,
             surface: { type: 'air' }, data: { id: w.id, side, offset: 100 } });
         };
         // How far the cat's opaque pixels reach into the window (0 when she is wholly outside it).
@@ -207,7 +209,7 @@
     },
     // Needs ?look=photo. Holds Molly in a state and records which frame is on screen.
     'photo-loop'() {
-      const hold = (state, id = 'molly') => { const c = brain.cats.get(id); Object.assign(c, { state, dur: 600, t0: performance.now() / 1000, data: {} }); };
+      const hold = (state, id = 'molly') => { const c = brain.cats.get(id); Object.assign(c, { state, pick: 0, dur: 600, t0: performance.now() / 1000, data: {} }); };
       const seen = { loaf: new Set(), bellyroll: new Set(), ciggy: new Set() };
       const sample = state => seen[state].add(globalThis.__petOverlay.sprites.get('molly').file);
       // Everyone settles asleep first, so no cat is mid-air and no free cat (Pumpkin) cuddles the held ones.
@@ -253,8 +255,8 @@
       freeze('pair-cuddle', () => {                          // settle first, then pair up (the freeze already put Pumpkin to sleep)
       const mo = brain.cats.get('molly'), ci = brain.cats.get('ciggy');
       const t0 = performance.now() / 1000;
-      Object.assign(mo, { state: 'cuddle', dur: 600, t0, data: { partner: 'ciggy' } });
-      Object.assign(ci, { state: 'cuddle', dur: 600, t0, data: { partner: 'molly' } });
+      Object.assign(mo, { state: 'cuddle', pick: 0, dur: 600, t0, data: { partner: 'ciggy' } });
+      Object.assign(ci, { state: 'cuddle', pick: 0, dur: 600, t0, data: { partner: 'molly' } });
       Object.assign(ci, { x: mo.x + 30, y: mo.y, surface: mo.surface });
       setTimeout(() => {
         const o = globalThis.__petOverlay, sp = o.sprites;
@@ -263,7 +265,31 @@
         const combined = [...o.cuddleSprites.values()].filter(s => s.el.style.display !== 'none');
         const loaded = combined.length > 0 && combined.every(s => s.img.naturalWidth > 0 && s.img.naturalHeight > 0);
         const ok = present && combined.length === 1 && loaded && !shown('molly') && !shown('ciggy') && shown('pumpkin');
-        report('pair-cuddle', ok, `sprites=${present} combined=${combined.length} loaded=${loaded} molly=${shown('molly')} ciggy=${shown('ciggy')} pumpkin=${shown('pumpkin')} states=${mo.state}/${ci.state}`);
+        const first = combined[0]?.file;
+        const n = pairs[pairKey('ciggy', 'molly')]?.cuddles.length || 0;
+        // A second cuddle, separated from the first by a render without the pair: with several pictures it shows another one, with one it still shows that one.
+        Object.assign(mo, { state: 'sleep', pick: 0, dur: 600, t0: performance.now() / 1000, data: {} });
+        Object.assign(ci, { state: 'sleep', pick: 0, dur: 600, t0: performance.now() / 1000, data: {} });
+        setTimeout(() => {
+          const t1 = performance.now() / 1000;
+          Object.assign(mo, { state: 'cuddle', pick: 0, dur: 600, t0: t1, data: { partner: 'ciggy' } });
+          Object.assign(ci, { state: 'cuddle', pick: 0, dur: 600, t0: t1, data: { partner: 'molly' } });
+          setTimeout(() => {
+            const again = [...o.cuddleSprites.values()].filter(s => s.el.style.display !== 'none');
+            const second = again[0]?.file;
+            const okAgain = again.length === 1 && !!second && again[0].img.naturalWidth > 0 && (n > 1 ? second !== first : second === first);
+            const info = `sprites=${present} combined=${combined.length} loaded=${loaded} molly=${shown('molly')} ciggy=${shown('ciggy')} pumpkin=${shown('pumpkin')} states=${mo.state}/${ci.state} pictures=${n} first=${first} second=${second}`;
+            if (!(ok && okAgain && n > 1)) { report('pair-cuddle', ok && okAgain, info); return; }
+            // The picture on show fails to load: another one takes its place and the pair stays combined.
+            again[0].img.dispatchEvent(new Event('error'));
+            setTimeout(() => {
+              const after = [...o.cuddleSprites.values()].filter(s => s.el.style.display !== 'none');
+              const third = after[0]?.file;
+              const okFail = after.length === 1 && !shown('molly') && !shown('ciggy') && !!third && third !== second;
+              report('pair-cuddle', okFail, `${info} afterError=${third}`);
+            }, 600);
+          }, 600);
+        }, 300);
       }, 1200);
       });
     },
@@ -273,8 +299,8 @@
       const t0 = performance.now() / 1000;
       const put = (a, b, x) => {
         const ca = brain.cats.get(a), cb = brain.cats.get(b);
-        Object.assign(ca, { state: 'cuddle', dur: 600, t0, data: { partner: b }, x });
-        Object.assign(cb, { state: 'cuddle', dur: 600, t0, data: { partner: a }, x: x + 30, y: ca.y, surface: ca.surface });
+        Object.assign(ca, { state: 'cuddle', pick: 0, dur: 600, t0, data: { partner: b }, x });
+        Object.assign(cb, { state: 'cuddle', pick: 0, dur: 600, t0, data: { partner: a }, x: x + 30, y: ca.y, surface: ca.surface });
       };
       put('molly', 'ciggy', 250); put('molly2', 'ciggy2', 650);
       setTimeout(() => {
@@ -293,7 +319,7 @@
     'frame-missing'() {
       freeze('frame-missing', () => {
         const mo = brain.cats.get('molly');
-        Object.assign(mo, { state: 'bellyroll', dur: 600, t0: performance.now() / 1000, data: {} });
+        Object.assign(mo, { state: 'bellyroll', pick: 0, dur: 600, t0: performance.now() / 1000, data: {} });
         const sp = globalThis.__petOverlay.sprites;
         setTimeout(() => {
           const s = sp.get('molly');
@@ -322,6 +348,57 @@
           }, 1200);
         }, 600);
       });
+    },
+    // Needs ?look=photo. Every listed photo of every state shows when picked, at its size, standing on the sprite's bottom edge.
+    async 'photo-picks'() {
+      const STATES = ['sit', 'stand', 'loaf', 'sleep', 'pet', 'stretch', 'jump', 'bat', 'fall', 'held', 'walk', 'climb'];
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const fails = [];
+      let checked = 0;
+      const o = globalThis.__petOverlay;
+      const factor = SIZE[settings.size].photo;
+      await new Promise(r => freeze('photo-picks', r));
+      for (const id of ['molly', 'ciggy']) {
+        const def = cats.find(c => c.id === id), bc = brain.cats.get(id), base = { x: bc.x, y: bc.y, surface: bc.surface };
+        for (const state of STATES) {
+          const n = poseList(def.photos, state).length;
+          for (let i = 0; i < n; i++) {
+            const p = resolvePose(def.photos, state, i);
+            const want = p.frames || [p.file];
+            const force = () => {
+              const x = base.x, y = base.y, air = { type: 'air' };
+              // The brain's update() reads each of these states' data, so give it what it needs (and keep her from landing or arriving).
+              const extra = {
+                jump: { surface: air, data: { x0: x, y0: y, tx: x, ty: y, arc: 0, surface: { type: 'floor' }, offset: null } },
+                fall: { surface: air, y: y - 200, data: { vy: 0 } },
+                held: { surface: air, data: {} },
+                climb: { surface: air, x: fake[0].left, y: fake[0].top + 220, data: { id: fake[0].id, side: 'left', offset: 100 } },
+                walk: { data: { target: x + 600, next: undefined } },
+              }[state] || { data: {} };
+              Object.assign(bc, { x, y, surface: base.surface, facing: 1, state, pick: i, dur: 600, t0: performance.now() / 1000 }, extra);
+            };
+            // Force the state until the overlay has drawn it with this pick and the picture has loaded.
+            let sp = null, ok = false;
+            for (let tries = 0; tries < 60 && !ok; tries++) {
+              force();
+              await sleep(12);
+              const fc = o.frame?.cats.find(c => c.id === id);
+              sp = o.sprites.get(id);
+              ok = !!fc && fc.state === state && fc.pick === i && !!sp && want.includes(sp.file) && sp.img.complete && sp.img.naturalWidth > 0 && sp.h === Math.round(p.h * factor);
+            }
+            checked++;
+            const tag = `${id}/${state}[${i}]`;
+            if (!ok) { fails.push(`${tag}: file=${sp?.file} want=${want.join('|')} h=${sp?.h} wantH=${Math.round(p.h * factor)}`); continue; }
+            if (state === 'held' || state === 'climb') continue;
+            let low = -1;
+            for (let ly = sp.h - 1; ly >= Math.max(0, sp.h - 4) && low < 0; ly--) {
+              for (let lx = 0; lx < sp.w; lx++) if (sp.hitTest(sp.flip ? sp.w - lx : lx, ly)) { low = ly; break; }
+            }
+            if (low < 0) fails.push(`${tag}: nothing opaque within 3 px of the bottom (${sp.file})`);
+          }
+        }
+      }
+      report('photo-picks', fails.length === 0, fails.length ? `checked=${checked} failures=${fails.length}: ${fails.slice(0, 5).join('; ')}` : `checked=${checked}`);
     },
     roam() {
       const seen = { molly: new Set(), ciggy: new Set() };

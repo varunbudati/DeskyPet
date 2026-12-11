@@ -8,3 +8,4 @@ spike/
 __pycache__/
 *.zip
 ci-out/
+/cutout/

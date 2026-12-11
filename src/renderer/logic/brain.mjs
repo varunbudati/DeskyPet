@@ -6,7 +6,8 @@ import { chooseAction, wantsCuddle, spanOf } from './behavior.mjs';
 import { attachTo, followAttachment, walkStep } from './attach.mjs';
 import { normalizeSettings, isShown, SIZE } from './settings.mjs';
 import { MAX_SHOWN, DEFAULT_TRAITS } from './catdef.mjs';
-import { metrics, resolvePose } from './metrics.mjs';
+import { metrics, resolvePose, poseList } from './metrics.mjs';
+import { findPairs } from './pairing.mjs';
 import { cushionPosition, cushionSpot, rollMouse, TOY } from './props.mjs';
 
 const GRAVITY = 2400;          // px/s²
@@ -17,7 +18,7 @@ const RESTING = new Set(['sit', 'loaf', 'sleep', 'stand', 'cuddle', 'pet']);
 const CALM = new Set(['sit', 'loaf', 'sleep']);
 const AIRBORNE = new Set(['jump', 'fall', 'climb', 'held']);
 
-export function createBrain({ now = () => performance.now() / 1000, random = Math.random, cats: defs = [] } = {}) {
+export function createBrain({ now = () => performance.now() / 1000, random = Math.random, pickRandom = Math.random, cats: defs = [] } = {}) {
   let catDefs = defs;
   let settings = normalizeSettings(undefined);
   let world = null;
@@ -30,12 +31,28 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
   let last = now();
   const cats = new Map();
   const floaties = [];
+  let pairCounts = {};           // pairKey -> how many cuddle pictures the pair has
+  const pairPick = new Map();    // pairKey -> the picture shown (kept after the cuddle, to avoid it next time)
+  let activePairs = new Set();   // pair keys cuddling on the last tick
+  const pairPool = [];           // this tick's pairs, reused
 
   const rand = (a, b) => a + random() * (b - a);
   const size = () => SIZE[settings.size];
   const halfWidth = () => 18 * size().scale;
   const cushionHalf = () => halfWidth() * 2;
-  const metricsOf = (c, pose) => metrics(settings.look, c.def, pose, settings.size);
+  const metricsOf = (c, pose) => metrics(settings.look, c.def, pose, settings.size, c.pick);
+  // Sniffing shows the stand photos (and so their heights).
+  const poseOf = state => state === 'sniff' ? 'stand' : state;
+  // Which of a state's photos she shows this time: random, but never the one she showed
+  // the last time she was in this state. Drawn from pickRandom so `random`'s sequence is untouched.
+  function choosePick(c, state) {
+    const n = c.def.photos ? poseList(c.def.photos, poseOf(state)).length : 1;
+    if (n <= 1) return 0;
+    const last = c.lastPick?.[state];
+    if (!(last >= 0 && last < n)) return Math.min(n - 1, Math.floor(pickRandom() * n));
+    const i = Math.min(n - 2, Math.floor(pickRandom() * (n - 1)));
+    return i >= last ? i + 1 : i;
+  }
   // Merged traits per cat definition, built once (a new definition object means a new entry).
   const traitCache = new WeakMap();
   const traitsOf = c => {
@@ -113,7 +130,11 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
       : { type: 'floor', id: c.surface.id, y: (floorById(world, c.surface.id) || {}).y ?? c.y },
   });
 
-  function set(c, state, dur = 0, data = {}) { c.state = state; c.t0 = now(); c.dur = dur; c.data = data; }
+  // Re-entering the state she is already in is the same behaviour continuing: she keeps her photo.
+  function set(c, state, dur = 0, data = {}, pick = c.state === state && c.pick !== undefined ? c.pick : choosePick(c, state)) {
+    c.state = state; c.t0 = now(); c.dur = dur; c.data = data; c.pick = pick;
+    (c.lastPick ??= {})[state] = pick;
+  }
 
   function land(c, x, y, surface) {
     if (surface.type === 'floor') {
@@ -124,10 +145,13 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
       c.x = x; c.y = y;
       c.surface = attachTo(world, surface, x);
     }
-    set(c, 'stand', 0.35);
+    // A hop ends in a brief stand: always her first stand photo (no random flash), and not remembered.
+    const had = c.lastPick && 'stand' in c.lastPick, prev = c.lastPick?.stand;
+    set(c, 'stand', 0.35, {}, 0);
+    if (had) c.lastPick.stand = prev; else delete c.lastPick.stand;
   }
 
-  function startFall(c, vy = 0) { c.surface = { type: 'air' }; set(c, 'fall', 0, { vy }); }
+  function startFall(c, vy = 0, pick = choosePick(c, 'fall')) { c.surface = { type: 'air' }; set(c, 'fall', 0, { vy }, pick); }
 
   // Keep the cats at least half a body apart on the same surface.
   function spaced(c, tx, surface = view(c).surface) {
@@ -233,7 +257,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
   }
 
   function floaty(c, ch, color, delay = 0) {
-    const h = metricsOf(c, c.state === 'held' ? 'held' : 'stand').height;
+    const h = metricsOf(c, c.state === 'held' ? 'held' : poseOf(c.state)).height;
     floaties.push({ key: ++floatKey, ch, color, x: c.x + rand(-22, 18), y: c.y - h - 10, t0: now() + delay, fast: ch !== 'z' });
   }
 
@@ -248,8 +272,10 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
 
   function release(c) {
     // The cat hung from her scruff at the cursor; she falls from where her feet are.
-    c.y += metricsOf(c, 'fall').anchorY - metricsOf(c, 'held').anchorY;
-    startFall(c);
+    // The fall photo is chosen first: her feet sit at its anchor, which depends on which one it is.
+    const pick = choosePick(c, 'fall');
+    c.y += metrics(settings.look, c.def, 'fall', settings.size, pick).anchorY - metricsOf(c, 'held').anchorY;
+    startFall(c, 0, pick);
   }
 
   /* ---------- per-tick update ---------- */
@@ -335,7 +361,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
     let fps = 0;
     for (const c of cats.values()) {
       if (!c.def.photos) continue;
-      const p = resolvePose(c.def.photos, c.state);
+      const p = resolvePose(c.def.photos, poseOf(c.state), c.pick);
       if (p.frames?.length) fps = Math.max(fps, p.fps || 12);
     }
     return fps ? Math.floor(1000 / fps) : Infinity;
@@ -416,6 +442,9 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
         y: f.y-90, vx: 0, vy: 0, floor: f.id, nextPlay: now()+0.35 };
     },
 
+    // How many cuddle pictures each pair has ({ [pairKey]: n }); an unknown pair has one.
+    setPairs(counts) { pairCounts = counts && typeof counts === 'object' ? counts : {}; },
+
     // Replace the cat definitions; cats still out keep their state, new ones are spawned, gone ones leave.
     setCats(next) {
       catDefs = Array.isArray(next) ? next : [];
@@ -453,7 +482,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
         if (!display || display.covered) continue;
         const b = display.bounds;
         if (x < b.x || x >= b.x + b.width || y < b.y || y >= b.y + b.height) continue;
-        const dx = x - c.x, height = metricsOf(c, c.state).height;
+        const dx = x - c.x, height = metricsOf(c, poseOf(c.state)).height;
         if (Math.abs(dx) > 220 || y < c.y - height - 40 || y > c.y + 8) continue;
         const span = spanOf(view(c), world);
         if (x < span.x0 || x > span.x1 || span.x1 - span.x0 < 2 * halfWidth()) continue;
@@ -506,17 +535,38 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
         const tt = t + c.seed;
         const face = ['pet','bellyroll'].includes(c.state) ? 'happy' : c.state === 'fall' ? 'wide' : (tt % 4.1) < 0.14 ? 'blink' : 'open';
         return {
-          id: c.id, name: c.def.name, hasPhotos: !!c.def.photos, x: c.x, y: c.y, state: c.state, pose: c.state === 'sniff' ? 'stand' : c.state, face, t: tt, since: c.t0 + c.seed,
+          id: c.id, name: c.def.name, hasPhotos: !!c.def.photos, x: c.x, y: c.y, state: c.state, pose: poseOf(c.state), pick: c.pick, face, t: tt, since: c.t0 + c.seed,
           facing: c.facing, partner: c.data.partner ?? null, onCushion: !!c.data.onCushion, twitch: (tt % 6.7) < 0.2,
         };
       });
+      // One cuddle picture per pair, chosen here so every display draws the same one: a new one,
+      // never the last, each time a pair starts cuddling, kept while it stays together.
+      const cushion = world && cushionPosition(world, placing ? this.previewPin() : pin, cushionHalf());
+      const np = findPairs(frameCats, cushion, placing, pairPool, (a, b) => a.hasPhotos && b.hasPhotos);
+      const pairPicks = {}, nowActive = new Set();
+      for (let k = 0; k < np; k++) {
+        const key = pairPool[k].key, n = pairCounts[key] > 1 ? Math.floor(pairCounts[key]) : 1;
+        nowActive.add(key);
+        if (!activePairs.has(key)) {
+          const last = pairPick.get(key);
+          let pick = 0;
+          if (n > 1) {
+            if (last >= 0 && last < n) { const i = Math.min(n - 2, Math.floor(pickRandom() * (n - 1))); pick = i >= last ? i + 1 : i; }
+            else pick = Math.min(n - 1, Math.floor(pickRandom() * n));
+          }
+          pairPick.set(key, pick);
+        }
+        pairPicks[key] = pairPick.get(key);
+      }
+      activePairs = nowActive;
       // Placing counts as moving so the cushion preview keeps up with the pointer.
       const moving = held || placing || (toy && (toy.vx || toy.vy)) || floaties.some(f => f.fast) || [...cats.values()].some(c => !RESTING.has(c.state));
       return {
         cats: frameCats,
         toy: toy && { x: toy.x, y: toy.y },
-        cushion: world && cushionPosition(world, placing ? this.previewPin() : pin, cushionHalf()),
+        cushion,
         placing,
+        pairPicks,
         floaties: floaties.map(f => ({ key: f.key, ch: f.ch, color: f.color, x: f.x, y: f.y, u: (t - f.t0) / FLOAT_LIFE })),
         held,
         rate: Math.min(held ? 16 : moving ? 50 : 250, loopRate()),

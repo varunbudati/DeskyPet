@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { resolvePose, frameFile, photoUrl } from '../src/renderer/logic/metrics.mjs';
+import { SIZE } from '../src/renderer/logic/settings.mjs';
+import { resolvePose, poseList, metrics, frameFile, photoUrl } from '../src/renderer/logic/metrics.mjs';
 import { loadCats } from '../src/main/catstore.mjs';
 
 const starters = loadCats([{ dir: fileURLToPath(new URL('../assets/cats', import.meta.url)), source: 'starter', urlBase: 'assets/cats/' }]);
@@ -21,23 +22,29 @@ test('every pose file, frame and state target exists, and no state was dropped',
     for (const [name, p] of Object.entries(poses)) {
       for (const f of [p.file, ...(p.frames || [])]) assert.ok(existsSync(join(c.dir, f)), `${c.id} ${name}: missing ${f}`);
     }
-    for (const [state, pose] of Object.entries(states)) assert.ok(poses[pose], `${c.id} state ${state}: no pose ${pose}`);
+    for (const [state, list] of Object.entries(states)) for (const name of list) assert.ok(poses[name], `${c.id} state ${state}: no pose ${name}`);
     assert.equal(Object.keys(states).length, 13, `${c.id} state count`);
   }
 });
 
-test('each state maps to the photo named in cat.json', () => {
-  assert.equal(resolvePose(cat('ciggy').photos, 'sleep').name, 'bellyup');
-  assert.equal(resolvePose(cat('molly').photos, 'sit').name, 'situp');
-  assert.equal(resolvePose(cat('molly').photos, 'sleep').name, 'curl');
-  assert.equal(resolvePose(cat('molly').photos, 'stand').name, 'situp');
-  assert.equal(resolvePose(cat('molly').photos, 'held').name, 'situp');
+test('each state starts on the photo named in cat.json', () => {
+  const first = { molly: { walk: 'walk', stretch: 'stretch', bat: 'paw', stand: 'stand-left-alert', sit: 'situp', pet: 'lying', loaf: 'sunbathe', sleep: 'curl', jump: 'stretch', fall: 'bellyup', climb: 'reach', held: 'situp', bellyroll: 'roll' },
+    ciggy: { walk: 'walk', stretch: 'carpet-stretch', bat: 'walk', bellyroll: 'roll', stand: 'sit', sit: 'sit', pet: 'lying', loaf: 'rug', sleep: 'bellyup', jump: 'lying-stretch', fall: 'carpet-bellyup-flat', climb: 'sit', held: 'sit' } };
+  for (const id of Object.keys(first)) {
+    for (const [state, name] of Object.entries(first[id])) assert.equal(resolvePose(cat(id).photos, state, 0).name, name, `${id} ${state}`);
+  }
   const reach = resolvePose(cat('molly').photos, 'climb');
   assert.equal(reach.name, 'reach');
   assert.ok(reach.frames.length >= 40 && reach.fps >= 6, 'the climb is a filmed loop');
-  assert.equal(resolvePose(cat('ciggy').photos, 'pet').name, 'lying');
-  assert.equal(resolvePose(cat('ciggy').photos, 'jump').name, 'loaf');
-  assert.equal(resolvePose(cat('ciggy').photos, 'fall').name, 'loaf');
+});
+
+test('the states that used to borrow another pose now have their own photos', () => {
+  const list = (id, state) => cat(id).photos.states[state];
+  assert.deepEqual(list('molly', 'stand'), ['stand-left-alert', 'stand-ottoman', 'pufftail-stand', 'walk-away', 'kitten-arch-stand', 'kitten-post-stand', 'kitten-post-tiny', 'kitten-stand-left', 'cowboy-front']);
+  assert.deepEqual(list('ciggy', 'stretch'), ['carpet-stretch', 'lying-stretch', 'rug-stretch']);
+  assert.deepEqual(list('ciggy', 'jump'), ['lying-stretch', 'carpet-stretch']);
+  assert.deepEqual(list('ciggy', 'fall'), ['carpet-bellyup-flat', 'carpet-long-stretch']);
+  assert.ok(!list('molly', 'stand').includes('situp'));
 });
 
 test('loaf is a loop for both starters', () => {
@@ -48,7 +55,7 @@ test('loaf is a loop for both starters', () => {
 });
 
 test('the ciggy+molly pair exists', () => {
-  assert.equal(starters.pairs['ciggy+molly'].h, 118);
+  assert.equal(starters.pairs['ciggy+molly'].cuddles[0].h, 90);
   assert.ok(existsSync(new URL('../assets/cats/pairs/molly+ciggy-cuddle.png', import.meta.url)));
 });
 
@@ -85,7 +92,6 @@ test('an animated pose without a frame rate uses 12 fps, and never indexes out o
 });
 
 test('photo-look metrics for a cat without photos equal the pixel metrics', async () => {
-  const { metrics } = await import('../src/renderer/logic/metrics.mjs');
   const bare = { id: 'pumpkin', photos: null };
   for (const pose of ['stand', 'sit', 'climb', 'held']) {
     for (const size of ['S', 'M', 'L']) {
@@ -110,4 +116,16 @@ test('photoUrl resolves against the cat folder and adds her revision, so a redon
   // A pair picture: its URL is its own base.
   const pair = 'app://pet/assets/cats/pairs/molly+ciggy-cuddle.png';
   assert.equal(photoUrl({ baseUrl: pair, rev: '7' }, pair), pair + '?r=7');
+});
+
+test('resolvePose: pick chooses from the list, wraps, and falls back like a single pose', () => {
+  const photos = { poses: { a: { file: 'a.png', h: 10 }, b: { file: 'b.png', h: 20 }, c: { file: 'c.png', h: 30 } }, states: { sit: ['a', 'b'], walk: 'c' } };
+  assert.equal(resolvePose(photos, 'sit', 1).name, 'b');
+  assert.equal(resolvePose(photos, 'sit', 5).name, 'b');   // 5 % 2
+  assert.equal(resolvePose(photos, 'sit', -1).name, 'b');
+  assert.equal(resolvePose(photos, 'sit', NaN).name, 'a');
+  assert.equal(resolvePose(photos, 'walk', 7).name, 'c');  // string state
+  assert.equal(resolvePose(photos, 'sleep', 1).name, 'b'); // borrows the sit list
+  assert.deepEqual(poseList(photos, 'sleep'), ['a', 'b']);
+  assert.equal(metrics('photo', { photos }, 'sit', 'M', 1).height, 20 * SIZE.M.photo);
 });

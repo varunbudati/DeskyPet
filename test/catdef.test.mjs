@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PATTERNS, WHITES, FURS, MAX_SHOWN, RESERVED_IDS, DEFAULT_PIXEL, DEFAULT_TRAITS,
-  slugify, normalizeCat, pairKey, isSafeRelPath,
+  slugify, normalizeCat, pairKey, isSafeRelPath, MAX_STATE_POSES, normalizePairs,
 } from '../src/renderer/logic/catdef.mjs';
 
 const full = {
@@ -38,7 +38,7 @@ test('a full valid cat round-trips', () => {
   });
   // the poses and states objects have no prototype, so they are compared as plain copies
   assert.deepEqual({ ...r.cat.photos.poses }, full.photos.poses);
-  assert.deepEqual({ ...r.cat.photos.states }, full.photos.states);
+  assert.deepEqual({ ...r.cat.photos.states }, { sit: ['sit'], loaf: ['lie'] });
 });
 
 test('bad colours and values fall back to defaults', () => {
@@ -71,7 +71,7 @@ test('unsafe pose files are dropped with an error', () => {
     const r = normalizeCat({ name: 'A', photos: { poses: { p: { file: bad, h: 50, facing: 0 }, q: { file: 'q.png', h: 50, facing: 0 } }, states: { sit: 'p', loaf: 'q' } } }, { id: 'a', source: 'user' });
     assert.equal(r.ok, true, bad);
     assert.deepEqual(Object.keys(r.cat.photos.poses), ['q'], bad);
-    assert.deepEqual({ ...r.cat.photos.states }, { loaf: 'q' }, bad);
+    assert.deepEqual({ ...r.cat.photos.states }, { loaf: ['q'] }, bad);
     assert.ok(r.errors.length >= 1, bad);
   }
 });
@@ -147,4 +147,44 @@ test('pose and state names that clash with Object.prototype are rejected with an
   assert.equal(Object.getPrototypeOf(r.cat.photos.poses), null, 'poses are prototype-free');
   assert.equal(Object.getPrototypeOf(r.cat.photos.states), null, 'states are prototype-free');
   assert.deepEqual({ ...r.cat.photos.poses }, { sit: sitPose });
+});
+
+test('normalizeCat: a state may list several poses; unknown names, duplicates and extras dropped', () => {
+  const poses = Object.fromEntries(['a','b','c'].map(n => [n, { file: `p/${n}.png`, h: 50 }]));
+  const r = normalizeCat({ name: 'X', photos: { poses, states: { sit: ['a', 'zz', 'b', 'a'], walk: 'c', loaf: ['zz'], pet: [] } } }, { id: 'x' });
+  assert.deepEqual({ ...r.cat.photos.states }, { sit: ['a', 'b'], walk: ['c'] });
+});
+
+test('normalizeCat: a state list is capped at MAX_STATE_POSES', () => {
+  const poses = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`p${i}`, { file: `p/${i}.png`, h: 50 }]));
+  const r = normalizeCat({ name: 'X', photos: { poses, states: { sit: Object.keys(poses) } } }, { id: 'x' });
+  assert.equal(r.cat.photos.states.sit.length, MAX_STATE_POSES);
+});
+
+test('normalizePairs: an object cuddle is a one-entry list, an array keeps its good entries in order', () => {
+  const a = { file: 'pairs/a.png', h: 118, facing: 0 };
+  const b = { file: 'pairs/b.png', h: 100, facing: 1 };
+  const r = normalizePairs({ 'x+y': { cuddle: a }, 'p+q': { cuddle: [a, b] } });
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.pairs['x+y'], { cuddles: [a] });
+  assert.deepEqual(r.pairs['p+q'], { cuddles: [a, b] });
+});
+
+test('normalizePairs: a bad entry is skipped and reported; a pair with no good entry is left out', () => {
+  const good = { file: 'pairs/a.png', h: 118, facing: 0 };
+  const r = normalizePairs({
+    'x+y': { cuddle: [{ file: '../evil.png', h: 10 }, good, { file: 'pairs/z.png', h: 0 }] },
+    'p+q': { cuddle: { file: 'C:/x.png', h: 10 } },
+  });
+  assert.deepEqual(r.pairs, { 'x+y': { cuddles: [good] } });
+  assert.deepEqual(r.errors, [
+    'pair x+y: cuddle 0 needs a safe file path and a height above 0',
+    'pair x+y: cuddle 2 needs a safe file path and a height above 0',
+    'pair p+q: cuddle 0 needs a safe file path and a height above 0',
+  ]);
+});
+
+test('normalizePairs: facing outside -1, 0, 1 becomes 0', () => {
+  const r = normalizePairs({ 'x+y': { cuddle: { file: 'a.png', h: 5, facing: 7 } } });
+  assert.equal(r.pairs['x+y'].cuddles[0].facing, 0);
 });

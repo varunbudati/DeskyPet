@@ -31,12 +31,12 @@
       },
       "loaf": {
         "file": "photos/loaf.png",
-        "h": 92,
+        "h": 68,
         "facing": 1
       },
       "rest": {
         "file": "photos/rest.png",
-        "h": 116,
+        "h": 76,
         "facing": 0
       },
       "lounge": {
@@ -239,21 +239,527 @@
           "photos/reach/02.png",
           "photos/reach/01.png"
         ]
+      },
+      "sit-front": {
+        "file": "photos/sit-front.png",
+        "h": 116,
+        "facing": 0
+      },
+      "carpet-upright-sit": {
+        "file": "photos/carpet-upright-sit.png",
+        "h": 125,
+        "facing": 0
+      },
+      "chair-upright": {
+        "file": "photos/chair-upright.png",
+        "h": 118,
+        "facing": 0
+      },
+      "stand-alert": {
+        "file": "photos/stand-alert.png",
+        "h": 105,
+        "facing": 0
+      },
+      "kitten-alert-sit": {
+        "file": "photos/kitten-alert-sit.png",
+        "h": 68,
+        "facing": 0
+      },
+      "kitten-blep": {
+        "file": "photos/kitten-blep.png",
+        "h": 68,
+        "facing": 0
+      },
+      "kitten-carpet-sit2": {
+        "file": "photos/kitten-carpet-sit2.png",
+        "h": 70,
+        "facing": 0
+      },
+      "kitten-post-sit": {
+        "file": "photos/kitten-post-sit.png",
+        "h": 72,
+        "facing": 0
+      },
+      "kitten-sit": {
+        "file": "photos/kitten-sit.png",
+        "h": 74,
+        "facing": 1
+      },
+      "cowboy-sit": {
+        "file": "photos/cowboy-sit.png",
+        "h": 88,
+        "facing": -1
+      },
+      "stand-left-alert": {
+        "file": "photos/stand-left-alert.png",
+        "h": 81,
+        "facing": -1
+      },
+      "stand-ottoman": {
+        "file": "photos/stand-ottoman.png",
+        "h": 84,
+        "facing": 1
+      },
+      "pufftail-stand": {
+        "file": "photos/pufftail-stand.png",
+        "h": 91,
+        "facing": 1
+      },
+      "walk-away": {
+        "file": "photos/walk-away.png",
+        "h": 96,
+        "facing": -1
+      },
+      "kitten-arch-stand": {
+        "file": "photos/kitten-arch-stand.png",
+        "h": 70,
+        "facing": 1
+      },
+      "kitten-post-stand": {
+        "file": "photos/kitten-post-stand.png",
+        "h": 72,
+        "facing": 0
+      },
+      "kitten-post-tiny": {
+        "file": "photos/kitten-post-tiny.png",
+        "h": 90,
+        "facing": -1
+      },
+      "kitten-stand-left": {
+        "file": "photos/kitten-stand-left.png",
+        "h": 70,
+        "facing": -1
+      },
+      "cowboy-front": {
+        "file": "photos/cowboy-front.png",
+        "h": 88,
+        "facing": 0
+      },
+      "chair-loaf": {
+        "file": "photos/chair-loaf.png",
+        "h": 70,
+        "facing": 0
+      },
+      "cube-loaf-front": {
+        "file": "photos/cube-loaf-front.png",
+        "h": 66,
+        "facing": -1
+      },
+      "cube-loaf": {
+        "file": "photos/cube-loaf.png",
+        "h": 56,
+        "facing": 1
+      },
+      "rug-loaf": {
+        "file": "photos/rug-loaf.png",
+        "h": 72,
+        "facing": 0
+      },
+      "rug-profile-right": {
+        "file": "photos/rug-profile-right.png",
+        "h": 70,
+        "facing": 1
+      },
+      "loaf-cabinet": {
+        "file": "photos/loaf-cabinet.png",
+        "h": 54,
+        "facing": 1
+      },
+      "pc-lookleft": {
+        "file": "photos/pc-lookleft.png",
+        "h": 73,
+        "facing": -1
+      },
+      "kitten-desk-rest": {
+        "file": "photos/kitten-desk-rest.png",
+        "h": 60,
+        "facing": 0
+      },
+      "kitten-fridge-side": {
+        "file": "photos/kitten-fridge-side.png",
+        "h": 58,
+        "facing": -1
+      },
+      "kitten-fridge": {
+        "file": "photos/kitten-fridge.png",
+        "h": 55,
+        "facing": -1
+      },
+      "kitten-loaf": {
+        "file": "photos/kitten-loaf.png",
+        "h": 56,
+        "facing": 0
+      },
+      "cowboy-wide": {
+        "file": "photos/cowboy-wide.png",
+        "h": 65,
+        "facing": 0
+      },
+      "desk-sleep-right": {
+        "file": "photos/desk-sleep-right.png",
+        "h": 60,
+        "facing": 1
+      },
+      "desk-nap": {
+        "file": "photos/desk-nap.png",
+        "h": 68,
+        "facing": 1
+      },
+      "blanket-sleepy": {
+        "file": "photos/blanket-sleepy.png",
+        "h": 54,
+        "facing": 0
+      },
+      "pillow-sleep-curl": {
+        "file": "photos/pillow-sleep-curl.png",
+        "h": 60,
+        "facing": -1
+      },
+      "blue-flat-sleep": {
+        "file": "photos/blue-flat-sleep.png",
+        "h": 56,
+        "facing": -1
+      },
+      "kitten-carpet-ball": {
+        "file": "photos/kitten-carpet-ball.png",
+        "h": 52,
+        "facing": 1
+      },
+      "kitten-flat-stretch": {
+        "file": "photos/kitten-flat-stretch.png",
+        "h": 40,
+        "facing": -1
+      },
+      "kitten-mousepad-sleep": {
+        "file": "photos/kitten-mousepad-sleep.png",
+        "h": 60,
+        "facing": 1
+      },
+      "kitten-rug-curl": {
+        "file": "photos/kitten-rug-curl.png",
+        "h": 58,
+        "facing": 1
+      },
+      "kitten-sunbeam": {
+        "file": "photos/kitten-sunbeam.png",
+        "h": 56,
+        "facing": -1
+      },
+      "bluecarpet-lounge": {
+        "file": "photos/bluecarpet-lounge.png",
+        "h": 82,
+        "facing": 1
+      },
+      "lounge-bed": {
+        "file": "photos/lounge-bed.png",
+        "h": 79,
+        "facing": -1
+      },
+      "meow-bed": {
+        "file": "photos/meow-bed.png",
+        "h": 86,
+        "facing": 0
+      },
+      "striped-lounge-calm": {
+        "file": "photos/striped-lounge-calm.png",
+        "h": 70,
+        "facing": -1
+      },
+      "grey-sit": {
+        "file": "photos/grey-sit.png",
+        "h": 81,
+        "facing": 0
+      },
+      "ledge-sit": {
+        "file": "photos/ledge-sit.png",
+        "h": 66,
+        "facing": 0
+      },
+      "shelf-paws": {
+        "file": "photos/shelf-paws.png",
+        "h": 85,
+        "facing": -1
+      },
+      "kitten-table-lounge": {
+        "file": "photos/kitten-table-lounge.png",
+        "h": 40,
+        "facing": 1
+      },
+      "kitten-yoga-groom": {
+        "file": "photos/kitten-yoga-groom.png",
+        "h": 66,
+        "facing": 0
+      },
+      "cowboy-lie": {
+        "file": "photos/cowboy-lie.png",
+        "h": 66,
+        "facing": -1
+      },
+      "panda-hat": {
+        "file": "photos/panda-hat.png",
+        "h": 52,
+        "facing": 0
+      },
+      "flower-stretch": {
+        "file": "photos/flower-stretch.png",
+        "h": 75,
+        "facing": -1
+      },
+      "greybed-stretch": {
+        "file": "photos/greybed-stretch.png",
+        "h": 72,
+        "facing": -1
+      },
+      "big-yawn": {
+        "file": "photos/big-yawn.png",
+        "h": 80,
+        "facing": 0
+      },
+      "kitten-carpet-stretch": {
+        "file": "photos/kitten-carpet-stretch.png",
+        "h": 64,
+        "facing": -1
+      },
+      "flower-long-look": {
+        "file": "photos/flower-long-look.png",
+        "h": 78,
+        "facing": -1
+      },
+      "kitten-stretch-look": {
+        "file": "photos/kitten-stretch-look.png",
+        "h": 62,
+        "facing": -1
+      },
+      "bed-paw-hang": {
+        "file": "photos/bed-paw-hang.png",
+        "h": 107,
+        "facing": -1
+      },
+      "paw-edge": {
+        "file": "photos/paw-edge.png",
+        "h": 112,
+        "facing": 0
+      },
+      "shelf-paw-dangle": {
+        "file": "photos/shelf-paw-dangle.png",
+        "h": 81,
+        "facing": -1
+      },
+      "bed-perch": {
+        "file": "photos/bed-perch.png",
+        "h": 95,
+        "facing": 0
+      },
+      "kitten-blanket-sprawl": {
+        "file": "photos/kitten-blanket-sprawl.png",
+        "h": 75,
+        "facing": -1
+      },
+      "kitten-pawsup-belly": {
+        "file": "photos/kitten-pawsup-belly.png",
+        "h": 75,
+        "facing": 0
+      },
+      "kitten-sleep": {
+        "file": "photos/kitten-sleep.png",
+        "h": 75,
+        "facing": -1
+      },
+      "carpet-bellyup-full": {
+        "file": "photos/carpet-bellyup-full.png",
+        "h": 100,
+        "facing": 0
+      },
+      "bellyup-stretch2": {
+        "file": "photos/bellyup-stretch2.png",
+        "h": 100,
+        "facing": 0
+      },
+      "flower-kick": {
+        "file": "photos/flower-kick.png",
+        "h": 72,
+        "facing": -1
+      },
+      "kitten-blue-stretch": {
+        "file": "photos/kitten-blue-stretch.png",
+        "h": 75,
+        "facing": 0
+      },
+      "kitten-carpet-belly": {
+        "file": "photos/kitten-carpet-belly.png",
+        "h": 64,
+        "facing": 1
+      },
+      "kitten-long-stretch": {
+        "file": "photos/kitten-long-stretch.png",
+        "h": 75,
+        "facing": 0
+      },
+      "kitten-stretch-up": {
+        "file": "photos/kitten-stretch-up.png",
+        "h": 75,
+        "facing": 0
+      },
+      "rug-belly-stretch": {
+        "file": "photos/rug-belly-stretch.png",
+        "h": 115,
+        "facing": 0
+      },
+      "floor-stretch": {
+        "file": "photos/floor-stretch.png",
+        "h": 112,
+        "facing": 0
+      },
+      "carpet-vertical-belly": {
+        "file": "photos/carpet-vertical-belly.png",
+        "h": 115,
+        "facing": 0
+      },
+      "kitten-blue-sit": {
+        "file": "photos/kitten-blue-sit.png",
+        "h": 80,
+        "facing": 0
+      },
+      "kitten-cream-stretch": {
+        "file": "photos/kitten-cream-stretch.png",
+        "h": 80,
+        "facing": 1
+      },
+      "kitten-play-belly": {
+        "file": "photos/kitten-play-belly.png",
+        "h": 80,
+        "facing": 0
+      },
+      "kitten-climb": {
+        "file": "photos/kitten-climb.png",
+        "h": 100,
+        "facing": 0
       }
     },
     "states": {
-      "walk": "walk",
-      "stretch": "stretch",
-      "bat": "paw",
-      "stand": "situp",
-      "sit": "situp",
-      "pet": "lying",
-      "loaf": "sunbathe",
-      "sleep": "curl",
-      "jump": "stretch",
-      "fall": "bellyup",
-      "climb": "reach",
-      "held": "situp",
+      "walk": [
+        "walk",
+        "stand-left-alert",
+        "walk-away",
+        "kitten-stand-left"
+      ],
+      "stretch": [
+        "stretch",
+        "flower-stretch",
+        "greybed-stretch",
+        "big-yawn",
+        "kitten-carpet-stretch",
+        "kitten-flat-stretch"
+      ],
+      "bat": [
+        "paw",
+        "bed-paw-hang",
+        "paw-edge",
+        "shelf-paw-dangle",
+        "bed-perch",
+        "kitten-blanket-sprawl",
+        "kitten-pawsup-belly",
+        "kitten-sleep"
+      ],
+      "stand": [
+        "stand-left-alert",
+        "stand-ottoman",
+        "pufftail-stand",
+        "walk-away",
+        "kitten-arch-stand",
+        "kitten-post-stand",
+        "kitten-post-tiny",
+        "kitten-stand-left",
+        "cowboy-front"
+      ],
+      "sit": [
+        "situp",
+        "sit-front",
+        "carpet-upright-sit",
+        "chair-upright",
+        "stand-alert",
+        "kitten-alert-sit",
+        "kitten-blep",
+        "kitten-carpet-sit2",
+        "kitten-post-sit",
+        "kitten-sit",
+        "cowboy-sit"
+      ],
+      "pet": [
+        "lying",
+        "lounge",
+        "rest",
+        "bluecarpet-lounge",
+        "lounge-bed",
+        "meow-bed",
+        "striped-lounge-calm",
+        "grey-sit",
+        "ledge-sit",
+        "shelf-paws",
+        "kitten-table-lounge",
+        "kitten-yoga-groom",
+        "cowboy-lie",
+        "panda-hat"
+      ],
+      "loaf": [
+        "sunbathe",
+        "loaf",
+        "chair-loaf",
+        "cube-loaf-front",
+        "cube-loaf",
+        "rug-loaf",
+        "rug-profile-right",
+        "loaf-cabinet",
+        "pc-lookleft",
+        "kitten-desk-rest",
+        "kitten-fridge-side",
+        "kitten-fridge",
+        "kitten-loaf",
+        "cowboy-wide"
+      ],
+      "sleep": [
+        "curl",
+        "desk-sleep-right",
+        "desk-nap",
+        "blanket-sleepy",
+        "pillow-sleep-curl",
+        "blue-flat-sleep",
+        "kitten-carpet-ball",
+        "kitten-flat-stretch",
+        "kitten-mousepad-sleep",
+        "kitten-rug-curl",
+        "kitten-sunbeam"
+      ],
+      "jump": [
+        "stretch",
+        "flower-stretch",
+        "flower-long-look",
+        "kitten-stretch-look",
+        "kitten-carpet-stretch"
+      ],
+      "fall": [
+        "bellyup",
+        "carpet-bellyup-full",
+        "bellyup-stretch2",
+        "flower-kick",
+        "kitten-blue-stretch",
+        "kitten-carpet-belly",
+        "kitten-long-stretch",
+        "kitten-stretch-up"
+      ],
+      "climb": [
+        "reach",
+        "kitten-climb"
+      ],
+      "held": [
+        "situp",
+        "rug-belly-stretch",
+        "floor-stretch",
+        "carpet-vertical-belly",
+        "kitten-blue-sit",
+        "kitten-cream-stretch",
+        "kitten-play-belly"
+      ],
       "bellyroll": "roll"
     }
   }

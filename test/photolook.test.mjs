@@ -14,7 +14,8 @@ function fakeEl() {
   };
 }
 globalThis.document = { createElement: () => fakeEl() };
-globalThis.Image = class {};
+const made = [];
+globalThis.Image = class { constructor() { made.push(this); } };
 const photo = await import('../src/renderer/looks/photo.mjs');
 
 const cat = {
@@ -65,4 +66,28 @@ test('a square picture needs no redraw on load', () => {
   s.img.naturalWidth = 80; s.img.naturalHeight = 80;
   s.img.fire('load');
   assert.equal(renders, 0);
+});
+
+test('draw shows the picked photo of a state list', () => {
+  const multi = {
+    id: 'm', baseUrl: 'app://pet/assets/cats/m/', rev: '1',
+    photos: { poses: { a: { file: 'a.png', h: 100, facing: 0 }, b: { file: 'b.png', h: 100, facing: 0 } }, states: { sit: ['a', 'b'] } },
+  };
+  const s = photo.createSprite(multi);
+  photo.draw(s, { cat: multi, pose: 'sit', t: 0, since: 0 });
+  assert.equal(s.file, 'a.png');
+  photo.draw(s, { cat: multi, pose: 'sit', pick: 1, t: 0, since: 0 });
+  assert.equal(s.file, 'b.png');
+});
+
+test('preload makes one Image per still file and skips frames', () => {
+  const c = {
+    id: 'p', baseUrl: 'app://pet/assets/cats/p/', rev: '2',
+    photos: { poses: { a: { file: 'a.png', h: 100, facing: 0 }, b: { file: 'b.png', h: 100, facing: 0 }, w: { frames: ['w1.png', 'w2.png'], h: 100, facing: 0 } }, states: { sit: ['a', 'b'], walk: ['w'] } },
+  };
+  made.length = 0;
+  photo.preload(c);
+  assert.equal(made.length, 2);
+  assert.deepEqual(made.map(i => i.src).sort(), ['app://pet/assets/cats/p/a.png?r=2', 'app://pet/assets/cats/p/b.png?r=2']);
+  photo.clearCaches();
 });

@@ -7,7 +7,8 @@ import { normalizeSettings, SIZE } from './logic/settings.mjs';
 import * as pixel from './looks/pixel.mjs';
 import * as photo from './looks/photo.mjs';
 import { setStyle } from './looks/style.mjs';
-import { DEFAULT_PIXEL, pairKey } from './logic/catdef.mjs';
+import { DEFAULT_PIXEL } from './logic/catdef.mjs';
+import { findPairs } from './logic/pairing.mjs';
 import { TOY } from './logic/props.mjs';
 
 const MARGIN = 320;   // draw cats this far outside the display too (they straddle edges)
@@ -25,9 +26,11 @@ let origin = { x: 0, y: 0 };     // this display's top-left, in global DIPs
 let frame = null;
 const sprites = new Map();       // cat id -> sprite (each remembers the look that made it)
 const cats = new Map();          // cat id -> { id, name, pixel, photos, baseUrl, rev }
-let pairs = {};                  // pairKey -> { url, h, facing, rev? } combined cuddle photos
+let pairs = {};                  // pairKey -> { cuddles: [{ url, h, facing }], rev? } combined cuddle photos
 const broken = new Set();        // photo cats whose image failed to load: drawn as pixel
-const brokenPairs = new Set();
+const brokenPairs = new Set();   // pairs whose every cuddle picture failed to load
+const cuddlePicks = new Map();   // pairKey -> { bad: Set, shown } pictures that failed here, the one drawn
+let preloadDone = false;         // the cats' pictures are preloaded once per cats load
 const tags = new Map();          // cat id -> name tag element
 const floatEls = new Map();      // floaty key -> element
 const cuddleSprites = new Map(); // pairKey -> combined cuddle sprite
@@ -84,6 +87,37 @@ function dropSprites() {
   cuddleSprites.clear();
 }
 
+// Photo look only: start loading every still picture of every cat with photos.
+// Called when cats arrive and when the look changes; does the work once per cats load.
+function preloadPhotos() {
+  if (preloadDone || settings.look === 'pixel' || !cats.size) return;
+  preloadDone = true;
+  for (const c of cats.values()) if (c.photos) photo.preload(c);
+  for (const [key, info] of Object.entries(pairs)) if (info?.cuddles?.length) photo.preload(combinedFor(key, info));
+}
+
+// The pseudo-cat a pair's combined cuddle sprite draws: one pose per cuddle
+// picture (c0, c1, ...); the first picture's url is the base the others resolve against (they are absolute).
+function combinedFor(key, info) {
+  const poses = {}, names = [];
+  info.cuddles.forEach((cu, i) => { poses['c' + i] = { file: cu.url, h: cu.h, facing: cu.facing }; names.push('c' + i); });
+  return { id: key, baseUrl: info.cuddles[0].url, rev: info.rev, photos: { poses, states: { cuddle: names } } };
+}
+
+// Which cuddle picture a pair shows: the brain's choice (the same on every display),
+// stepping forward to the next picture that has not failed to load.
+function cuddleIndex(key, n) {
+  let st = cuddlePicks.get(key);
+  if (!st) { st = { bad: new Set(), shown: -1 }; cuddlePicks.set(key, st); }
+  const want = Number.isInteger(frame.pairPicks?.[key]) ? ((frame.pairPicks[key] % n) + n) % n : 0;
+  for (let k = 0; k < n; k++) {
+    const i = (want + k) % n;
+    if (!st.bad.has(i)) { st.shown = i; return i; }
+  }
+  st.shown = want;
+  return want;
+}
+
 function place(sprite, x, y, mirror) {
   let [ax, ay] = sprite.anchor();
   if (mirror) ax = sprite.width - ax;
@@ -93,32 +127,12 @@ function place(sprite, x, y, mirror) {
 
 const nearby = (x, y) => x > -MARGIN && y > -MARGIN && x < innerWidth + MARGIN && y < innerHeight + MARGIN;
 
-// Photo cats that have a combined cuddle photo and are cuddling (side by side
-// on the cushion, or in cuddle with each other as partners). Fills pairPool
-// with every such pair (a cat is in at most one) and returns how many. Keys
-// are built only for cats that are cuddling or on the cushion.
+// Photo cats that have a combined cuddle photo and are cuddling (who pairs is
+// decided by the shared findPairs). Fills pairPool and returns how many pairs.
 function cuddlePair() {
-  let n = 0;
-  if (!frame || settings.look === 'pixel') return n;
-  const list = frame.cats;
-  for (let i = 0; i < list.length; i++) {
-    const a = list[i];
-    if (a.state !== 'cuddle' && !a.onCushion) continue;
-    for (let j = i + 1; j < list.length; j++) {
-      const b = list[j];
-      if (b.state !== 'cuddle' && !b.onCushion) continue;
-      const together = (a.onCushion && b.onCushion && frame.cushion && !frame.placing &&
-        Math.abs(a.y-b.y) < 3 && Math.abs(a.x-b.x) < frame.cushion.width) ||
-        (a.state === 'cuddle' && b.state === 'cuddle' && a.partner === b.id && b.partner === a.id);
-      if (!together || !hasPhotos(a.id) || !hasPhotos(b.id) || inPair(a.id, n) || inPair(b.id, n)) continue;
-      const key = pairKey(a.id, b.id);
-      if (!pairs[key] || brokenPairs.has(key)) continue;
-      const e = pairPool[n] || (pairPool[n] = { a: null, b: null, key: '' });
-      e.a = a; e.b = b; e.key = key; n++;
-      break;
-    }
-  }
-  return n;
+  if (!frame || settings.look === 'pixel') return 0;
+  return findPairs(frame.cats, frame.cushion, frame.placing, pairPool,
+    (a, b, key) => hasPhotos(a.id) && hasPhotos(b.id) && !!pairs[key]?.cuddles?.length && !brokenPairs.has(key));
 }
 function inPair(id, n) {
   for (let k = 0; k < n; k++) if (pairPool[k].a.id === id || pairPool[k].b.id === id) return true;
@@ -147,7 +161,7 @@ function render() {
     const show = nearby(x, y) && !inPair(c.id, np);
     setStyle(s.el, 'display', show ? '' : 'none');
     if (!show) continue;
-    if (s.lookName === 'photo') photo.draw(s, { cat, pose: c.pose, t: c.t, since: c.since, facing: c.facing, photoFactor: sz.photo });
+    if (s.lookName === 'photo') photo.draw(s, { cat, pose: c.pose, pick: c.pick, t: c.t, since: c.since, facing: c.facing, photoFactor: sz.photo });
     else pixel.draw(s, {
       design: cat.pixel, pose: c.pose, face: c.face, t: c.t, scale: sz.scale, dpr,
       collarOverride: settings.cats[c.id]?.collar, twitch: c.twitch,
@@ -164,18 +178,24 @@ function render() {
     const { a, b, key } = pairPool[k], info = pairs[key];
     let cs = cuddleSprites.get(key);
     if (!cs) {
-      const combined = { id: key, baseUrl: info.url, rev: info.rev, photos: { poses: { cuddle: { file: info.url, h: info.h, facing: info.facing } }, states: { cuddle: 'cuddle' } } };
+      const combined = combinedFor(key, info), count = info.cuddles.length;
       cs = photo.createSprite(combined);
       cs.combined = combined;
       cs.onLoad = render;
-      cs.img.addEventListener('error', () => { brokenPairs.add(key); render(); });
+      cs.img.addEventListener('error', () => {
+        // This picture failed: never pick it again. The pair is drawn apart only when none is left.
+        const st = cuddlePicks.get(key);
+        if (st && st.shown >= 0) st.bad.add(st.shown);   // the picture actually drawn
+        if (!st || st.bad.size >= count) brokenPairs.add(key);
+        render();
+      });
       stage.appendChild(cs.el);
       cuddleSprites.set(key, cs);
     }
     cs.seen = renderNo;
     const x = (a.x + b.x) / 2 - origin.x, y = a.y - origin.y;
     setStyle(cs.el, 'display', nearby(x, y) ? '' : 'none');
-    photo.draw(cs, { cat: cs.combined, pose: 'cuddle', t: a.t, since: a.since, facing: 1, photoFactor: sz.photo });
+    photo.draw(cs, { cat: cs.combined, pose: 'cuddle', pick: cuddleIndex(key, info.cuddles.length), t: a.t, since: a.since, facing: 1, photoFactor: sz.photo });
     place(cs, x, y, false);
   }
   for (const cs of cuddleSprites.values()) if (cs.seen !== renderNo) setStyle(cs.el, 'display', 'none');
@@ -315,6 +335,7 @@ api.onOrigin(o => { origin = o; render(); });
 
 api.onSettings(raw => {
   settings = normalizeSettings(raw);     // sprites whose look no longer fits are replaced in render
+  preloadPhotos();
   render();
 });
 
@@ -323,9 +344,11 @@ api.onCats(({ cats: list, pairs: p }) => {
   cats.clear(); fallbacks.clear();
   for (const c of list || []) cats.set(c.id, c);
   pairs = p || {};
-  broken.clear(); brokenPairs.clear();
+  broken.clear(); brokenPairs.clear(); cuddlePicks.clear();
   dropSprites();
   photo.clearCaches();   // a redone picture has a new URL; the old ones' masks are of no use
+  preloadDone = false;
+  preloadPhotos();
   for (const t of tags.values()) t.remove();
   tags.clear();
   hovered = null;

@@ -3,7 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { RESERVED_IDS, slugify, normalizeCat, isSafeRelPath } from '../renderer/logic/catdef.mjs';
+import { RESERVED_IDS, slugify, normalizeCat, normalizePairs } from '../renderer/logic/catdef.mjs';
 
 const isDir = p => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 const isFile = p => { try { return fs.statSync(p).isFile(); } catch { return false; } };
@@ -23,7 +23,7 @@ function writeAtomic(file, text) {
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-// Drop poses (and the states pointing at them) whose files are not on disk.
+// Drop poses (and their entries in the states' lists) whose files are not on disk.
 function dropMissingPoses(cat, folder, errors) {
   if (!cat.photos) return;
   const poses = Object.create(null);
@@ -35,7 +35,10 @@ function dropMissingPoses(cat, folder, errors) {
   }
   if (Object.keys(poses).length === 0) { cat.photos = null; return; }
   const states = Object.create(null);
-  for (const [s, pose] of Object.entries(cat.photos.states)) if (poses[pose]) states[s] = pose;
+  for (const [s, list] of Object.entries(cat.photos.states)) {
+    const kept = list.filter(n => poses[n]);
+    if (kept.length) states[s] = kept;
+  }
   cat.photos = { poses, states };
 }
 
@@ -68,14 +71,11 @@ function loadPairs(root, problems) {
   let raw;
   try { raw = readJson(file); } catch (e) { problem(`cannot read pairs.json: ${e.message}`); return out; }
   if (!isObj(raw)) { problem('pairs.json must hold a JSON object'); return out; }
-  for (const [key, entry] of Object.entries(raw)) {
-    const cuddle = isObj(entry) ? entry.cuddle : null;
-    if (!isObj(cuddle) || !isSafeRelPath(cuddle.file) || !(Number.isFinite(cuddle.h) && cuddle.h > 0)) {
-      problem(`pair ${key}: needs a cuddle with a safe file path and a height above 0`);
-      continue;
-    }
-    out[key] = { url: root.urlBase + cuddle.file, h: cuddle.h, facing: [-1, 0, 1].includes(cuddle.facing) ? cuddle.facing : 0 };
-    const rev = revision(root.dir, [cuddle.file]);
+  const r = normalizePairs(raw);
+  for (const msg of r.errors) problem(msg);
+  for (const [key, pair] of Object.entries(r.pairs)) {
+    out[key] = { cuddles: pair.cuddles.map(c => ({ url: root.urlBase + c.file, h: c.h, facing: c.facing })) };
+    const rev = revision(root.dir, pair.cuddles.map(c => c.file));
     if (rev) out[key].rev = rev;
   }
   return out;
@@ -111,9 +111,13 @@ export function loadCats(roots) {
   return { cats, problems, pairs };
 }
 
-function serialize(cat) {
+// A one-pose state is written as a plain string, as cat.json has always had it.
+export function serialize(cat) {
   const out = { schemaVersion: 1, id: cat.id, name: cat.name, pixel: cat.pixel, traits: cat.traits };
-  if (cat.photos) out.photos = cat.photos;
+  if (cat.photos) {
+    const states = Object.fromEntries(Object.entries(cat.photos.states).map(([s, l]) => [s, l.length === 1 ? l[0] : l]));
+    out.photos = { ...cat.photos, states };
+  }
   return JSON.stringify(out, null, 2) + '\n';
 }
 
