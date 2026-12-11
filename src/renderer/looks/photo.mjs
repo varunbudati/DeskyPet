@@ -41,7 +41,8 @@ export function createSprite(cat) {
     get width() { return this.w; },
     get height() { return this.h; },
     anchor() {
-      if (this.pose === 'climb') return [this.facing === 1 ? this.w : 0, this.h];
+      // place() mirrors the anchor of a flipped sprite, so a flipped climber hands it over pre-mirrored: she stays on the wall side.
+      if (this.pose === 'climb') { const ax = this.facing === 1 ? this.w : 0; return [this.mirror ? this.w - ax : ax, this.h]; }
       if (this.pose === 'held') return [this.w / 2, this.h * 0.12];
       return [this.w / 2, this.h];
     },
@@ -99,7 +100,7 @@ export function draw(sprite, { cat, pose, t, facing = 1, photoFactor = 1, since 
   }
   sprite.pose = pose;
   sprite.facing = facing;
-  sprite.mirror = pose !== 'climb' && p.facing !== 0 && p.facing !== facing;
+  sprite.mirror = p.facing !== 0 && p.facing !== facing;
   const h = Math.round(p.h * photoFactor);
   const ratio = sprite.img.naturalWidth ? sprite.img.naturalWidth / sprite.img.naturalHeight : 1;
   sprite.ratio = ratio;

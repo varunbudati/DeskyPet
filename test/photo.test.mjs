@@ -30,6 +30,14 @@ test('each state maps to the photo named in cat.json', () => {
   assert.equal(resolvePose(cat('ciggy').photos, 'sleep').name, 'bellyup');
   assert.equal(resolvePose(cat('molly').photos, 'sit').name, 'situp');
   assert.equal(resolvePose(cat('molly').photos, 'sleep').name, 'curl');
+  assert.equal(resolvePose(cat('molly').photos, 'stand').name, 'situp');
+  assert.equal(resolvePose(cat('molly').photos, 'held').name, 'situp');
+  const reach = resolvePose(cat('molly').photos, 'climb');
+  assert.equal(reach.name, 'reach');
+  assert.ok(reach.frames.length >= 40 && reach.fps >= 6, 'the climb is a filmed loop');
+  assert.equal(resolvePose(cat('ciggy').photos, 'pet').name, 'lying');
+  assert.equal(resolvePose(cat('ciggy').photos, 'jump').name, 'loaf');
+  assert.equal(resolvePose(cat('ciggy').photos, 'fall').name, 'loaf');
 });
 
 test('loaf is a loop for both starters', () => {

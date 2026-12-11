@@ -96,6 +96,11 @@
           "photos/rug/02.png",
           "photos/rug/01.png"
         ]
+      },
+      "lying": {
+        "file": "photos/lying.png",
+        "h": 72,
+        "facing": 1
       }
     },
     "states": {
@@ -105,7 +110,7 @@
       "bellyroll": "roll",
       "stand": "sit",
       "sit": "sit",
-      "pet": "sit",
+      "pet": "lying",
       "loaf": "rug",
       "sleep": "bellyup",
       "jump": "loaf",

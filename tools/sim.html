@@ -174,6 +174,37 @@
         }, 700);
       }, 500);
     },
+    // Either look. A climbing cat's picture must sit outside the window she climbs: left of it on the left wall, right of it on the right wall.
+    'climb-walls'() {
+      freeze('climb-walls', () => {
+        const m = brain.cats.get('molly'), w = fake[0], y = w.top + 220, out = {};
+        const hold = side => {
+          Object.assign(m, { state: 'climb', dur: 9999, t0: performance.now() / 1000, x: side === 'left' ? w.left : w.right, y, facing: side === 'left' ? 1 : -1,
+            surface: { type: 'air' }, data: { id: w.id, side, offset: 100 } });
+        };
+        // How far the cat's opaque pixels reach into the window (0 when she is wholly outside it).
+        const check = side => {
+          const sp = globalThis.__petOverlay.sprites.get('molly');
+          let inside = 0, seen = 0;
+          for (let ly = 0; ly < sp.height; ly += 3) for (let lx = 0; lx < sp.width; lx += 2) {
+            if (!sp.hitTest(sp.flip ? sp.width - lx : lx, ly)) continue;
+            seen++;
+            const x = sp.left + lx;
+            inside = Math.max(inside, side === 'left' ? x - w.left : w.right - x);
+          }
+          out[side] = seen > 20 && inside <= 12;
+          out[side + 'Box'] = `${seen} opaque samples, ${Math.round(inside)} px inside the window`;
+        };
+        let side = 'left';
+        const timer = setInterval(() => hold(side), 30);
+        setTimeout(() => check('left'), 500);
+        setTimeout(() => { side = 'right'; }, 600);
+        setTimeout(() => {
+          check('right'); clearInterval(timer);
+          report('climb-walls', out.left && out.right, `left=${out.left} (${out.leftBox}) right=${out.right} (${out.rightBox})`);
+        }, 1100);
+      });
+    },
     // Needs ?look=photo. Holds Molly in a state and records which frame is on screen.
     'photo-loop'() {
       const hold = (state, id = 'molly') => { const c = brain.cats.get(id); Object.assign(c, { state, dur: 600, t0: performance.now() / 1000, data: {} }); };
