@@ -210,7 +210,7 @@ const CHECKS = {
     await wait(30);
     expect($('.pixel-box .note') === note, 'the page was rebuilt for new photos');
     expect(note.textContent === 'Used in the Pixel look, which is on now.', `pixel look: "${note.textContent}"`);
-    expect($('#photo-h').textContent === 'PHOTO VERSION · 12 poses', `photo box: "${$('#photo-h').textContent}"`);
+    expect($('#photo-h').textContent === 'PHOTO VERSION · 13 poses', `photo box: "${$('#photo-h').textContent}"`);
     stub().tray({ look: 'photo' });
     await wait(30);
     expect(note.textContent === 'Used in the Pixel look. The Photo look is on now, so the desktop shows the photos.', `photo look: "${note.textContent}"`);
