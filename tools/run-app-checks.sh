@@ -9,7 +9,7 @@ CHROME="${CHROME:-/c/Program Files/Google/Chrome/Application/chrome.exe}"
 
 # name and the extra query it needs
 ALL=("names" "seventh &full" "add-refused" "double-add" "add-refresh-fails" "confirm-survives" "cat-in-place"
-     "caption-look" "add-gone" "add-fits" "settings-race" "settings-error" "updates" "startup-retry")
+     "caption-look" "add-gone" "add-fits" "settings-3d" "settings-steer" "settings-fps3d" "settings-race" "settings-error" "updates" "startup-retry")
 specs=()
 if (( $# )); then
   for want in "$@"; do
@@ -24,7 +24,7 @@ fi
 
 SERVER_PID=""
 if ! curl -s -o /dev/null http://127.0.0.1:$PORT/; then
-  python -m http.server $PORT >/dev/null 2>&1 &
+  python -m http.server $PORT --bind 127.0.0.1 >/dev/null 2>&1 &
   SERVER_PID=$!
   for _ in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null http://127.0.0.1:$PORT/ && break; sleep 0.5; done
 fi

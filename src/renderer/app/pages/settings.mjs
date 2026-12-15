@@ -1,6 +1,7 @@
 // The Settings page: look, size, activity, screens and the on/off options.
 // Every change is saved at once; changes made elsewhere (the tray) show up here.
 import { h, segmented, toggle } from '../ui.mjs';
+import { FPS3D } from '../../logic/settings.mjs';
 
 // The setting keeps its old name everywhere; only Windows calls it Start with Windows.
 const loginLabel = platform => (platform && platform !== 'win32' ? 'Start at login' : 'Start with Windows');
@@ -15,7 +16,7 @@ const switchList = platform => [
 export function lookControls(app, prefix = '', short = false) {
   const set = patch => app.setSettings(patch);
   const named = (id, label) => (short ? { label } : { labelledBy: id });
-  const look = segmented(`${prefix}look`, [['pixel', short ? 'PIXEL' : 'PIXEL ART', 'Pixel art'], ['photo', short ? 'PHOTO' : 'REAL PHOTOS', 'Real photos']],
+  const look = segmented(`${prefix}look`, [['pixel', short ? 'PIXEL' : 'PIXEL ART', 'Pixel art'], ['photo', short ? 'PHOTO' : 'REAL PHOTOS', 'Real photos'], ['3d', '3D', '3D']],
     v => set({ look: v }), named('look-h', 'Look'));
   const size = segmented(`${prefix}size`, [['S', 'S', 'Small'], ['M', 'M', 'Medium'], ['L', 'L', 'Large']],
     v => set({ size: v }), named('size-h', 'Size'));
@@ -118,6 +119,9 @@ export function mount(root, app) {
   const { state } = app;
   const set = patch => app.setSettings(patch);
   const looks = lookControls(app);
+  const smooth = segmented('fps3d', FPS3D.map(n => [n, `${n} fps`, `${n} frames a second`]), v => set({ fps3d: Number(v) }), { labelledBy: 'fps3d-h' });
+  const smoothField = h('div', { class: 'field' }, h('h2', { class: 'lbl', id: 'fps3d-h', text: '3D SMOOTHNESS' }), smooth.el,
+    h('p', { class: 'note', text: 'Higher is smoother and uses a little more of your computer.' }));
   const screens = segmented('display', [], v => set({ display: v === '' ? null : Number(v) }), { labelledBy: 'screens-h', cls: 'list' });
   const fillScreens = () => screens.fill([
     ['', 'All screens: roam freely'],
@@ -134,18 +138,23 @@ export function mount(root, app) {
   root.append(h('section', { class: 'page settings-page' },
     h('div', { class: 'settings-grid' },
       h('div', { class: 'box' },
-        field('look-h', 'LOOK', looks.look.el, h('p', { class: 'note', text: 'A cat without photos stays in pixel art.' })),
+        field('look-h', 'LOOK', looks.look.el, h('p', { class: 'note', text: 'In the Photo look, a cat without photos stays in pixel art.' })),
+        smoothField,
         field('size-h', 'SIZE', looks.size.el),
         field('activity-h', 'ACTIVITY', looks.activity.el)),
       h('div', { class: 'box' },
         h('h2', { class: 'lbl', text: 'BEHAVIOUR' }), ...switches.map(s => s.el)),
       h('div', { class: 'box wide' },
         field('screens-h', 'SCREENS', screens.el, h('p', { class: 'note', text: 'With every screen on, cats walk from one to the next.' }))),
+      h('div', { class: 'box wide' },
+        field('steer-h', 'STEERING', h('p', { class: 'note', text: `Steer a cat like a game: ${window.petApp?.platform === 'darwin' ? '⌘⌥K' : 'Ctrl+Alt+K'}, or from the tray.` }))),
       upd.box)));
 
   function refresh() {
     const s = state.settings;
     looks.refresh(s);
+    smooth.set(s.fps3d ?? 30);
+    smoothField.hidden = s.look !== '3d';
     // A saved screen that isn't plugged in counts as all screens (main does the same).
     screens.set(state.displays.some(d => d.id === s.display) ? s.display : '');
     for (const { key, sw } of switches) sw.checked = !!s[key];

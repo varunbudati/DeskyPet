@@ -100,3 +100,10 @@ test('compositing() sees a compositor start and stop', { skip }, async () => {
   cm.kill();
   await until('compositor gone', () => t.compositing() === false);
 });
+
+test('keysDown() follows a held key', { skip }, async () => {
+  assert.ok(!t.keysDown().has('shift'));
+  xdo('keydown', 'Shift_L');
+  try { await until('shift down', () => t.keysDown().has('shift'), 2000); } finally { xdo('keyup', 'Shift_L'); }
+  await until('shift up', () => !t.keysDown().has('shift'), 2000);
+});

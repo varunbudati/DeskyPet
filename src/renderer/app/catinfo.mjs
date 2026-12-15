@@ -79,12 +79,13 @@ export function catSummary(cat, collar) {
 }
 
 // The note under a user cat's pixel version: when the desktop uses it, for
-// the look that is on now (a cat without photos is pixel art in both looks).
+// the look that is on now (the Pixel and 3D looks always use it; the Photo
+// look does once the cat has photos).
 export function pixelNote(hasPhotos, look) {
-  if (!hasPhotos) return 'Used in both looks until the cat has photos.';
-  return look === 'photo'
-    ? 'Used in the Pixel look. The Photo look is on now, so the desktop shows the photos.'
-    : 'Used in the Pixel look, which is on now.';
+  if (!hasPhotos) return 'Used in the Pixel and 3D looks, and in the Photo look until the cat has photos.';
+  const used = 'Used in the Pixel and 3D looks.';
+  if (look === 'photo') return `${used} The Photo look is on now, so the desktop shows the photos.`;
+  return `${used} The ${look === '3d' ? '3D' : 'Pixel'} look is on now.`;
 }
 
 // The brain states the photo look draws, in the order the cat page shows them.

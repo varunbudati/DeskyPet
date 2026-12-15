@@ -3,7 +3,8 @@
 // default, so a missing, corrupt or old settings.json can never break startup.
 import { slugify, MAX_SHOWN } from './catdef.mjs';
 
-export const LOOKS = ['pixel', 'photo'];
+export const LOOKS = ['pixel', 'photo', '3d'];
+export const FPS3D = [12, 20, 30, 60];   // frames a second while a 3D cat moves
 export const SIZES = ['S', 'M', 'L'];
 export const ACTIVITIES = ['calm', 'normal', 'playful'];
 
@@ -18,6 +19,7 @@ export const DEFAULTS = Object.freeze({
   display: null,
   size: 'M',
   activity: 'normal',
+  fps3d: 30,
   cursorPlay: true,
   startWithWindows: false,
   paused: false,
@@ -66,6 +68,7 @@ export function normalizeSettings(raw) {
     display: Number.isFinite(r.display) ? r.display : null,
     size: pick(r.size, SIZES, DEFAULTS.size),
     activity: pick(r.activity, ACTIVITIES, DEFAULTS.activity),
+    fps3d: pick(r.fps3d, FPS3D, DEFAULTS.fps3d),
     cursorPlay: bool(r.cursorPlay, DEFAULTS.cursorPlay),
     startWithWindows: bool(r.startWithWindows, DEFAULTS.startWithWindows),
     paused: bool(r.paused, DEFAULTS.paused),

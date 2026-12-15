@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULTS, SIZE, normalizeSettings, isShown, hideNewPastMax } from '../src/renderer/logic/settings.mjs';
+import { DEFAULTS, FPS3D, SIZE, normalizeSettings, isShown, hideNewPastMax } from '../src/renderer/logic/settings.mjs';
 
 test('missing settings load as the defaults', () => {
   assert.deepEqual(normalizeSettings(undefined), DEFAULTS);
@@ -17,6 +17,11 @@ test('valid values are kept and invalid enum values fall back', () => {
   assert.equal(s.look, 'photo');
   assert.equal(s.size, 'M');
   assert.equal(s.activity, 'playful');
+});
+
+test('the 3d look is accepted; an unknown look falls back to pixel', () => {
+  assert.equal(normalizeSettings({ look: '3d' }).look, '3d');
+  assert.equal(normalizeSettings({ look: 'hologram' }).look, 'pixel');
 });
 
 test('an invalid collar colour is dropped, a valid one kept lower-cased', () => {
@@ -42,7 +47,7 @@ test('an old v0.1 settings object round-trips unchanged', () => {
     look: 'photo', display: 2779098405, size: 'L', activity: 'calm', cursorPlay: false, startWithWindows: true, paused: false,
     cats: { molly: { shown: true, collar: '#7c3fa9' }, ciggy: { shown: false, collar: '#cc2a30' } },
   };
-  assert.deepEqual(normalizeSettings(old), old);
+  assert.deepEqual(normalizeSettings(old), { ...old, fps3d: 30 });
 });
 
 test('isShown defaults to true', () => {
@@ -96,4 +101,12 @@ test('hideNewPastMax: nothing known yet (app start) keeps the first six shown, a
   const all = ids('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i');
   assert.deepEqual(hideNewPastMax(s, all, []), { cats: { h: { shown: false }, i: { shown: false } } });
   assert.equal(hideNewPastMax(s, ids('a', 'b'), []), null);
+});
+
+test('fps3d: default 30, 12/20/30/60 kept, anything else becomes 30', () => {
+  assert.deepEqual(FPS3D, [12, 20, 30, 60]);
+  assert.equal(DEFAULTS.fps3d, 30);
+  assert.equal(normalizeSettings({ look: '3d' }).fps3d, 30);
+  for (const n of FPS3D) assert.equal(normalizeSettings({ fps3d: n }).fps3d, n);
+  for (const bad of [25, '60', null, 0, -12, NaN]) assert.equal(normalizeSettings({ fps3d: bad }).fps3d, 30);
 });

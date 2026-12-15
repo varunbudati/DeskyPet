@@ -14,22 +14,41 @@
   .fakewin .bar { height: 28px; background: #e8ebf1; border-radius: 8px 8px 0 0; padding: 5px 12px; cursor: move; }
   #log { position: fixed; right: 8px; top: 8px; font: 11px monospace; background: rgba(0,0,0,.6); color: #fff; padding: 4px 8px; border-radius: 4px; z-index: 99; }
   #stage { z-index: 5; }
+  #legend { position: fixed; left: 8px; bottom: 8px; z-index: 99; font: 12px "Segoe UI", system-ui, sans-serif; color: #fff; background: rgba(20,20,24,.75);
+            padding: 6px 10px; border-radius: 6px; line-height: 1.5; pointer-events: none; }
+  #legend b { display: inline-block; min-width: 1.6em; text-align: center; background: rgba(255,255,255,.18); border-radius: 3px; padding: 0 4px; font: 600 11px monospace; }
+  #legend small { color: #c9d0da; }
 </style>
 </head>
 <body>
-<!-- Serve the repo root over http (python -m http.server 8765) and open /tools/sim.html.
+<!-- Serve the repo root over http (python -m http.server 8765 --bind 127.0.0.1) and open /tools/sim.html.
      ?look=photo&size=L&activity=playful pick settings; drag the fake windows by their title bars.
-     ?scenario=hover-hold|lost-mouseup|roam runs a scripted check (see tools/run-scenarios.sh). -->
+     ?scenario=hover-hold|lost-mouseup|roam runs a scripted check (see tools/run-scenarios.sh).
+     ?steer=molly (or ciggy) steers that cat with the keys listed on the page; click the page first if the keys do nothing. -->
 <div id="log">click-through: on</div>
 <pre id="hist" style="display:none"></pre>
 <pre id="result" style="display:none"></pre>
 <div id="stage"></div>
+<div id="legend" hidden></div>
 <script type="module">
   import { createBrain } from '../src/renderer/logic/brain.mjs';
   import { normalizeCat, normalizePairs, pairKey } from '../src/renderer/logic/catdef.mjs';
   import { resolvePose, poseList } from '../src/renderer/logic/metrics.mjs';
   import { SIZE } from '../src/renderer/logic/settings.mjs';
   const q = new URLSearchParams(location.search);
+  // Sim-only switches for the 3D look's fallback (the app never sets either):
+  // ?nowebgl=1 makes every canvas refuse a WebGL context, as on a machine without WebGL;
+  // ?model=missing points the overlay at a glb that 404s (it reads globalThis.__petModelUrl once, when it loads the model).
+  if (q.get('nowebgl')) {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+      return ['webgl', 'webgl2', 'experimental-webgl'].includes(type) ? null : getContext.call(this, type, ...rest);
+    };
+  }
+  if (q.get('model') === 'missing') globalThis.__petModelUrl = new URL('../assets/model/missing.glb', location.href).href;
+  const problems = [];   // uncaught errors and rejections, for 3d-fallback
+  addEventListener('error', e => problems.push(e.message));
+  addEventListener('unhandledrejection', e => problems.push(String(e.reason)));
   const W = innerWidth, H = innerHeight;
   const AW = Math.round(W * 0.45), AH = Math.round(H * 0.78);
   const displays = [
@@ -81,13 +100,57 @@
     const base = pairs[pairKey('ciggy', 'molly')];
     if (base) pairs[pairKey('ciggy2', 'molly2')] = { ...base };
   }
-  const brain = createBrain({ cats });
+  // ?cats=6 (tools/measure-cpu.mjs): clone the three cats under other ids for a CPU measurement.
+  if (q.get('cats') === '6') for (const id of ['molly', 'ciggy', 'pumpkin']) {
+    const o = cats.find(c => c.id === id);
+    cats.push({ ...o, id: id + '2', name: o.name + ' 2' });
+  }
+  let clockSkew = 0;   // the steer scenario jumps the brain's clock ahead to see the 60 s idle release without waiting
+  const brain = createBrain({ cats, now: () => performance.now() / 1000 + clockSkew });
   brain.setPairs(Object.fromEntries(Object.entries(pairs).map(([k, p]) => [k, p.cuddles.length])));
-  const settings = { look: q.get('look') || 'pixel', size: q.get('size') || 'M', activity: q.get('activity') || 'playful' };
+  const settings = { look: q.get('look') || 'pixel', size: q.get('size') || 'M', activity: q.get('activity') || 'playful', fps3d: +(q.get('fps3d') || 30) };
   brain.setSettings(settings);
   const sendWorld = () => brain.setWorld({ windows: fake.map(({ id, left, top, right, bottom }) => ({ id, left, top, right, bottom })), displays });
   sendWorld(); setInterval(sendWorld, 125);
   addEventListener('mousemove', e => brain.setCursor(e.clientX, e.clientY));
+
+  // ---- steering: the page's own keys stand in for the app's global ones ----
+  // ?steer=molly|ciggy|pumpkin starts steering at once; K steers that cat again after Esc.
+  const steerId = cats.some(c => c.id === q.get('steer')) ? q.get('steer') : null;
+  const STEER_KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Shift: 'shift', ' ': 'space', s: 's', l: 'l', z: 'z', Escape: 'esc' };
+  const keyOf = e => STEER_KEYS[e.key] ?? STEER_KEYS[e.key.toLowerCase?.()];
+  const legend = document.getElementById('legend');
+  const showLegend = () => {
+    const on = brain.steering;
+    legend.hidden = !steerId && !on;
+    legend.innerHTML = on
+      ? `Steering ${on}. Click the page first if the keys do nothing.<br><b>&larr;</b><b>&rarr;</b> walk (<b>Shift</b> runs) &nbsp; <b>&uarr;</b> jump or climb &nbsp; <b>&darr;</b> hop down &nbsp; <b>Space</b> pounce<br><b>S</b> sit &nbsp; <b>L</b> loaf &nbsp; <b>Z</b> sleep &nbsp; <b>Esc</b> stop &nbsp; <small>or just move the mouse</small>`
+      : `Not steering. <b>K</b> steers ${steerId} again.`;
+  };
+  const held = new Set();
+  const sendKeys = pressed => { brain.steerInput({ down: [...held], pressed }); };
+  addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!brain.steering) {
+      if (steerId && (e.key === 'k' || e.key === 'K')) { held.clear(); brain.steer(steerId); showLegend(); }
+      return;
+    }
+    const k = keyOf(e);
+    if (!k) return;
+    e.preventDefault();                    // arrows and Space must not scroll the page
+    if (k === 'esc') { held.clear(); sendKeys(['esc']); showLegend(); return; }
+    const fresh = !held.has(k);            // auto-repeat of a held key is not a new press
+    held.add(k);
+    sendKeys(fresh && !['left', 'right', 'shift'].includes(k) ? [k] : []);
+  });
+  addEventListener('keyup', e => {
+    const k = keyOf(e);
+    if (!k || !held.delete(k)) return;
+    if (brain.steering) { e.preventDefault(); sendKeys([]); }
+  });
+  addEventListener('blur', () => { held.clear(); if (brain.steering) sendKeys([]); });   // a key let go in another window
+  setInterval(showLegend, 500);          // the brain ends steering by itself after 60 s without input
+  if (steerId) { brain.steer(steerId); showLegend(); focus(); }
 
   // Stand-in for the preload bridge: the overlay talks straight to the in-page brain.
   let onFrame = () => {}, cursorCb = () => {};
@@ -188,7 +251,7 @@
         const check = side => {
           const sp = globalThis.__petOverlay.sprites.get('molly');
           let inside = 0, seen = 0;
-          for (let ly = 0; ly < sp.height; ly += 3) for (let lx = 0; lx < sp.width; lx += 2) {
+          for (let ly = 0; ly < (sp.cssHeight || sp.height); ly += 3) for (let lx = 0; lx < sp.width; lx += 2) {
             if (!sp.hitTest(sp.flip ? sp.width - lx : lx, ly)) continue;
             seen++;
             const x = sp.left + lx;
@@ -400,6 +463,174 @@
       }
       report('photo-picks', fails.length === 0, fails.length ? `checked=${checked} failures=${fails.length}: ${fails.slice(0, 5).join('; ')}` : `checked=${checked}`);
     },
+    // Needs ?look=3d. Every state, both cats: the lowest opaque row sits on the anchor line (within 2 logical px).
+    // held and climb hang off the wall or the cursor, so they have their own checks (3d-held, climb-walls).
+    async '3d-feet'() {
+      const STATES = ['sit', 'stand', 'loaf', 'sleep', 'pet', 'stretch', 'bat', 'walk', 'jump', 'fall', 'sniff', 'bellyroll', 'cuddle'];
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const o = globalThis.__petOverlay, tol = 2 * SIZE[settings.size].scale;
+      const fails = [];
+      let checked = 0;
+      await new Promise(r => freeze('3d-feet', r));
+      for (const id of ['molly', 'ciggy']) {
+        const bc = brain.cats.get(id), other = brain.cats.get(id === 'molly' ? 'ciggy' : 'molly'), base = { x: bc.x, y: bc.y, surface: bc.surface };
+        for (const state of STATES) {
+          const force = () => {
+            const x = base.x, y = base.y, air = { type: 'air' };
+            const extra = {
+              jump: { surface: air, data: { x0: x, y0: y, tx: x, ty: y, arc: 0, surface: { type: 'floor' }, offset: null } },
+              fall: { surface: air, y: y - 200, data: { vy: 0 } },
+              walk: { data: { target: x + 600, next: undefined } },
+              cuddle: { data: { partner: other.id } },
+            }[state] || { data: {} };
+            Object.assign(bc, { x, y, surface: base.surface, facing: 1, state, pick: 0, dur: 600, t0: performance.now() / 1000 }, extra);
+            if (state === 'cuddle') Object.assign(other, { x: x + 30, y, surface: base.surface, facing: -1, state, pick: 0, dur: 600, t0: performance.now() / 1000, data: { partner: id } });
+          };
+          let sp = null, fc = null;
+          for (let tries = 0; tries < 60; tries++) {
+            force();
+            await sleep(12);
+            fc = o.frame?.cats.find(c => c.id === id);
+            sp = o.sprites.get(id);
+            if (fc && fc.state === state && sp?.lookName === '3d' && sp.pose === fc.pose) break;
+            sp = null;
+          }
+          checked++;
+          if (!sp) { fails.push(`${id}/${state}: not drawn as 3D`); continue; }
+          let low = -1;
+          if (state !== 'fall') await sleep(450);            // the clip's cross-fade settles (a fall keeps moving: its first frames count)
+          if (['walk', 'jump', 'fall'].includes(state)) { force(); await sleep(60); }   // these leave their state by themselves
+          fc = o.frame.cats.find(c => c.id === id); sp = o.sprites.get(id);
+          const dh = sp.cssHeight;
+          for (let ly = dh - 1; ly >= 0 && low < 0; ly -= 0.5) {
+            for (let lx = 0; lx < sp.width; lx += 1) if (sp.hitTest(lx, ly)) { low = ly; break; }
+          }
+          const feet = sp.top + low, line = fc.y;
+          if (state === 'fall' ? low < 0 : (low < 0 || Math.abs(feet - line) > tol)) fails.push(`${id}/${state}: feet at ${Math.round(feet)} vs anchor line ${Math.round(line)} (tolerance ${tol})`);
+        }
+      }
+      report('3d-feet', fails.length === 0, fails.length ? `checked=${checked} failures=${fails.length}: ${fails.slice(0, 40).join('; ')}` : `checked=${checked} states, tolerance ${tol} px`);
+    },
+    // Needs ?look=3d. A held cat hangs from the cursor: the top-centre of her opaque shape is within 3 logical px of it.
+    async '3d-held'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const o = globalThis.__petOverlay, tol = 3 * SIZE[settings.size].scale;
+      const out = [];
+      let ok = true;
+      await new Promise(r => freeze('3d-held', r));
+      for (const id of ['molly', 'ciggy']) {
+        const cx = 700, cy = 300;
+        brain.input({ type: 'grab', id });
+        for (let i = 0; i < 25; i++) { brain.setCursor(cx, cy); await sleep(40); }
+        const sp = o.sprites.get(id);
+        let top = -1;
+        for (let ly = 0; ly < sp.cssHeight && top < 0; ly += 0.5) for (let lx = 0; lx < sp.width; lx++) if (sp.hitTest(lx, ly)) { top = ly; break; }
+        let sx = 0, n = 0;                                    // centre of the opaque pixels in the topmost 3 logical px
+        for (let ly = top; ly < top + tol && top >= 0; ly += 0.5) for (let lx = 0; lx < sp.width; lx++) if (sp.hitTest(lx, ly)) { sx += lx; n++; }
+        const px = sp.left + (n ? sx / n : -999), py = sp.top + top;
+        const good = o.frame.cats.find(c => c.id === id)?.state === 'held' && sp.lookName === '3d' && top >= 0 && Math.abs(px - cx) <= tol && Math.abs(py - cy) <= tol;
+        out.push(`${id} top=(${Math.round(px)},${Math.round(py)}) cursor=(${cx},${cy})`);
+        ok = ok && good;
+        brain.input({ type: 'release', id });
+        await sleep(200);
+      }
+      report('3d-held', ok, `${out.join('; ')} tolerance ${tol} px`);
+    },
+    // Needs ?look=3d. Climbing and held cats are drawn at full size, like a standing one: the same model scale (so the same
+    // on-screen size), and taller than a standing cat's 34 logical px (a cat shrunk to 0.82 / 0.88 would be under 44 / 42).
+    async '3d-size'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const o = globalThis.__petOverlay, sc = SIZE[settings.size].scale;
+      const heightOf = sp => {                              // opaque height, in logical px
+        let top = -1, bot = -1;
+        for (let ly = 0; ly < sp.cssHeight; ly += 0.5) for (let lx = 0; lx < sp.width; lx++) if (sp.hitTest(lx, ly)) { if (top < 0) top = ly; bot = ly; break; }
+        return top < 0 ? 0 : (bot - top) / sc;
+      };
+      const m = brain.cats.get('molly'), w = fake[0];
+      await new Promise(r => freeze('3d-size', r));
+      const stand = () => Object.assign(m, { state: 'stand', pick: 0, dur: 9999, t0: performance.now() / 1000 - 5, data: {} });
+      stand(); await sleep(500);
+      const sp = o.sprites.get('molly');
+      const hStand = heightOf(sp), kStand = sp.inst.root.scale.x;
+      const timer = setInterval(() => Object.assign(m, { state: 'climb', pick: 0, dur: 9999, t0: performance.now() / 1000, x: w.left, y: w.top + 220, facing: 1, surface: { type: 'air' }, data: { id: w.id, side: 'left', offset: 100 } }), 30);
+      await sleep(600);
+      const hClimb = heightOf(sp), kClimb = sp.inst.root.scale.x;
+      clearInterval(timer);
+      brain.input({ type: 'grab', id: 'molly' });
+      for (let i = 0; i < 25; i++) { brain.setCursor(700, 300); await sleep(40); }
+      const hHeld = heightOf(sp), kHeld = sp.inst.root.scale.x;
+      brain.input({ type: 'release', id: 'molly' });
+      const near = (a, b) => Math.abs(a - b) <= 0.03 * b;
+      const ok = sp.lookName === '3d' && hStand > 30 && near(kClimb, kStand) && near(kHeld, kStand) && hClimb > 48 && hHeld > 44;
+      report('3d-size', ok, `stand ${hStand.toFixed(1)} px (scale ${kStand}), climb ${hClimb.toFixed(1)} px (scale ${kClimb}), held ${hHeld.toFixed(1)} px (scale ${kHeld})`);
+    },
+    // Needs ?look=3d. The GPU context is lost and given back: every cat is a pixel canvas meanwhile, and 3D resumes afterwards.
+    async '3d-context'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const o = globalThis.__petOverlay, m = await import('../src/renderer/looks/model.mjs');
+      await sleep(500);
+      const looks = () => [...brain.cats.keys()].map(id => o.sprites.get(id)?.lookName).join(',');
+      const before = looks();
+      const lost = m.loseContext(true);
+      await sleep(20);
+      const during = looks(), stateDuring = o.model3d;
+      let after = '';
+      for (let i = 0; i < 40 && o.model3d !== 'ready'; i++) await sleep(50);
+      await sleep(300);
+      after = looks();
+      const painted = [...brain.cats.keys()].every(id => { const sp = o.sprites.get(id); return sp?.lookName === '3d' && sp.inst; });
+      const ok = lost && !before.includes('pixel') && !during.includes('3d') && stateDuring === 'failed' && o.model3d === 'ready' && !after.includes('pixel') && painted && !problems.length;
+      report('3d-context', ok, `lost=${lost} before=${before} during=${during} (${stateDuring}) after=${after} (${o.model3d}) problems=${problems.length ? problems.join('|') : 'none'}`);
+    },
+    // Needs ?look=3d with &nowebgl=1 or &model=missing. 3D can't run: every cat is a visible pixel canvas, nothing throws, the setting stays 3d.
+    async '3d-fallback'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const o = globalThis.__petOverlay;
+      for (let i = 0; i < 100 && ['idle', 'loading'].includes(o.model3d); i++) await sleep(100);
+      await sleep(600);
+      const bad = [];
+      for (const id of brain.cats.keys()) {
+        const sp = o.sprites.get(id);
+        if (!sp) { bad.push(`${id}: no sprite`); continue; }
+        if (!(sp.el instanceof HTMLCanvasElement) || sp.lookName !== 'pixel' || sp.el.classList.contains('model')) bad.push(`${id}: not a pixel canvas`);
+        else if (sp.el.style.display === 'none') bad.push(`${id}: hidden`);
+      }
+      const ok = o.model3d === 'failed' && !bad.length && !problems.length && settings.look === '3d';
+      report('3d-fallback', ok, `${q.get('nowebgl') ? 'no WebGL' : 'model missing'}: model3d=${o.model3d} cats=${[...brain.cats.keys()]} problems=${problems.length ? problems.join('|') : 'none'}${bad.length ? ' ' + bad.join('; ') : ''}`);
+    },
+    // Steer Molly: hold right and she moves; up under a window lands her on its top; the tag shows; the idle release ends it.
+    steer() {
+      freeze('steer', () => {
+        const m = brain.cats.get('molly'), w = fake[0], out = [];
+        const floorY = displays[0].work.y + displays[0].work.height;
+        Object.assign(m, { x: w.left + 220, y: floorY, surface: { type: 'floor', id: 1 }, state: 'stand', dur: 0, data: {}, facing: 1 });
+        const tag = () => [...document.querySelectorAll('.tag')].find(t => t.textContent === "You're steering · Esc to stop" && getComputedStyle(t).opacity === '1');
+        const fail = msg => report('steer', false, `${msg} (${out.join('; ')})`);
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        (async () => {
+          brain.steer('molly');
+          if (brain.steering !== 'molly') return fail('steer(molly) did not start');
+          const x0 = m.x;
+          brain.steerInput({ down: ['right'], pressed: [] });
+          await sleep(1000);
+          out.push(`x ${Math.round(x0)}->${Math.round(m.x)}`);
+          if (!(m.x > x0 + 20)) return fail('holding right did not move her');
+          if (!tag()) return fail('no steering tag shown');
+          brain.steerInput({ down: [], pressed: [] });
+          await sleep(500);
+          const x1 = m.x; await sleep(300);
+          if (Math.abs(m.x - x1) > 1) return fail('releasing right did not stop her');
+          brain.steerInput({ down: [], pressed: ['up'] });
+          await sleep(2800);
+          out.push(`up -> ${m.surface.type}${m.surface.id ?? ''} y=${Math.round(m.y)} (window top ${w.top})`);
+          if (m.surface.type !== 'ledge' || m.surface.id !== w.id || Math.abs(m.y - w.top) > 3) return fail('up did not land her on the window top');
+          clockSkew += 61;                       // 61 s with no key or mouse input
+          await sleep(400);
+          out.push(`steering=${brain.steering}`);
+          report('steer', brain.steering === null && !tag(), `x ${Math.round(x0)}->${Math.round(m.x)}, up landed on the window top, released after 61 s idle, tag gone`);
+        })();
+      });
+    },
     roam() {
       const seen = { molly: new Set(), ciggy: new Set() };
       const iv = setInterval(() => { for (const c of brain.cats.values()) if (c.surface.type === 'floor') seen[c.id]?.add(c.surface.id); }, 100);
@@ -410,7 +641,19 @@
       }, 240000);   // virtual time in headless Chrome: each starter needs to reach both displays
     },
   };
-  if (q.get('scenario')) setTimeout(() => scenarios[q.get('scenario')](), 1500);
+  // In the 3D look every scenario but the fallback one starts once the model is ready, so it tests 3D and not the pixel stand-in.
+  const startScenario = async () => {
+    const name = q.get('scenario'), o = globalThis.__petOverlay;
+    if (q.get('look') === '3d' && name !== '3d-fallback') {
+      for (let i = 0; i < 300 && o.model3d !== 'ready'; i++) {
+        if (o.model3d === 'failed') return report(name, false, '3D model failed to load');
+        await new Promise(r => setTimeout(r, 100));
+      }
+      if (o.model3d !== 'ready') return report(name, false, '3D model never became ready');
+    }
+    scenarios[name]();
+  };
+  if (q.get('scenario')) setTimeout(startScenario, 1500);
   addEventListener('error', e => console.error('SIM-ERROR', e.message));
 </script>
 </body>

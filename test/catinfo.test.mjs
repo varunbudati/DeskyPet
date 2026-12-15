@@ -64,10 +64,13 @@ test('forcedWhite: only the patterns the renderer draws with fixed white', () =>
 });
 
 test('pixelNote: true for the look that is on, with and without photos', () => {
-  assert.equal(pixelNote(false, 'pixel'), 'Used in both looks until the cat has photos.');
-  assert.equal(pixelNote(false, 'photo'), 'Used in both looks until the cat has photos.');
-  assert.equal(pixelNote(true, 'pixel'), 'Used in the Pixel look, which is on now.');
-  assert.equal(pixelNote(true, 'photo'), 'Used in the Pixel look. The Photo look is on now, so the desktop shows the photos.');
+  const nophotos = 'Used in the Pixel and 3D looks, and in the Photo look until the cat has photos.';
+  assert.equal(pixelNote(false, 'pixel'), nophotos);
+  assert.equal(pixelNote(false, 'photo'), nophotos);
+  assert.equal(pixelNote(false, '3d'), nophotos);
+  assert.equal(pixelNote(true, 'pixel'), 'Used in the Pixel and 3D looks. The Pixel look is on now.');
+  assert.equal(pixelNote(true, '3d'), 'Used in the Pixel and 3D looks. The 3D look is on now.');
+  assert.equal(pixelNote(true, 'photo'), 'Used in the Pixel and 3D looks. The Photo look is on now, so the desktop shows the photos.');
 });
 
 test('catSummary: pattern, collar colour, then traits', () => {

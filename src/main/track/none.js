@@ -10,6 +10,7 @@ function noTracker({ cursorKnown = true } = {}) {
     listWindows: () => [],
     foreground: () => null,
     primaryButtonDown: () => null,
+    keysDown: () => null,   // no key state: steering falls back to the auto-repeat rule
   };
 }
 

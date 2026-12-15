@@ -40,6 +40,7 @@ test('the fallback sees no windows and cannot tell the mouse button', () => {
   assert.deepEqual(t.listWindows(), []);
   assert.equal(t.foreground(), null);
   assert.equal(t.primaryButtonDown(), null, 'null, so main never drops a held cat on its own');
+  assert.equal(t.keysDown(), null, 'null: no key state, so steering uses the auto-repeat rule');
   assert.equal(noTracker({ cursorKnown: false }).cursorKnown, false);
 });
 
@@ -64,4 +65,7 @@ test('the Win32 tracker lists this desktop\'s windows', { skip: process.platform
   const fg = t.foreground(0);
   assert.ok(fg === null || (Number.isFinite(fg.id) && Number.isFinite(fg.rectPhys.left)));
   assert.equal(typeof t.primaryButtonDown(), 'boolean');
+  const keys = t.keysDown();
+  assert.ok(keys instanceof Set, 'a Set of the steering key names held now');
+  for (const k of keys) assert.ok(['left', 'right', 'up', 'down', 'shift', 'space', 's', 'l', 'z', 'esc'].includes(k), k);
 });

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DesktopPet: 3D look preview</title>
+<style>
+  body { margin: 0; padding: 6px; background: #eef1f6; font: 11px sans-serif; color: #333; }
+  .row { display: flex; align-items: flex-end; margin-bottom: 2px; }
+  .lab { width: 62px; font-weight: bold; }
+  .cell { position: relative; margin-right: 3px; background: #fff; }
+  .cell small { position: absolute; left: 2px; top: 1px; color: #678; }
+  .cell .sprite { display: block; }
+  .anchor { position: absolute; width: 9px; height: 9px; margin: -4px 0 0 -4px; border: 1px solid #e0245e; border-radius: 50%; box-sizing: border-box; pointer-events: none; }
+  #err { color: #b00; white-space: pre; }
+</style>
+</head>
+<body>
+<!-- Dev page, not shipped. Serve the repo root over http and open /tools/model-preview.html
+     (?scale=3 is size M; ?dpr=2 to check a 2x display). The red ring is the sprite's anchor. -->
+<div id="err"></div>
+<div id="grid"></div>
+<script type="module">
+import * as look from '../src/renderer/looks/model.mjs';
+import { DEFAULT_PIXEL } from '../src/renderer/logic/catdef.mjs';
+
+const q = new URLSearchParams(location.search);
+const scale = +(q.get('scale') || 3), dpr = +(q.get('dpr') || 1);
+const err = document.getElementById('err'), grid = document.getElementById('grid');
+const json = async n => (await fetch(`../assets/cats/${n}/cat.json`)).json();
+
+try {
+  if (!look.supported()) throw new Error('no WebGL');
+  await look.load('../assets/model/cat.glb');
+  const molly = (await json('molly')).pixel, ciggy = (await json('ciggy')).pixel;
+  const base = { ...DEFAULT_PIXEL, collar: '#2f7de1' };
+  const designs = [
+    ['Molly', molly], ['Ciggy', ciggy],
+    ['solid', { ...base, pattern: 'solid', stripes: false, coat: '#5a5a63', light: '#8d8d97', white: 'none' }],
+    ['tabby', { ...base, pattern: 'tabby', stripes: true }],
+    ['calico', { ...base, pattern: 'calico', coat: '#3a3330', stripe: '#1e1a18', light: '#f6f1e7', patches: '#d98c3b', white: 'chest' }],
+    ['tortie', { ...base, pattern: 'tortie', coat: '#3b2f2a', stripe: '#1a1512', light: '#a67c52', patches: '#c96d2a', white: 'none', collar: null }],
+    ['tuxedo', { ...base, pattern: 'tuxedo', stripes: false, coat: '#25252b', light: '#f6f1e7', white: 'chestSocks', collar: '#e0a020' }],
+    ['pointed', { ...base, pattern: 'pointed', stripes: false, coat: '#5b4636', light: '#efe4cf', white: 'none', eyes: '#5aa0e8', collar: null }],
+  ];
+  // [label, pose, face, t, facing]; the face is what the brain sends (never 'sleep': the look closes sleeping eyes by pose)
+  const cols = [
+    ['walk 0', 'walk', 'open', 0, 1], ['walk .2', 'walk', 'open', 0.2, 1], ['walk .4', 'walk', 'open', 0.4, -1],
+    ['sit', 'sit', 'blink', 1, 1], ['loaf', 'loaf', 'happy', 1, -1], ['sleep', 'sleep', 'open', 1, 1],
+    ['climb +1', 'climb', 'open', 0.3, 1], ['climb -1', 'climb', 'open', 0.3, -1], ['held', 'held', 'wide', 0.5, 1],
+    ['bellyroll', 'bellyroll', 'happy', 0.6, 1], ['cuddle', 'cuddle', 'open', 1, 1],
+  ];
+  const per = +(q.get('per') || 6);
+  const only = q.get('only');
+  const rows = designs.filter(d => !only || only.split(',').includes(d[0]));
+  const sprites = [];
+  for (const [name, design] of rows) {
+    for (let start = 0; start < cols.length; start += per) {
+      const row = document.createElement('div'); row.className = 'row';
+      const lab = document.createElement('div'); lab.className = 'lab'; lab.textContent = start ? '' : name; row.append(lab);
+      for (const [label, pose, face, t, facing] of cols.slice(start, start + per)) {
+        const cell = document.createElement('div'); cell.className = 'cell';
+        const s = look.createSprite(name);
+        look.draw(s, { design, pose, face, t, since: 0, facing, partnerDx: facing, scale, dpr, twitch: false });
+        const [ax, ay] = s.anchor();
+        const a = document.createElement('div'); a.className = 'anchor'; a.style.left = ax + 'px'; a.style.top = ay + 'px';
+        const small = document.createElement('small'); small.textContent = label;
+        cell.append(s.el, a, small); row.append(cell); sprites.push(s);
+      }
+      grid.append(row);
+    }
+  }
+  document.title += ' (done)';
+} catch (e) { err.textContent = String(e && e.stack || e); }
+</script>
+</body>
+</html>

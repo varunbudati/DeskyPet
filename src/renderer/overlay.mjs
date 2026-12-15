@@ -28,9 +28,11 @@ const sprites = new Map();       // cat id -> sprite (each remembers the look th
 const cats = new Map();          // cat id -> { id, name, pixel, photos, baseUrl, rev }
 let pairs = {};                  // pairKey -> { cuddles: [{ url, h, facing }], rev? } combined cuddle photos
 const broken = new Set();        // photo cats whose image failed to load: drawn as pixel
+const broken3d = new Set();      // 3D cats whose drawing threw: pixel from then on, until the next cats load
 const brokenPairs = new Set();   // pairs whose every cuddle picture failed to load
 const cuddlePicks = new Map();   // pairKey -> { bad: Set, shown } pictures that failed here, the one drawn
 let preloadDone = false;         // the cats' pictures are preloaded once per cats load
+const steeringTags = new Set();  // cats whose tag is showing the steering text
 const tags = new Map();          // cat id -> name tag element
 const floatEls = new Map();      // floaty key -> element
 const cuddleSprites = new Map(); // pairKey -> combined cuddle sprite
@@ -43,10 +45,55 @@ let sentIgnore = true;           // click-through state last sent to the main pr
 let lastCursor = null;
 let hovered = null;
 
+// The 3D look is loaded lazily: looks/model.mjs (and so three.js) is imported only once the look
+// is '3d', and only once per page. While it loads, and whenever 3D can't run (no WebGL, the model
+// failed to load, the GPU context was lost), every cat draws pixel; the saved setting is untouched.
+let model = null;                // the looks/model.mjs module, once imported
+let model3d = 'idle';            // 'idle' | 'loading' | 'ready' | 'failed' (read-only, via __petOverlay)
+let modelStarted = false;
+let hooked = false;              // the loss/restore callbacks are registered once per page
+// A throwaway WebGL context: without one, 3D can't run, so don't even fetch three.js.
+function webglProbe() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return !!gl;
+  } catch { return false; }
+}
+function start3d() {
+  if (settings.look !== '3d' || modelStarted) return;
+  modelStarted = true;
+  model3d = 'loading';
+  const fail = () => { model3d = 'failed'; render(); };
+  if (!webglProbe()) return fail();
+  import('./looks/model.mjs').then(async m => {
+    model = m;
+    if (!m.supported()) return fail();
+    if (!hooked) {
+      hooked = true;
+      m.onLost(fail);
+      // The GPU gave the context back: 3D works again, and every cat may try it afresh.
+      m.onRestored(() => { if (m.ready()) { model3d = 'ready'; broken3d.clear(); render(); } });
+    }
+    // The simulator may point this at a missing file (sim only; the app never sets it).
+    await m.load(globalThis.__petModelUrl || new URL('../../assets/model/cat.glb', import.meta.url).href);
+    model3d = 'ready';
+    render();
+  }).catch(fail);
+}
+const can3d = () => model3d === 'ready' && model.supported() && model.ready();
+
 // Pixel when the setting says so, or the cat has no photos (or isn't known
-// yet, or its photos failed to load); otherwise photo.
+// yet, or its photos failed to load); otherwise photo. 3D when it can run, else pixel.
 const hasPhotos = id => !!cats.get(id)?.photos && !broken.has(id);
-const lookOf = id => (settings.look === 'pixel' || !hasPhotos(id) ? 'pixel' : 'photo');
+const lookOf = id => {
+  if (settings.look === '3d') return can3d() && !broken3d.has(id) ? '3d' : 'pixel';
+  return settings.look === 'pixel' || !hasPhotos(id) ? 'pixel' : 'photo';
+};
+function removeSprite(s) {
+  s.el.remove();
+  if (s.lookName === '3d') { try { model.dispose(s); } catch { /* nothing to free */ } }
+}
 const fallbacks = new Map();     // cat id -> the stand-in used until her definition arrives (one per id)
 function catFor(id) {
   const c = cats.get(id);
@@ -59,9 +106,9 @@ function catFor(id) {
 function spriteFor(id) {
   const want = lookOf(id);
   let s = sprites.get(id);
-  if (s && s.lookName !== want) { s.el.remove(); s = null; }
+  if (s && s.lookName !== want) { removeSprite(s); s = null; }
   if (!s) {
-    s = (want === 'photo' ? photo : pixel).createSprite(want === 'photo' ? catFor(id) : id);
+    s = (want === '3d' ? model : want === 'photo' ? photo : pixel).createSprite(want === 'photo' ? catFor(id) : id);
     s.lookName = want;
     if (want === 'photo') s.onLoad = render;   // a picture's real shape is known only once it loads
     // A missing frame of an animated pose is skipped (photo.draw shows the last good one);
@@ -72,16 +119,19 @@ function spriteFor(id) {
   return s;
 }
 
-function tagFor(id) {
+const STEER_TAG = "You're steering · Esc to stop";
+
+// The cat's name tag; her steering tag says who is in control instead of her name.
+function tagFor(id, steering = false) {
   let t = tags.get(id);
   if (!t) { t = Object.assign(document.createElement('div'), { className: 'tag' }); stage.appendChild(t); tags.set(id, t); }
-  const name = catFor(id).name;
-  if (t.textContent !== name) t.textContent = name;
+  const text = steering ? STEER_TAG : catFor(id).name;
+  if (t.textContent !== text) t.textContent = text;
   return t;
 }
 
 function dropSprites() {
-  for (const s of sprites.values()) s.el.remove();
+  for (const s of sprites.values()) removeSprite(s);
   sprites.clear();
   for (const cs of cuddleSprites.values()) cs.el.remove();
   cuddleSprites.clear();
@@ -90,7 +140,7 @@ function dropSprites() {
 // Photo look only: start loading every still picture of every cat with photos.
 // Called when cats arrive and when the look changes; does the work once per cats load.
 function preloadPhotos() {
-  if (preloadDone || settings.look === 'pixel' || !cats.size) return;
+  if (preloadDone || settings.look !== 'photo' || !cats.size) return;
   preloadDone = true;
   for (const c of cats.values()) if (c.photos) photo.preload(c);
   for (const [key, info] of Object.entries(pairs)) if (info?.cuddles?.length) photo.preload(combinedFor(key, info));
@@ -130,7 +180,7 @@ const nearby = (x, y) => x > -MARGIN && y > -MARGIN && x < innerWidth + MARGIN &
 // Photo cats that have a combined cuddle photo and are cuddling (who pairs is
 // decided by the shared findPairs). Fills pairPool and returns how many pairs.
 function cuddlePair() {
-  if (!frame || settings.look === 'pixel') return 0;
+  if (!frame || settings.look !== 'photo') return 0;
   return findPairs(frame.cats, frame.cushion, frame.placing, pairPool,
     (a, b, key) => hasPhotos(a.id) && hasPhotos(b.id) && !!pairs[key]?.cuddles?.length && !brokenPairs.has(key));
 }
@@ -155,23 +205,47 @@ function render() {
   const present = new Set();
   for (const c of frame.cats) {
     present.add(c.id);
-    const s = spriteFor(c.id);
+    let s = spriteFor(c.id);
     const cat = catFor(c.id);
     const x = c.x - origin.x, y = c.y - origin.y;
     const show = nearby(x, y) && !inPair(c.id, np);
-    setStyle(s.el, 'display', show ? '' : 'none');
-    if (!show) continue;
+    if (!show) {
+      setStyle(s.el, 'display', 'none');
+      if (steeringTags.delete(c.id) && tags.get(c.id)) tags.get(c.id).style.opacity = hovered === c.id ? 1 : 0;   // she walked off this screen: its tag goes
+      continue;
+    }
+    if (s.lookName === '3d') {
+      let partnerDx = 0;
+      if (c.state === 'cuddle' && c.partner) { const o = frame.cats.find(k => k.id === c.partner); if (o) partnerDx = o.x - c.x; }
+      try {
+        model.draw(s, {
+          design: cat.pixel, pose: c.pose, face: c.face, t: c.t, since: c.since, facing: c.facing, partnerDx, scale: sz.scale, dpr,
+          collarOverride: settings.cats[c.id]?.collar, twitch: c.twitch, fps: settings.fps3d,
+        });
+      } catch {
+        broken3d.add(c.id);          // this cat alone is pixel from now on
+        s = spriteFor(c.id);
+      }
+    }
+    setStyle(s.el, 'display', '');
     if (s.lookName === 'photo') photo.draw(s, { cat, pose: c.pose, pick: c.pick, t: c.t, since: c.since, facing: c.facing, photoFactor: sz.photo });
-    else pixel.draw(s, {
+    else if (s.lookName === 'pixel') pixel.draw(s, {
       design: cat.pixel, pose: c.pose, face: c.face, t: c.t, scale: sz.scale, dpr,
       collarOverride: settings.cats[c.id]?.collar, twitch: c.twitch,
     });
     const sniff = c.state === 'sniff' ? Math.abs(Math.sin((c.t - c.since) * 6)) : 0;
-    place(s, x + c.facing * sniff * 3, y + sniff * 2, s.lookName === 'pixel' ? c.facing < 0 : s.mirror);
+    place(s, x + c.facing * sniff * 3, y + sniff * 2, s.lookName === 'pixel' ? c.facing < 0 : s.lookName === '3d' ? false : s.mirror);
     setStyle(s.el, 'zIndex', c.state === 'held' ? '10' : '1');
-    if (hovered === c.id) setStyle(tagFor(c.id), 'transform', `translate(${Math.round(x)}px, ${Math.round(y - s.height - 26)}px) translateX(-50%)`);
+    const steering = frame.steered === c.id;
+    if (steering || hovered === c.id) {
+      const t = tagFor(c.id, steering);
+      setStyle(t, 'transform', `translate(${Math.round(x)}px, ${Math.round(y - s.height - 26)}px) translateX(-50%)`);
+      if (steering) t.style.opacity = 1;
+    }
+    if (!steering && steeringTags.delete(c.id)) { const t = tags.get(c.id); if (t) t.style.opacity = hovered === c.id ? 1 : 0; }
+    if (steering) steeringTags.add(c.id);
   }
-  for (const [id, s] of sprites) if (!present.has(id)) { s.el.remove(); sprites.delete(id); }
+  for (const [id, s] of sprites) if (!present.has(id)) { removeSprite(s); sprites.delete(id); }
 
   renderNo++;
   for (let k = 0; k < np; k++) {
@@ -334,7 +408,11 @@ setInterval(() => {
 api.onOrigin(o => { origin = o; render(); });
 
 api.onSettings(raw => {
+  const was = settings.look;
   settings = normalizeSettings(raw);     // sprites whose look no longer fits are replaced in render
+  // Choosing 3D again after it failed (say, Pixel and then 3D) tries once more.
+  if (settings.look === '3d' && was !== '3d' && model3d === 'failed') { modelStarted = false; model3d = 'idle'; }
+  start3d();
   preloadPhotos();
   render();
 });
@@ -344,13 +422,13 @@ api.onCats(({ cats: list, pairs: p }) => {
   cats.clear(); fallbacks.clear();
   for (const c of list || []) cats.set(c.id, c);
   pairs = p || {};
-  broken.clear(); brokenPairs.clear(); cuddlePicks.clear();
+  broken.clear(); broken3d.clear(); brokenPairs.clear(); cuddlePicks.clear();
   dropSprites();
   photo.clearCaches();   // a redone picture has a new URL; the old ones' masks are of no use
   preloadDone = false;
   preloadPhotos();
   for (const t of tags.values()) t.remove();
-  tags.clear();
+  tags.clear(); steeringTags.clear();
   hovered = null;
   render();
 });
@@ -368,6 +446,6 @@ api.onFrame(f => {
 window.addEventListener('contextmenu', e => e.preventDefault());
 
 // Read-only peek for the dev simulator (tools/sim.html).
-globalThis.__petOverlay = { sprites, cuddleSprites, get frame() { return frame; } };
+globalThis.__petOverlay = { sprites, cuddleSprites, get frame() { return frame; }, get model3d() { return model3d; } };
 
 api.ready();

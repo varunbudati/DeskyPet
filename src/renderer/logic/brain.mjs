@@ -2,7 +2,7 @@
 // every display. No DOM: the main process runs it and sends each frame to the
 // per-display overlays, which only draw. Coordinates are global DIPs.
 import { computeWorld, surfaceUnder, clampToFloor, floorById, floorAt } from './surfaces.mjs';
-import { chooseAction, wantsCuddle, spanOf } from './behavior.mjs';
+import { chooseAction, wantsCuddle, spanOf, ledgesAbove, ledgeAboveAt, surfaceBelowAt, climbOption, planRoam, floorBeside, HOP_DX, HOP_DY } from './behavior.mjs';
 import { attachTo, followAttachment, walkStep } from './attach.mjs';
 import { normalizeSettings, isShown, SIZE } from './settings.mjs';
 import { MAX_SHOWN, DEFAULT_TRAITS } from './catdef.mjs';
@@ -17,6 +17,11 @@ const FLOAT_LIFE = 1.5;        // s
 const RESTING = new Set(['sit', 'loaf', 'sleep', 'stand', 'cuddle', 'pet']);
 const CALM = new Set(['sit', 'loaf', 'sleep']);
 const AIRBORNE = new Set(['jump', 'fall', 'climb', 'held']);
+const STEER_IDLE = 60;         // s without a key or any pointer movement ends steering
+const STEER_MOUSE = 40;        // px the pointer must move from where it was at the last key to take over
+const STEER_REPLAN = 0.25;     // s between mouse-mode plans
+const STEER_BUFFER = 0.3;      // s a press made while she was busy stays valid
+const POUNCE = 60;             // px of a pounce
 
 export function createBrain({ now = () => performance.now() / 1000, random = Math.random, pickRandom = Math.random, cats: defs = [] } = {}) {
   let catDefs = defs;
@@ -25,6 +30,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
   let input = { windows: [], displays: [] };
   let cursor = null;
   let held = null;
+  let steered = null, steer = null;   // the steered cat's id; her input state { mode, down, lastInput, cursorAtKey, nextPlan }
   let toy = null, pin = null, placing = false, quietUntil = 0;
   const batted = new Set();
   let floatKey = 0;
@@ -100,6 +106,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
       if (ids.has(id)) continue;
       cats.delete(id);
       if (held === id) held = null;
+      if (steered === id) steered = steer = null;
     }
     wanted.forEach((def, i) => {
       const live = cats.get(def.id);
@@ -198,7 +205,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
 
   function startClimb(c, plan) {
     const w = world.wins.get(plan.ledgeId);
-    if (!w) return decide(c);
+    if (!w) return c.id === steered ? set(c, 'stand', 0) : decide(c);   // steering's decide() is steerTick: don't loop back into it
     const side = plan.via.side;
     c.facing = side === 'left' ? 1 : -1;
     c.x = side === 'left' ? w.left : w.right;
@@ -208,7 +215,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
 
   function startCuddle(c, partnerId) {
     const o = cats.get(partnerId);
-    const near = o && CALM.has(o.state) && Math.abs(o.x - c.x) < halfWidth() * 3 && Math.abs(o.y - c.y) < 4;
+    const near = o && o.id !== steered && CALM.has(o.state) && Math.abs(o.x - c.x) < halfWidth() * 3 && Math.abs(o.y - c.y) < 4;
     if (!near) return decide(c);
     const dur = rand(10, 20);
     c.facing = o.x > c.x ? 1 : -1;
@@ -218,6 +225,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
   }
 
   function decide(c) {
+    if (c.id === steered) return steerTick(c, now());   // unforced: a standing cat is decided every tick, the mouse plan stays throttled
     if (quietUntil || (pin && now() >= (c.nextPerch ?? 0))) {
       const spot = cushionPosition(world, pin, cushionHalf());
       if (spot) {
@@ -239,7 +247,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
       }
     }
     const o = otherCat(c);
-    if (o && CALM.has(o.state) && random() < 0.3 && wantsCuddle(view(c), view(o), random)) {
+    if (o && o.id !== steered && CALM.has(o.state) && random() < 0.3 && wantsCuddle(view(c), view(o), random)) {
       const side = c.x < o.x ? -1 : 1;
       return walkTo(c, o.x + side * halfWidth() * 1.6, { then: 'cuddle', partner: o.id });
     }
@@ -254,6 +262,114 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
     if (a.type === 'roam') return walkTo(c, a.plan.edgeX, { then: 'roam', plan: a.plan });
     if (a.type === 'descend') return jumpTo(c, spaced(c, a.tx, a.surface), a.ty, a.surface, 'hop');
     set(c, a.type, a.dur);
+  }
+
+  /* ---------- steering ---------- */
+
+  // She can take a steering move now: on a surface, not held, and her screen isn't covered.
+  const steerFree = c => !AIRBORNE.has(c.state) && !(world && world.blocked.has(displayOf(c)));
+  const stopSteering = () => {
+    const c = steered && cats.get(steered);
+    steered = steer = null;
+    if (!c || AIRBORNE.has(c.state)) return;
+    if (c.state === 'walk') set(c, 'stand', 0);
+    // A rest she was told to hold gets a normal length, counted from now, and then her own life resumes.
+    else if (c.dur === Infinity) c.dur = now() - c.t0 + (c.state === 'sleep' ? rand(20, 40) : rand(5, 15));
+  };
+  // Her screen is covered by a fullscreen app: input there is not input (it must not hold the keys captured).
+  const steerBlocked = c => !!world && world.blocked.has(displayOf(c));
+  const ownSurface = c => view(c).surface;
+
+  // Walk without arriving: at the target she just stands (arrive() would decide again, and steering decides every tick).
+  function steerWalk(c, tx, run = false) {
+    const span = spanOf(view(c), world), hw = halfWidth();
+    tx = Math.min(Math.max(tx, span.x0 + hw), span.x1 - hw);
+    if (Math.abs(tx - c.x) < 2) { if (c.state === 'walk') set(c, 'stand', 0); return; }
+    const w = c.surface.type === 'ledge' ? world.wins.get(c.surface.id) : null;
+    const target = w ? tx - w.left : tx;
+    c.facing = tx > c.x ? 1 : -1;
+    if (c.state === 'walk' && !c.data.next && c.data.run === run && Math.abs(c.data.target - target) < 0.5) return;
+    set(c, 'walk', 0, { target, next: null, run });
+  }
+
+  // Up: climb when beside a window side, else jump onto the ledge over x (or the given one), else a hop in place.
+  function steerUp(c, x, only = null) {
+    const v = view(c), hw = halfWidth();
+    for (const l of ledgesAbove(v, world)) {
+      if (only && l.id !== only.id) continue;
+      const o = climbOption(v, world, l);
+      if (o && Math.abs(o.via.standX - c.x) <= 2 * hw) return startClimb(c, { ledgeId: l.id, tx: o.tx, ty: l.y, via: o.via });
+    }
+    const l = only || ledgeAboveAt(v, world, x);
+    if (!l) return jumpTo(c, c.x, c.y, ownSurface(c), 'hop');
+    const tx = Math.min(Math.max(x, l.x0 + hw), Math.max(l.x0 + hw, l.x1 - hw));
+    const method = Math.abs(tx - c.x) <= HOP_DX && c.y - l.y <= HOP_DY ? 'hop' : 'leap';
+    jumpTo(c, tx, l.y, { type: 'ledge', id: l.id, y: l.y }, method);
+  }
+
+  function steerPress(c, key) {
+    if (!steerFree(c)) return;
+    const hw = halfWidth();
+    if (key === 'up') steerUp(c, c.x);
+    else if (key === 'down') {
+      const d = surfaceBelowAt(view(c), world, c.x);
+      if (d) jumpTo(c, d.tx, d.ty, d.surface, 'hop');
+    } else if (key === 'space') {
+      const span = spanOf(view(c), world);
+      const tx = Math.min(Math.max(c.x + c.facing * POUNCE, span.x0 + hw), Math.max(span.x0 + hw, span.x1 - hw));
+      jumpTo(c, tx, c.y, ownSurface(c), 'hop');
+    } else if (key === 's' || key === 'l' || key === 'z') set(c, { s: 'sit', l: 'loaf', z: 'sleep' }[key], Infinity);
+  }
+
+  // Each tick for the steered cat when she is free (also her decide()).
+  function steerTick(c, t) {
+    const s = steer;
+    if (!s || !world || !steerFree(c)) return;
+    // A press that landed while she was busy (airborne, held, frozen) still counts for a moment.
+    if (s.buf) {
+      const b = s.buf; s.buf = null;
+      if (t - b.t <= STEER_BUFFER) { steerPress(c, b.key); if (!steerFree(c)) return; }
+    }
+    const v = view(c), hw = halfWidth();
+    if (s.mode === 'key') {
+      const dir = (s.down.has('right') ? 1 : 0) - (s.down.has('left') ? 1 : 0);
+      if (dir) {
+        const span = spanOf(v, world);
+        c.facing = dir;
+        const edge = dir > 0 ? span.x1 - hw : span.x0 + hw;
+        const to = Math.abs(c.x - edge) <= 2 && floorBeside(v, world, dir);
+        const plan = to && planRoam(v, world, random, to);
+        if (plan) return jumpTo(c, plan.tx, plan.ty, plan.surface, plan.method);   // at the edge facing another screen: cross
+        steerWalk(c, edge, s.down.has('shift'));
+      } else if (c.state === 'walk') set(c, 'stand', 0);
+      return;
+    }
+    if (!cursor || t < s.nextPlan) return;
+    s.nextPlan = t + STEER_REPLAN;
+    const { x: px, y: py } = cursor, span = spanOf(v, world);
+    const L = ledgeAboveAt(v, world, px);
+    if (L && py < L.y + 20) return steerUp(c, px, L);
+    if (c.surface.type === 'ledge' && py > c.y + 40) {
+      const d = surfaceBelowAt(v, world, Math.min(Math.max(px, span.x0 + hw), Math.max(span.x0 + hw, span.x1 - hw)));
+      if (d) return jumpTo(c, d.tx, d.ty, d.surface, 'hop');
+    }
+    // The pointer is on another unblocked screen: down to the floor if needed, then to the edge and across.
+    const pf = floorAt(world, px, py);
+    if (pf && pf.id !== displayOf(c) && !world.blocked.has(pf.id)) {
+      if (c.surface.type === 'ledge') {
+        const d = surfaceBelowAt(v, world, Math.min(Math.max(c.x, span.x0 + hw), Math.max(span.x0 + hw, span.x1 - hw)));
+        if (d) return jumpTo(c, d.tx, d.ty, d.surface, 'hop');
+      } else {
+        const plan = planRoam(v, world, random, pf);
+        if (plan) {
+          if (Math.abs(plan.edgeX - c.x) <= 6) return jumpTo(c, plan.tx, plan.ty, plan.surface, plan.method);
+          return steerWalk(c, plan.edgeX);
+        }
+      }
+    }
+    const tx = Math.min(Math.max(px, span.x0 + hw), Math.max(span.x0 + hw, span.x1 - hw));
+    if (Math.abs(tx - c.x) <= 6) { if (c.state === 'walk') set(c, 'stand', 0); return; }
+    steerWalk(c, tx);
   }
 
   function floaty(c, ch, color, delay = 0) {
@@ -284,7 +400,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
     const el = t - c.t0;
     switch (c.state) {
       case 'walk': {
-        const r = walkStep({ ...c, halfWidth: halfWidth() }, world, c.data.target, WALK_SPEED * size().scale * dt);
+        const r = walkStep({ ...c, halfWidth: halfWidth() }, world, c.data.target, WALK_SPEED * size().scale * dt * (c.data.run ? 2 : 1));
         if (r.fall) { startFall(c); break; }
         if (Math.abs(r.x - c.x) > 0.01) c.facing = r.x > c.x ? 1 : -1;
         c.x = r.x; c.y = r.y;
@@ -380,7 +496,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
     quietUntil = 0;
     for (const c of cats.values()) {
       c.nextPerch = now() + 60;
-      if (c.state === 'sleep') set(c, 'stretch', 1.5);
+      if (c.state === 'sleep' && c.id !== steered) set(c, 'stretch', 1.5);
     }
   }
 
@@ -389,7 +505,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
     if (!rollMouse(toy, world, dt)) { toy = null; return; }
     if (quietUntil || held || t < toy.nextPlay || Math.abs(toy.vx) > 190) return;
     const floor = floorById(world, toy.floor);
-    const candidates = [...cats.values()].filter(c => !batted.has(c.id) && displayOf(c) === toy.floor &&
+    const candidates = [...cats.values()].filter(c => !batted.has(c.id) && c.id !== steered && displayOf(c) === toy.floor &&
       (['stand','sit','loaf'].includes(c.state) || (c.state === 'walk' && !c.data.next)));
     candidates.sort((a,b) => Math.hypot(a.x-toy.x,a.y-toy.y) - Math.hypot(b.x-toy.x,b.y-toy.y));
     const c = candidates[0];
@@ -455,6 +571,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
     // per-cat entries outright: a cat main forgot (removed) is forgotten here too.
     setSettings(raw) {
       settings = normalizeSettings({ ...settings, ...raw });
+      if (settings.paused && steered) stopSteering();
       rebuildWorld();
       if (world) { syncShown(); followAll(); }
     },
@@ -470,6 +587,15 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
     setCursor(x, y) {
       const moved = cursor && (cursor.x !== x || cursor.y !== y);
       cursor = { x, y };
+      const sc = steer && cats.get(steered);
+      if (steer && !(sc && steerBlocked(sc))) {
+        // Any actual pointer movement counts as input and renews the idle timer, in both modes.
+        // The pointer takes over from the keys once it has moved away from where it was at the last key.
+        if (steer.mode === 'key' && !steer.cursorAtKey) steer.cursorAtKey = { x, y };   // the first point ever known: a reference, not a movement
+        else if (steer.mode === 'key' && Math.hypot(x - steer.cursorAtKey.x, y - steer.cursorAtKey.y) > STEER_MOUSE) {
+          steer.mode = 'mouse'; steer.nextPlan = 0; steer.lastInput = now();
+        } else if (moved) steer.lastInput = now();
+      }
       if (held === TOY && world && toy) {
         const f = floorAt(world, x, y);
         if (!world.blocked.has(f.id)) Object.assign(toy, { x: clampToFloor(f,x,0), y: Math.min(y,f.y-7), floor: f.id });
@@ -477,7 +603,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
       if (!moved || !world || held || placing || quietUntil || settings.paused || !settings.cursorPlay) return;
       const t = now();
       for (const c of cats.values()) {
-        if (!['sit', 'loaf', 'stand'].includes(c.state) || t < (c.nextCursorPlay ?? 0)) continue;
+        if (c.id === steered || !['sit', 'loaf', 'stand'].includes(c.state) || t < (c.nextCursorPlay ?? 0)) continue;
         const display = input.displays.find(d => d.id === displayOf(c));
         if (!display || display.covered) continue;
         const b = display.bounds;
@@ -517,15 +643,51 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
 
     get held() { return held; },
 
+    get steering() { return steered; },
+
+    // Steer one shown cat (or stop with null). Ignored while paused or for a cat that isn't out.
+    steer(id) {
+      if (id == null) return stopSteering();
+      const c = cats.get(id);
+      if (!c || !world || settings.paused) return;
+      if (steered && steered !== id) stopSteering();
+      // A cuddle ends for both; they decide afresh.
+      if (c.state === 'cuddle') {
+        const o = cats.get(c.data.partner);
+        if (o && o.state === 'cuddle') set(o, 'stand', 0);
+      }
+      if (!AIRBORNE.has(c.state)) set(c, 'stand', 0);   // a held cat stays held; an airborne one finishes her move
+      steered = id;
+      steer = { mode: 'key', down: new Set(), lastInput: now(), cursorAtKey: cursor && { ...cursor }, nextPlan: 0 };
+    },
+
+    // Held keys and newly pressed ones (see the plan); any key counts as input and switches to keys.
+    steerInput({ down = [], pressed = [] } = {}) {
+      if (!steer) return;
+      steer.down = new Set(down);
+      const c = cats.get(steered);
+      if (c && (down.length || pressed.length) && !steerBlocked(c)) {
+        steer.mode = 'key'; steer.lastInput = now(); steer.cursorAtKey = cursor && { ...cursor };
+      }
+      if (pressed.includes('esc')) return stopSteering();
+      if (!c) return;
+      for (const k of pressed) {
+        if (steerFree(c)) steerPress(c, k);
+        else if (k !== 'esc' && k !== 'left' && k !== 'right' && k !== 'shift') steer.buf = { key: k, t: now() };
+      }
+    },
+
     tick() {
       const t = now(), dt = Math.min(0.1, Math.max(0, t - last));
       last = t;
       if (quietUntil && t >= quietUntil) endQuiet();
+      if (steer && t - steer.lastInput >= STEER_IDLE) stopSteering();   // runs even while her screen is covered
       if (world) {
         playWithToy(t, dt);
         for (const c of [...cats.values()]) {
           const d = displayOf(c);
           if (d != null && world.blocked.has(d) && c.state !== 'held') continue;   // waiting behind a fullscreen app
+          if (c.id === steered) steerTick(c, t);
           update(c, t, dt);
         }
       }
@@ -560,7 +722,9 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
       }
       activePairs = nowActive;
       // Placing counts as moving so the cushion preview keeps up with the pointer.
-      const moving = held || placing || (toy && (toy.vx || toy.vy)) || floaties.some(f => f.fast) || [...cats.values()].some(c => !RESTING.has(c.state));
+      const moving = held || placing || steered || (toy && (toy.vx || toy.vy)) || floaties.some(f => f.fast) || [...cats.values()].some(c => !RESTING.has(c.state))
+        // 3D only: a cat that has just changed state is still cross-fading and turning, which needs frames
+        || (settings.look === '3d' && [...cats.values()].some(c => t - c.t0 < 0.3));
       return {
         cats: frameCats,
         toy: toy && { x: toy.x, y: toy.y },
@@ -569,7 +733,9 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
         pairPicks,
         floaties: floaties.map(f => ({ key: f.key, ch: f.ch, color: f.color, x: f.x, y: f.y, u: (t - f.t0) / FLOAT_LIFE })),
         held,
-        rate: Math.min(held ? 16 : moving ? 50 : 250, loopRate()),
+        steered,
+        // With look '3d' the brain runs at the 3D rate even while the overlay still shows pixel (model loading, no WebGL); accepted.
+        rate: Math.min(held ? 16 : moving ? Math.min(settings.look === '3d' ? Math.round(1000 / (settings.fps3d || 30)) : 50, steered ? 33 : Infinity) : 250, loopRate()),
       };
     },
   };

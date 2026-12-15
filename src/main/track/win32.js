@@ -90,4 +90,12 @@ function primaryButtonDown() {
   return (GetAsyncKeyState(swapped ? 0x02 : 0x01) & 0x8000) !== 0;
 }
 
-module.exports = { kind: 'win32', cursorKnown: true, listWindows, foreground, primaryButtonDown };
+// The steering keys held right now, by the brain's key names (see steer.js).
+const KEY_VK = { left: 0x25, up: 0x26, right: 0x27, down: 0x28, shift: 0x10, space: 0x20, esc: 0x1B, s: 0x53, l: 0x4C, z: 0x5A };
+function keysDown() {
+  const out = new Set();
+  for (const [name, vk] of Object.entries(KEY_VK)) if (GetAsyncKeyState(vk) & 0x8000) out.add(name);
+  return out;
+}
+
+module.exports = { kind: 'win32', cursorKnown: true, listWindows, foreground, primaryButtonDown, keysDown };

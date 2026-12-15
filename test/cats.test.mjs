@@ -103,3 +103,26 @@ test('ensureKit: copies a kit file only when the source changed, so edits surviv
     assert.equal(fs.readFileSync(path.join(kit, 'make_cutout.py'), 'utf8'), 'v2 is different');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('ensureKit: build_cat_model.py (a maintainer tool for the 3D model) is never put in a user\'s kit', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kit-'));
+  try {
+    const put = (p, text) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
+    const app = path.join(tmp, 'app'), kit = path.join(tmp, 'kit'), shipped = path.join(tmp, 'resources', 'kit');
+    put(path.join(app, 'tools', 'make_cutout.py'), 'a');
+    put(path.join(app, 'tools', 'build_cat_model.py'), 'b');
+    put(path.join(app, 'tools', 'requirements.txt'), 'r');
+    put(path.join(app, 'tools', 'validate_cat.mjs'), 'v');
+    put(path.join(app, 'src', 'renderer', 'logic', 'catdef.mjs'), 'c');
+    put(path.join(app, 'docs', 'ADD_A_CAT.md'), 'g');
+    ensureKit(kit, app, null);
+    const names = fs.readdirSync(kit).filter(n => !n.startsWith('.')).sort();
+    assert.deepEqual(names, ['ADD_A_CAT.md', 'catdef.mjs', 'make_cutout.py', 'requirements.txt', 'validate_cat.mjs']);
+    // and a packaged kit that somehow holds it does not pass it on
+    put(path.join(shipped, 'build_cat_model.py'), 'b'); put(path.join(shipped, 'make_cutout.py'), 'a');
+    const kit2 = path.join(tmp, 'kit2');
+    ensureKit(kit2, path.join(tmp, 'app.asar'), shipped);
+    assert.ok(!fs.existsSync(path.join(kit2, 'build_cat_model.py')));
+    assert.ok(fs.existsSync(path.join(kit2, 'make_cutout.py')));
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});

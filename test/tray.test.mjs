@@ -33,3 +33,34 @@ test('tray: the start-at-login item is worded for the system', () => {
   assert.equal(login(menuTemplate({ cats: {} }, [], 1, () => {}, actions, [], 2)).label, 'Start with Windows');
   assert.equal(login(menuTemplate({ cats: {} }, [], 1, () => {}, { ...actions, loginLabel: 'Start at login' }, [], 2)).label, 'Start at login');
 });
+
+test('tray: the Look menu has Pixel, Photo and 3D radios, the saved one checked', () => {
+  const look = s => build(s, []).find(i => i.label === 'Look').submenu;
+  const sub = look({ look: '3d' });
+  assert.deepEqual(sub.map(i => i.label), ['Pixel art', 'Real photos', '3D']);
+  assert.deepEqual(sub.map(i => i.checked), [false, false, true]);
+  assert.deepEqual(look({ look: 'pixel' }).map(i => i.checked), [true, false, false]);
+});
+
+test('tray: Steer a cat has a radio per shown cat, Stop steering only while steering, all off while paused', () => {
+  const calls = [];
+  const acts = { ...actions, steerables: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B & C' }], steering: null, steer: id => calls.push(id), stopSteer: () => calls.push('stop') };
+  const sub = (s, a = acts) => menuTemplate({ cats: {}, ...s }, [], 1, () => {}, a, [], 2).find(i => i.label === 'Steer a cat');
+  const idle = sub({});
+  assert.equal(idle.enabled, true);
+  assert.deepEqual(idle.submenu.slice(0, 2).map(i => [i.label, i.type, i.checked]), [['A', 'radio', false], ['B && C', 'radio', false]]);
+  const stop = idle.submenu.find(i => i.label === 'Stop steering');
+  assert.equal(stop.enabled, false);
+  idle.submenu[1].click();
+  assert.deepEqual(calls, ['b']);
+  const on = sub({}, { ...acts, steering: 'a' });
+  assert.deepEqual(on.submenu.slice(0, 2).map(i => i.checked), [true, false]);
+  const stop2 = on.submenu.find(i => i.label === 'Stop steering');
+  assert.equal(stop2.enabled, true);
+  stop2.click();
+  assert.equal(calls.at(-1), 'stop');
+  assert.equal(sub({ paused: true }).enabled, false);
+  assert.equal(sub({}, { ...actions }).enabled, false, 'nothing to steer: disabled');
+  assert.equal(sub({}, { ...acts, steerSupported: false }).enabled, false, 'Wayland without a pointer: greyed out');
+  assert.equal(sub({}, { ...acts, steerSupported: true }).enabled, true);
+});

@@ -2,7 +2,7 @@
 
 This guide is for an AI coding assistant (Claude Code, Codex, Cursor and similar) that a person has pointed at their cat photos. Follow it step by step and do not guess: every command, file name and allowed value you need is below. A curious person can follow it by hand too.
 
-The result is a folder with a `cat.json` and some transparent PNG cut-outs. DesktopPet reads that folder and shows the cat on the desktop, in two looks: a pixel look (drawn from the `pixel` design) and a photo look (the cut-out photos).
+The result is a folder with a `cat.json` and some transparent PNG cut-outs. DesktopPet reads that folder and shows the cat on the desktop, in three looks: a pixel look and a 3D look (both drawn from the `pixel` design) and a photo look (the cut-out photos). A cat without photos is shown in the pixel and 3D looks, and as pixel art in the photo look.
 
 ## Where things are
 

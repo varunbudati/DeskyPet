@@ -9,16 +9,17 @@ const path = require('node:path');
 // files (inside app.asar when packaged): electron-builder leaves a file out of
 // the app on Linux when extraResources also copies it. Sources that do not
 // exist are skipped.
+const DEV_ONLY = new Set(['build_cat_model.py']);   // a maintainer tool (builds the 3D model); not for a user's kit
 function kitSources(root, packagedKit) {
   const catdef = { from: path.join(root, 'src', 'renderer', 'logic', 'catdef.mjs'), name: 'catdef.mjs' };
   if (packagedKit) {
     let shipped = [];
-    try { shipped = fs.readdirSync(packagedKit).filter(n => n !== 'catdef.mjs').map(n => ({ from: path.join(packagedKit, n), name: n })); } catch { /* no kit folder */ }
+    try { shipped = fs.readdirSync(packagedKit).filter(n => n !== 'catdef.mjs' && !DEV_ONLY.has(n)).map(n => ({ from: path.join(packagedKit, n), name: n })); } catch { /* no kit folder */ }
     return [...shipped, catdef];
   }
   const list = [];
   try {
-    for (const n of fs.readdirSync(path.join(root, 'tools'))) if (n.endsWith('.py')) list.push({ from: path.join(root, 'tools', n), name: n });
+    for (const n of fs.readdirSync(path.join(root, 'tools'))) if (n.endsWith('.py') && !DEV_ONLY.has(n)) list.push({ from: path.join(root, 'tools', n), name: n });
   } catch { /* no tools dir */ }
   list.push({ from: path.join(root, 'tools', 'requirements.txt'), name: 'requirements.txt' });
   list.push({ from: path.join(root, 'tools', 'validate_cat.mjs'), name: 'validate_cat.mjs' });

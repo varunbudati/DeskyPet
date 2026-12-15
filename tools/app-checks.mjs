@@ -203,18 +203,21 @@ const CHECKS = {
   async 'caption-look'() {
     await go('#/cat/pumpkin');
     const note = $('.pixel-box .note');
-    expect(note.textContent === 'Used in both looks until the cat has photos.', `no photos: "${note.textContent}"`);
+    expect(note.textContent === 'Used in the Pixel and 3D looks, and in the Photo look until the cat has photos.', `no photos: "${note.textContent}"`);
     const molly = stub().cats.find(c => c.id === 'molly');
     reread('pumpkin', { photos: molly.photos, baseUrl: molly.baseUrl, rev: 'p2' });   // the assistant added photos
     stub().changed();
     await wait(30);
     expect($('.pixel-box .note') === note, 'the page was rebuilt for new photos');
-    expect(note.textContent === 'Used in the Pixel look, which is on now.', `pixel look: "${note.textContent}"`);
+    expect(note.textContent === 'Used in the Pixel and 3D looks. The Pixel look is on now.', `pixel look: "${note.textContent}"`);
     expect($('#photo-h').textContent === 'PHOTO VERSION · 92 poses', `photo box: "${$('#photo-h').textContent}"`);
     stub().tray({ look: 'photo' });
     await wait(30);
-    expect(note.textContent === 'Used in the Pixel look. The Photo look is on now, so the desktop shows the photos.', `photo look: "${note.textContent}"`);
-    return 'note right for no photos, pixel look and photo look';
+    expect(note.textContent === 'Used in the Pixel and 3D looks. The Photo look is on now, so the desktop shows the photos.', `photo look: "${note.textContent}"`);
+    stub().tray({ look: '3d' });
+    await wait(30);
+    expect(note.textContent === 'Used in the Pixel and 3D looks. The 3D look is on now.', `3d look: "${note.textContent}"`);
+    return 'note right for no photos, pixel look, photo look and 3D look';
   },
 
   // The Add page in edit or photos mode says "not here" when the cat goes.
@@ -267,6 +270,49 @@ const CHECKS = {
     type($('#cat-desc'), 'ginger');
     expect(!$('.tries').hidden, 'the examples did not come back when the description changed');
     return `no scroll for any pattern (overflow/white-row px: ${text}) or after MAKE (${said.join(', ')})`;
+  },
+
+  // The Look control has a 3D option, and choosing it saves '3d'.
+  async 'settings-3d'() {
+    await go('#/settings');
+    expect(radio('look', '3d'), 'no 3D option in the Look control');
+    expect(radio('look', '3d').closest('label')?.textContent.includes('3D') || radio('look', '3d').parentElement.textContent.includes('3D'), 'the 3D option is not labelled 3D');
+    radio('look', '3d').click();
+    await wait(30);
+    expect(stub().settings.look === '3d' && radio('look', '3d').checked, 'choosing 3D did not save and show');
+    stub().tray({ look: 'pixel' });
+    await wait(30);
+    expect(radio('look', 'pixel').checked && !radio('look', '3d').checked, 'the tray change did not show');
+    return 'Look has a 3D option that saves and follows the tray';
+  },
+
+  // Settings tells where steering starts: Ctrl+Alt+K (⌘⌥K on a Mac), or the tray.
+  async 'settings-steer'() {
+    await go('#/settings');
+    const notes = $$('.settings-page .note').map(n => n.textContent);
+    const want = `Steer a cat like a game: ${window.petApp.platform === 'darwin' ? '⌘⌥K' : 'Ctrl+Alt+K'}, or from the tray.`;
+    expect(notes.includes(want), `no note "${want}" among: ${notes.join(' | ')}`);
+    return 'the Settings page says how to steer a cat';
+  },
+
+  // The 3D smoothness control shows only in the 3D look, and saves fps3d.
+  async 'settings-fps3d'() {
+    await go('#/settings');
+    stub().tray({ look: 'pixel' });
+    await wait(30);
+    expect(!radio('fps3d', '60') || !radio('fps3d', '60').offsetParent, 'the smoothness control shows in the pixel look');
+    radio('look', '3d').click();
+    await wait(30);
+    expect(radio('fps3d', '60') && radio('fps3d', '60').offsetParent, 'no smoothness control in the 3D look');
+    expect(radio('fps3d', '30').checked, 'the default 30 fps is not shown');
+    for (const n of [12, 20, 30, 60]) expect(radio('fps3d', String(n)).parentElement.textContent.includes(`${n} fps`), `option ${n} is not labelled`);
+    radio('fps3d', '60').click();
+    await wait(30);
+    expect(stub().settings.fps3d === 60 && radio('fps3d', '60').checked, 'choosing 60 did not save and show');
+    stub().tray({ look: 'photo' });
+    await wait(30);
+    expect(!radio('fps3d', '60').offsetParent, 'the smoothness control did not hide when the look left 3D');
+    return 'smoothness control shows only in 3D and saves fps3d';
   },
 
   // Two quick changes: main's answer to the first doesn't flip the page back

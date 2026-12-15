@@ -603,3 +603,490 @@ test('a pair with one picture (or unknown) picks 0 without calling pickRandom', 
   r2.together();
   assert.equal(r2.step(0.05).pairPicks['a+b'], 0);
 });
+
+test('3D look: the moving frame rate follows fps3d; pixel stays 50; resting stays 250', () => {
+  const at = (settings, state, dur = 600) => {
+    const { brain } = rig({ settings: { activity: 'calm', ...settings } });
+    for (const c of brain.cats.values()) Object.assign(c, { state, dur, data: {}, t0: 0 });   // long in this state: no fade pending
+    return brain.tick().rate;
+  };
+  assert.equal(at({ look: '3d', fps3d: 60 }, 'walk'), 17);
+  assert.equal(at({ look: '3d', fps3d: 30 }, 'walk'), 33);
+  assert.equal(at({ look: '3d', fps3d: 20 }, 'walk'), 50);
+  assert.equal(at({ look: '3d', fps3d: 12 }, 'walk'), 83);
+  assert.equal(at({ look: 'pixel', fps3d: 60 }, 'walk'), 50);
+  assert.equal(at({ look: 'photo', fps3d: 60 }, 'walk'), 50);
+  assert.equal(at({ look: '3d', fps3d: 60 }, 'sleep'), 250);
+});
+
+test('3D look: a cat that just changed state counts as moving for 0.3 s, so the cross-fade gets frames; pixel and photo are unchanged', () => {
+  const at = (look, since) => {
+    const { brain, cat } = rig({ settings: { activity: 'calm', look, fps3d: 30 } });
+    const m = cat('molly');
+    for (const c of brain.cats.values()) Object.assign(c, { state: 'sleep', dur: 600, data: {}, t0: 0 });
+    brain.tick();
+    Object.assign(m, { state: 'sit', dur: 600, data: {}, t0: 100 - since });   // the clock stays at 100: the state is `since` seconds old
+    return brain.tick().rate;
+  };
+  for (const look of ['3d']) {
+    assert.equal(at(look, 0.1), 33);
+    assert.equal(at(look, 0.25), 33);
+    assert.equal(at(look, 0.4), 250);
+  }
+  assert.equal(at('pixel', 0.1), 250);
+  assert.equal(at('photo', 0.1), 250);
+});
+
+/* ---------- steering ---------- */
+
+const WIN = { id: 5, left: 600, top: 600, right: 1400, bottom: 1080 };
+function steerRig(opts = {}) {
+  const r = rig({ displays: [A], windows: [WIN], ...opts });
+  const m = r.cat('molly');
+  const put = (x, surface) => {
+    if (surface) Object.assign(m, { x, y: WIN.top, surface: { type: 'ledge', id: WIN.id, offset: x - WIN.left } });
+    else Object.assign(m, { x, y: 1080, surface: { type: 'floor', id: 1 } });
+    m.state = 'stand'; m.dur = 60; m.t0 = 1e9;
+  };
+  return { ...r, m, put, scale: SIZE[r.brain.settings.size].scale };
+}
+const nextDecision = (c, secs = 60) => { c.dur = secs; };
+
+test('steer: holding right walks right, shift runs faster, release stands', () => {
+  const { brain, run, m, put, scale } = steerRig();
+  put(300);
+  brain.steer('molly');
+  assert.equal(brain.steering, 'molly');
+  brain.steerInput({ down: ['right'], pressed: [] });
+  const x0 = m.x; run(1); const walked = m.x - x0;
+  assert.ok(walked > 0 && m.state === 'walk');
+  assert.ok(Math.abs(walked - 20 * scale) < 4 * scale, `walk speed ${walked}`);
+  brain.steerInput({ down: ['right', 'shift'], pressed: [] });
+  const x1 = m.x; run(1);
+  assert.ok(Math.abs((m.x - x1) / walked - 2) < 0.2, `ratio ${(m.x - x1) / walked}`);
+  brain.steerInput({ down: [], pressed: [] });
+  run(0.1);
+  assert.equal(m.state, 'stand');
+  const x2 = m.x; run(1); assert.equal(m.x, x2);
+});
+
+test('steer: up jumps onto the ledge above; with none, a hop in place and back on the same surface', () => {
+  const { brain, run, m, put } = steerRig();
+  put(1000);
+  brain.steer('molly');
+  brain.steerInput({ down: ['up'], pressed: ['up'] });
+  assert.equal(m.state, 'jump');
+  run(2);
+  assert.deepEqual([m.surface.type, m.surface.id, m.y], ['ledge', 5, 600]);
+  brain.steerInput({ down: [], pressed: [] });
+  brain.steerInput({ down: ['up'], pressed: ['up'] });          // nothing above the window top
+  assert.equal(m.state, 'jump');
+  const x = m.x; run(1.5);
+  assert.deepEqual([m.surface.type, m.surface.id, m.y], ['ledge', 5, 600]);
+  assert.ok(Math.abs(m.x - x) < 1);
+  put(300);                                                       // and on a floor with no window overhead
+  brain.steerInput({ down: [], pressed: ['up'] });
+  assert.equal(m.state, 'jump');
+  run(1.5);
+  assert.deepEqual([m.surface.type, m.y], ['floor', 1080]);
+});
+
+test('steer: up beside a window side climbs', () => {
+  const { brain, run, m, put, scale } = steerRig();
+  put(WIN.left - 18 * scale - 2);
+  brain.steer('molly');
+  brain.steerInput({ down: [], pressed: ['up'] });
+  assert.equal(m.state, 'climb');
+  run(6);
+  assert.deepEqual([m.surface.type, m.surface.id, m.y], ['ledge', 5, 600]);
+});
+
+test('steer: down from a ledge lands on the floor below; on a floor it does nothing', () => {
+  const { brain, run, m, put } = steerRig();
+  put(1000, true);
+  brain.steer('molly');
+  brain.steerInput({ down: [], pressed: ['down'] });
+  assert.equal(m.state, 'jump');
+  run(2);
+  assert.deepEqual([m.surface.type, m.y], ['floor', 1080]);
+  brain.steerInput({ down: [], pressed: ['down'] });
+  assert.equal(m.state, 'stand');
+});
+
+test('steer: space pounces ahead on her own surface, clamped to it', () => {
+  const { brain, run, m, put } = steerRig();
+  put(300); m.facing = 1;
+  brain.steer('molly');
+  brain.steerInput({ down: [], pressed: ['space'] });
+  assert.equal(m.state, 'jump');
+  run(1.5);
+  assert.ok(Math.abs(m.x - 360) < 1 && m.y === 1080);
+  put(WIN.right - 20, true); m.facing = 1;
+  brain.steerInput({ down: [], pressed: ['space'] });
+  run(1.5);
+  assert.deepEqual([m.surface.type, m.surface.id], ['ledge', 5]);
+  assert.ok(m.x <= WIN.right);
+});
+
+test('steer: s/l/z hold the rest until the next input', () => {
+  const { brain, run, m, put } = steerRig();
+  put(300);
+  brain.steer('molly');
+  for (const [key, state] of [['s', 'sit'], ['l', 'loaf'], ['z', 'sleep']]) {
+    brain.steerInput({ down: [], pressed: [key] });
+    run(30);
+    assert.equal(m.state, state);
+  }
+  brain.steerInput({ down: ['left'], pressed: [] });
+  run(0.2);
+  assert.equal(m.state, 'walk');
+});
+
+test('steer: mouse mode walks to the pointer x and goes up when the pointer is over the ledge', () => {
+  const { brain, run, m, put } = steerRig();
+  put(300);
+  brain.setCursor(300, 900);
+  brain.steer('molly');
+  brain.setCursor(500, 1000);                                     // more than 40 px away: the mouse takes over
+  run(4);
+  assert.ok(Math.abs(m.x - 500) <= 6, `x ${m.x}`);
+  assert.equal(m.state, 'stand');
+  brain.setCursor(1000, 560);                                     // over the window's top
+  run(8);                                                         // she was by the window's side, so she climbs it
+  assert.deepEqual([m.surface.type, m.surface.id], ['ledge', 5]);
+  brain.setCursor(1100, 1000);                                    // far below her ledge
+  run(3);
+  assert.equal(m.surface.type, 'floor');
+  brain.setCursor(1100, 1010);                                    // a small move keeps mouse mode; a key takes back over
+  brain.steerInput({ down: ['left'], pressed: [] });
+  const x = m.x; run(1);
+  assert.ok(m.x < x);
+});
+
+test('steer: 60 s idle releases her; the other cat kept deciding throughout', () => {
+  const { brain, run, m, put, cat } = steerRig();
+  put(300);
+  brain.steer('molly');
+  const states = new Set();
+  run(59, () => states.add(cat('ciggy').state));
+  assert.equal(brain.steering, 'molly');
+  assert.ok(states.size > 1, [...states].join());
+  brain.steerInput({ down: [], pressed: ['z'] });
+  run(59);
+  assert.equal(brain.steering, 'molly');
+  run(2);
+  assert.equal(brain.steering, null);
+  assert.notEqual(m.dur, Infinity);                              // a held rest ends with steering
+});
+
+test('steer: ignored while paused; pause and hiding stop steering', () => {
+  const { brain, cat } = steerRig();
+  brain.setSettings({ paused: true });
+  brain.steer('molly');
+  assert.equal(brain.steering, null);
+  brain.setSettings({ paused: false });
+  brain.steer('nobody');
+  assert.equal(brain.steering, null);
+  brain.steer('molly');
+  assert.equal(brain.steering, 'molly');
+  brain.setSettings({ paused: true });
+  assert.equal(brain.steering, null);
+  brain.setSettings({ paused: false });
+  brain.steer('molly');
+  brain.setSettings({ cats: { molly: { shown: false } } });
+  assert.equal(brain.steering, null);
+  brain.steer('molly');
+  assert.equal(brain.steering, null);
+  assert.equal(cat('molly'), undefined);
+});
+
+test('steer: a cuddling cat\'s cuddle ends for both; a held cat stays held, then steering resumes after release', () => {
+  const { brain, run, m, put, cat } = steerRig();
+  put(300);
+  const c = cat('ciggy');
+  Object.assign(c, { x: 340, y: 1080, surface: { type: 'floor', id: 1 }, state: 'cuddle', dur: 60, t0: 1e9, data: { partner: 'molly' } });
+  Object.assign(m, { state: 'cuddle', data: { partner: 'ciggy' } });
+  brain.steer('molly');
+  assert.notEqual(m.state, 'cuddle');
+  assert.notEqual(c.state, 'cuddle');
+  brain.steer(null);
+  put(300);
+  brain.steer('molly');
+  brain.setCursor(300, 1000);
+  brain.input({ type: 'grab', id: 'molly' });
+  brain.steerInput({ down: ['right'], pressed: [] });
+  run(1);
+  assert.equal(m.state, 'held');
+  assert.equal(brain.steering, 'molly');
+  brain.input({ type: 'release' });
+  run(1.5);
+  const x = m.x; run(1);
+  assert.equal(m.state, 'walk');
+  assert.ok(m.x > x);
+});
+
+test('steer: other cats do not cuddle, play with the toy or follow the cursor to the steered cat', () => {
+  const { brain, run, m, put, cat } = steerRig({ settings: { activity: 'calm' } });
+  put(300); m.state = 'sit'; m.dur = Infinity;
+  Object.assign(cat('ciggy'), { x: 360, y: 1080, surface: { type: 'floor', id: 1 }, state: 'stand', dur: 0 });
+  brain.steer('molly');
+  brain.steerInput({ down: [], pressed: ['s'] });
+  brain.tossToy();
+  let cuddled = false;
+  run(40, f => { if (f.cats.some(a => a.state === 'cuddle')) cuddled = true; });
+  assert.equal(cuddled, false);
+  assert.equal(m.state, 'sit');
+  brain.setCursor(m.x + 100, m.y - 40); brain.setCursor(m.x + 105, m.y - 40);
+  assert.equal(m.state, 'sit');
+});
+
+test('steer: a frozen screen (fullscreen app) freezes her, and steering survives it', () => {
+  const { brain, run, m, put } = steerRig();
+  put(300);
+  brain.steer('molly');
+  brain.setWorld({ displays: [{ ...A, covered: true }], windows: [WIN] });
+  brain.steerInput({ down: ['right'], pressed: [] });
+  const x = m.x; run(3);
+  assert.equal(m.x, x);
+  assert.equal(brain.steering, 'molly');
+  brain.setWorld({ displays: [A], windows: [WIN] });
+  run(1);
+  assert.ok(m.x > x);
+});
+
+test('frame.steered is the id while steering, else null', () => {
+  const { brain } = steerRig();
+  assert.equal(brain.tick().steered, null);
+  brain.steer('ciggy');
+  assert.equal(brain.tick().steered, 'ciggy');
+  brain.steer(null);
+  assert.equal(brain.tick().steered, null);
+});
+
+test('steer: a standing cat in mouse mode re-plans at most every 0.25 s', () => {
+  const { brain, run, m, put } = steerRig({ settings: { cats: { ciggy: { shown: false } } } });
+  put(300); m.dur = 0;
+  brain.setCursor(300, 900);
+  brain.steer('molly');
+  brain.setCursor(303, 1000);                                     // mouse mode, but she is already under it
+  let reads = 0, ledges = brain.world.ledges;
+  Object.defineProperty(brain.world, 'ledges', { get() { reads++; return ledges; } });   // each plan reads the ledges once
+  run(1);
+  assert.ok(reads >= 1 && reads <= 5, `plans ${reads}`);
+});
+
+test('steer: a press just before landing is applied after it; an older one is dropped', () => {
+  for (const [wait, expectJump] of [[0.25, true], [0, false]]) {
+    const { brain, run, m, put } = steerRig();
+    put(1000);
+    brain.steer('molly');
+    brain.steerInput({ down: [], pressed: ['space'] });          // a 0.44 s hop
+    assert.equal(m.state, 'jump');
+    run(wait);
+    brain.steerInput({ down: ['up'], pressed: ['up'] });
+    let guard = 0;
+    while (m.state === 'jump' && guard++ < 40) run(0.05);
+    assert.equal(m.state, 'stand');
+    run(0.05);
+    assert.equal(m.state === 'jump', expectJump, `wait ${wait}: ${m.state}`);
+  }
+});
+
+/* ---------- steering: final-review fixes ---------- */
+
+const twoRig = (opts = {}) => {
+  const r = rig({ displays: [A, B], windows: [], settings: { cats: { ciggy: { shown: false } } }, ...opts });
+  const m = r.cat('molly');
+  const put = (x, floorId = 1) => {
+    const d = floorId === 1 ? A : B;
+    Object.assign(m, { x, y: d.work.y + d.work.height, surface: { type: 'floor', id: floorId }, state: 'stand', dur: 60, t0: 1e9 });
+  };
+  return { ...r, m, put };
+};
+
+test('steer: a covered screen does not renew the idle timer (keys or mouse), so the keys are freed at 60 s', () => {
+  for (const viaMouse of [false, true]) {
+    const { brain, run, m, put } = steerRig();
+    put(300);
+    brain.steer('molly');
+    brain.setCursor(300, 900);
+    brain.setWorld({ windows: [], displays: [{ ...A, covered: true }] });   // the screen is taken by a fullscreen app
+    for (let s = 0; s < 58; s++) {
+      if (viaMouse) brain.setCursor(300 + s * 7, 900); else brain.steerInput({ down: ['right'], pressed: ['up'] });
+      run(1);
+    }
+    assert.equal(brain.steering, 'molly');
+    run(3);
+    assert.equal(brain.steering, null, viaMouse ? 'mouse' : 'keys');
+  }
+});
+
+test('steer: small pointer moves renew the idle timer in key mode, without leaving key mode', () => {
+  const { brain, run, m, put } = steerRig();
+  put(300);
+  brain.steer('molly');
+  brain.setCursor(300, 900);
+  brain.steerInput({ down: ['right'], pressed: [] });
+  brain.steerInput({ down: [], pressed: [] });
+  for (let i = 0; i < 4; i++) {                                    // 10 px every 30 s for 2 minutes, back and forth
+    run(30);
+    brain.setCursor(i % 2 ? 300 : 310, 900);
+    assert.equal(brain.steering, 'molly', `at ${(i + 1) * 30} s`);
+  }
+  assert.equal(brain.steering, 'molly');
+  const x0 = m.x;                                                  // still key mode: a held arrow drives her, the pointer does not
+  brain.steerInput({ down: ['left'], pressed: [] });
+  run(1);
+  assert.ok(m.x < x0, `x ${m.x} vs ${x0}`);
+});
+
+test('steer: a move just under 40 px from the last key stays in key mode, just over switches to mouse mode', () => {
+  for (const [dx, mouse] of [[39, false], [41, true]]) {
+    const { brain, run, m, put } = steerRig();
+    put(100);
+    brain.steer('molly');
+    brain.setCursor(300, 900);
+    brain.steerInput({ down: ['right'], pressed: [] });
+    brain.steerInput({ down: [], pressed: [] });
+    run(0.5);
+    const x0 = m.x;
+    brain.setCursor(300 + dx, 900);
+    run(4);
+    if (mouse) assert.ok(m.x > x0 + 20, `dx ${dx}: x ${m.x} vs ${x0}`);
+    else assert.ok(Math.abs(m.x - x0) < 1, `dx ${dx}: x ${m.x} vs ${x0}`);
+  }
+});
+
+test('steer: the first cursor point after steering began with none known is a reference, not a movement', () => {
+  const { brain, run, m, put } = steerRig();
+  put(100);
+  brain.steer('molly');
+  run(50);
+  brain.setCursor(500, 900);
+  const x0 = m.x;
+  run(4);
+  assert.ok(Math.abs(m.x - x0) < 1, 'she did not head for the pointer');
+  run(8);
+  assert.equal(brain.steering, null);                              // 50 s + 12 s: the first point did not renew
+});
+
+test('steer: no key and no pointer movement for 60 s ends steering', () => {
+  const { brain, run, put } = steerRig();
+  put(300);
+  brain.steer('molly');
+  brain.setCursor(300, 900);
+  brain.steerInput({ down: ['right'], pressed: [] });
+  brain.steerInput({ down: [], pressed: [] });
+  run(58);
+  assert.equal(brain.steering, 'molly');
+  run(4);
+  assert.equal(brain.steering, null);
+});
+
+test('steer: setCursor with the same coordinates is not movement and does not renew', () => {
+  for (const mouseMode of [false, true]) {
+    const { brain, run, put } = steerRig();
+    put(300);
+    brain.steer('molly');
+    brain.setCursor(300, 900);
+    if (!mouseMode) { brain.steerInput({ down: ['right'], pressed: [] }); brain.steerInput({ down: [], pressed: [] }); }
+    else brain.setCursor(500, 900);
+    for (let s = 0; s < 58; s++) { brain.setCursor(mouseMode ? 500 : 300, 900); run(1); }
+    assert.equal(brain.steering, 'molly');
+    run(4);
+    assert.equal(brain.steering, null, mouseMode ? 'mouse' : 'key');
+  }
+});
+
+test('steer: pointer movement while her screen is covered does not renew in key mode either', () => {
+  const { brain, run, put } = steerRig();
+  put(300);
+  brain.steer('molly');
+  brain.setCursor(300, 900);
+  brain.steerInput({ down: ['right'], pressed: [] });
+  brain.steerInput({ down: [], pressed: [] });
+  brain.setWorld({ windows: [], displays: [{ ...A, covered: true }] });
+  for (let s = 0; s < 58; s++) { brain.setCursor(300 + (s % 2) * 10, 900); run(1); }
+  assert.equal(brain.steering, 'molly');
+  run(4);
+  assert.equal(brain.steering, null);
+});
+
+test('steer: holding right at the floor edge crosses to the neighbouring screen; left crosses back', () => {
+  const { brain, run, m, put } = twoRig();
+  put(1700);
+  brain.steer('molly');
+  brain.steerInput({ down: ['right'], pressed: [] });
+  run(12);
+  assert.equal(m.surface.id, 2, `x ${m.x}`);
+  assert.ok(m.x >= 1968, `x ${m.x}`);
+  brain.steerInput({ down: ['left'], pressed: [] });
+  run(40);
+  assert.equal(m.surface.id, 1);
+});
+
+test('steer: she stops at the edge instead of crossing onto a covered screen, or at the far edge of the last one', () => {
+  const { brain, run, m, put } = twoRig({ displays: [A, { ...B, covered: true }] });
+  put(1700);
+  brain.steer('molly');
+  brain.steerInput({ down: ['right'], pressed: [] });
+  run(12);
+  assert.equal(m.surface.id, 1);
+  assert.ok(m.x <= 1920);
+  assert.equal(m.state, 'stand');
+});
+
+test('steer: in mouse mode, with the pointer on another unblocked floor, she walks to the edge and crosses', () => {
+  const { brain, run, m, put } = twoRig();
+  put(1700);
+  brain.setCursor(1700, 900);
+  brain.steer('molly');
+  brain.setCursor(2600, 1300);                                    // far from the last key: the mouse takes over, over screen B
+  run(12);
+  assert.equal(m.surface.id, 2);
+  run(12);
+  assert.ok(Math.abs(m.x - 2600) <= 6, `x ${m.x}`);
+});
+
+test('steer: in mouse mode a pointer on a covered screen does not pull her across', () => {
+  const { brain, run, m, put } = twoRig({ displays: [A, { ...B, covered: true }] });
+  put(1700);
+  brain.setCursor(1700, 900);
+  brain.steer('molly');
+  brain.setCursor(2600, 1300);
+  run(12);
+  assert.equal(m.surface.id, 1);
+});
+
+test('steer: stopping while she walks makes her stand; a held rest gets a finite normal length', () => {
+  const { brain, run, m, put } = steerRig();
+  put(300);
+  brain.steer('molly');
+  brain.steerInput({ down: ['right'], pressed: [] });
+  run(1);
+  assert.equal(m.state, 'walk');
+  brain.steer(null);
+  assert.equal(m.state, 'stand');
+  for (const [key, state, lo, hi] of [['s', 'sit', 5, 15], ['l', 'loaf', 5, 15], ['z', 'sleep', 20, 40]]) {
+    put(300);
+    brain.steer('molly');
+    brain.steerInput({ down: [], pressed: [key] });
+    run(1);
+    assert.equal(m.state, state);
+    assert.equal(m.dur, Infinity);
+    brain.steer(null);
+    assert.equal(m.state, state, 'she keeps resting, not snapping to stand');
+    assert.ok(Number.isFinite(m.dur));
+    assert.ok(m.dur >= lo && m.dur <= hi + 5, `${state} rests ${m.dur}`);
+  }
+});
+
+test('steer: the brain runs at 33 ms while steering in every look', () => {
+  for (const look of ['pixel', 'photo', '3d']) {
+    const { brain, m, put } = steerRig({ settings: { look, fps3d: 20 } });
+    put(300);
+    brain.steer('molly');
+    brain.steerInput({ down: ['right'], pressed: [] });
+    assert.equal(brain.tick().rate, 33, look);
+  }
+});

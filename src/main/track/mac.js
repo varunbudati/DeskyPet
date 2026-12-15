@@ -21,6 +21,7 @@ const CFRelease = cf.func('void CFRelease(void *obj)');
 const CGWindowListCopyWindowInfo = cg.func('void *CGWindowListCopyWindowInfo(uint32_t option, uint32_t relativeTo)');
 const CGRectMakeWithDictionaryRepresentation = cg.func('bool CGRectMakeWithDictionaryRepresentation(void *dict, _Out_ DP_CGRect *rect)');
 const CGEventSourceButtonState = cg.func('bool CGEventSourceButtonState(int32_t state, uint32_t button)');
+const CGEventSourceKeyState = cg.func('bool CGEventSourceKeyState(int32_t state, uint16_t key)');
 
 const UTF8 = 0x08000100;                 // kCFStringEncodingUTF8
 const SINT64 = 4, DOUBLE = 13;           // kCFNumberSInt64Type, kCFNumberDoubleType
@@ -85,4 +86,13 @@ function primaryButtonDown() {
   return CGEventSourceButtonState(COMBINED_SESSION, LEFT_BUTTON);
 }
 
-module.exports = { kind: 'mac', cursorKnown: true, listWindows, foreground, primaryButtonDown };
+// The steering keys held right now, by the brain's key names (see steer.js).
+// Virtual key codes of the ANSI layout; shift has a left and a right key.
+const KEY_CODES = { left: [123], right: [124], down: [125], up: [126], space: [49], esc: [53], shift: [56, 60], s: [1], l: [37], z: [6] };
+function keysDown() {
+  const out = new Set();
+  for (const [name, codes] of Object.entries(KEY_CODES)) if (codes.some(c => CGEventSourceKeyState(COMBINED_SESSION, c))) out.add(name);
+  return out;
+}
+
+module.exports = { kind: 'mac', cursorKnown: true, listWindows, foreground, primaryButtonDown, keysDown };
