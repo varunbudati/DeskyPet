@@ -38,11 +38,11 @@ export function spanOf(cat, world) {
 }
 
 const fits = (l, hw) => l.x1 - l.x0 >= 2 * hw;
-const ledgesAbove = (cat, world) =>
+export const ledgesAbove = (cat, world) =>
   world.ledges.filter(l => l.y < cat.y - 30 && fits(l, cat.halfWidth) && !blocked(world, l.display) &&
     !(cat.surface.type === 'ledge' && cat.surface.id === l.id));
 
-function climbOption(cat, world, ledge) {
+export function climbOption(cat, world, ledge) {
   const hw = cat.halfWidth, span = spanOf(cat, world);
   const options = [];
   for (const s of world.sides) {
@@ -56,6 +56,29 @@ function climbOption(cat, world, ledge) {
   // The nearer side: less walking before the climb.
   options.sort((a, b) => Math.abs(a.via.standX - cat.x) - Math.abs(b.via.standX - cat.x));
   return options[0] || null;
+}
+
+// Steering: the nearest ledge over x that she could get onto from where she is (null if none).
+export function ledgeAboveAt(cat, world, x) {
+  let best = null;
+  for (const l of ledgesAbove(cat, world)) {
+    if (x < l.x0 || x > l.x1) continue;
+    if (!best || l.y > best.y) best = l;
+  }
+  return best;
+}
+
+// Steering: where a hop down from a ledge at x would land (null on a floor, or onto a covered screen).
+export function surfaceBelowAt(cat, world, x) {
+  if (cat.surface.type !== 'ledge') return null;
+  const s = surfaceUnder(world, x, cat.y + 1), hw = cat.halfWidth;
+  if (s.type === 'floor') {
+    const f = floorById(world, s.id);
+    return blocked(world, s.id) ? null : { tx: clampToFloor(f, x, hw), ty: s.y, surface: s };
+  }
+  const l = world.ledges.find(l => l.id === s.id && x >= l.x0 && x <= l.x1);
+  if (!l || blocked(world, l.display)) return null;
+  return { tx: Math.min(Math.max(x, l.x0 + hw), Math.max(l.x0 + hw, l.x1 - hw)), ty: s.y, surface: s };
 }
 
 export function planAscent(cat, world, rng) {
@@ -79,12 +102,24 @@ export function planAscent(cat, world, rng) {
 
 // Going to another screen: walk to this floor's edge facing it, then hop
 // (if it's within reach) or leap onto that screen's floor, near its edge.
-export function planRoam(cat, world, rng) {
+// The unblocked floor right beside hers in a direction (1 right, -1 left): the nearest one wholly past her edge, or null.
+export function floorBeside(cat, world, dir) {
+  const cur = cat.surface.type === 'floor' && floorById(world, cat.surface.id);
+  if (!cur) return null;
+  const gap = f => dir > 0 ? f.x0 - cur.x1 : cur.x0 - f.x1;
+  const side = world.floors.filter(f => f !== cur && !blocked(world, f.id) && gap(f) >= 0);
+  side.sort((a, b) => gap(a) - gap(b) || Math.abs(a.y - cur.y) - Math.abs(b.y - cur.y));
+  return side[0] || null;
+}
+
+// A jump to another screen's floor: `target` (an unblocked floor) when given, else a random one.
+export function planRoam(cat, world, rng, target = null) {
   if (cat.surface.type !== 'floor') return null;
   const cur = floorById(world, cat.surface.id);
   const others = world.floors.filter(f => f !== cur && !blocked(world, f.id));
   if (!cur || !others.length) return null;
-  const to = others[Math.floor(rng() * others.length)];
+  if (target && !others.includes(target)) return null;
+  const to = target || others[Math.floor(rng() * others.length)];
   const hw = cat.halfWidth;
   const dir = to.x0 >= cur.x1 ? 1 : to.x1 <= cur.x0 ? -1 : 0;
   const edgeX = dir === 1 ? cur.x1 - hw : dir === -1 ? cur.x0 + hw : clampToFloor(cur, cat.x, hw);

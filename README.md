@@ -10,20 +10,22 @@ Desk cats for Windows, macOS and Linux. They walk along the bottom of your scree
 
 ## About
 
-DesktopPet is a free, open-source desktop companion built with Electron. It adds animated cats to your desktop without accounts or telemetry, and it never checks for updates on its own (the Check for updates button in Settings sends one request to GitHub, only when you click it, and Download and install fetches the new version from GitHub only when you click that). Cats can be fully stylized pixel art or custom photo cut-outs of real cats.
+DesktopPet is a free, open-source desktop companion built with Electron. It adds animated cats to your desktop without accounts or telemetry, and it never checks for updates on its own (the Check for updates button in Settings sends one request to GitHub, only when you click it, and Download and install fetches the new version from GitHub only when you click that). Cats can be fully stylized pixel art, a stylised 3D cat painted from the same design, or custom photo cut-outs of real cats.
 
 ### Features
 
 - Walk, climb, nap, chase toys, and interact with open windows
 - Pet and drag cats across one or more monitors
 - Use built-in pixel cats or add your own
+- Steer a cat like a game (Ctrl+Alt+K, or Steer a cat in the tray menu): arrows walk, Shift runs, Up jumps or climbs, Down hops down, Space pounces, S sits, L loafs, Z sleeps, Esc stops; or let her follow your mouse
 - Create a pixel cat with live coat and color pickers
 - Create a photo cat from local images with a guided AI workflow
+- Switch to a 3D look, where each cat is a stylised 3D cat painted from her pixel design, at a smoothness you choose from 12 to 60 frames a second; it falls back to pixel art where 3D can't run
 - Keep everything local: no accounts or telemetry
 
 ![Cats on a desktop, pixel look](docs/images/desktop-pixel.png)
 
-Every cat has two looks, switched any time from the tray icon: **pixel art** (drawn in code) and **real photos** (cut-outs of the actual cat).
+Every cat has three looks, switched any time from the tray icon: **pixel art** (drawn in code), **real photos** (cut-outs of the actual cat) and **3D** (a stylised 3D cat painted from her pixel design; it falls back to pixel art where 3D can't run).
 
 ![Cats on a desktop, photo look](docs/images/desktop-photo.png)
 
@@ -55,7 +57,7 @@ Download one of these from [Releases](https://github.com/varunbudati/DeskyPet/re
 What works depends on your session:
 
 - **X11** (Xfce, Cinnamon, MATE, or KDE and GNOME on Xorg): everything, as on Windows.
-- **Wayland** (the default on current Ubuntu, Fedora and KDE): Wayland keeps other apps' windows and the pointer private, so the cats only walk along the bottoms of your screens. They can't climb onto windows, come over to the pointer, or be petted or picked up. For all of that, pick the Xorg session on the login screen (on Ubuntu, "Ubuntu on Xorg").
+- **Wayland** (the default on current Ubuntu, Fedora and KDE): Wayland keeps other apps' windows and the pointer private, so the cats only walk along the bottoms of your screens. They can't climb onto windows, come over to the pointer, or be petted or picked up, and steering a cat isn't available either. For all of that, pick the Xorg session on the login screen (on Ubuntu, "Ubuntu on Xorg").
 
 Two more things to know:
 
@@ -76,12 +78,14 @@ npm run dist:mac   # build the .dmg for this Mac in dist/ (on macOS)
 
 ## Using it
 
-Everything is controlled from the tray icon (it may sit in the tray overflow). **Open DesktopPet** opens the app window: a card per cat, plus look, size, activity, screens and start at login (called Start with Windows on Windows).
+Everything is controlled from the tray icon (it may sit in the tray overflow). **Open DesktopPet** opens the app window: a card per cat, plus look (pixel, photo or 3D), 3D smoothness, size, activity, screens and start at login (called Start with Windows on Windows).
 
 - Click a cat to pet her, drag her to pick her up.
+- **3D smoothness** (Settings, shown while the look is 3D) sets how many frames a second a moving 3D cat is drawn at: 12, 20, 30 (the default) or 60. Higher is smoother and uses more CPU: with 6 large cats the app used about 11%, 15%, 49% and 104% more than the Pixel look at 12, 20, 30 and 60 (measured; see docs/ARCHITECTURE.md). Resting cats are redrawn about 4 times a second at any setting.
 - **Toss a toy** drops a felt mouse for the cats to bat.
 - **Pin a perch** places a cushion on a window ledge for them to settle on.
 - **Settle down for 25 minutes** sends everyone off to nap.
+- **Steer a cat** from the tray (or press Ctrl+Alt+K, Cmd+Option+K on a Mac; if another app already uses that shortcut, use the tray) to drive a cat (the hotkey picks the cat nearest the pointer; the tray picks by name); she goes back to her own life on Esc, on the hotkey again, or after a minute without input (moving the pointer counts as input, so the keys stay captured while you work with the mouse). While steering, the arrow keys, Space, S, L, Z and Esc don't reach other apps, with or without Shift. On Linux Wayland steering isn't available: Wayland keeps the pointer and other apps' keys private, so the tray entry is greyed out. It works on X11. She can cross to a neighbouring screen: hold the arrow at the edge, or move the pointer onto it.
 - Cats hide on a screen while a fullscreen app (video, game) covers it, and clicks pass straight through to your windows everywhere except on a cat.
 
 ![The Cats page](docs/images/app-cats.png)
@@ -112,13 +116,13 @@ bash tools/linux-ci.sh             # the Linux checks CI runs on a virtual X dis
 bash tools/mac-ci.sh               # the macOS checks CI runs (macOS only; opens TextEdit and installs to ~/Applications)
 ```
 
-The three check scripts start `python -m http.server`, so they need Python on PATH, and Chrome at its default install path or `CHROME=<path>` set (`PORT=<n>` changes the default port 8765).
+The three check scripts start `python -m http.server --bind 127.0.0.1`, so they need Python on PATH, and Chrome at its default install path or `CHROME=<path>` set (`PORT=<n>` changes the default port 8765).
 
-The simulator and previews are plain pages; serve the repo root with `python -m http.server 8765` and open:
+The simulator and previews are plain pages; serve the repo root with `python -m http.server 8765 --bind 127.0.0.1` and open:
 
-- `http://localhost:8765/tools/sim.html?look=pixel` runs the brain and overlay on a fake two-screen desktop
-- `http://localhost:8765/tools/app-preview.html#/cats` shows the app window with a stubbed backend (`?clean` hides the test-only cats)
-- `http://localhost:8765/tools/poses.html` shows every pixel pose
+- `http://127.0.0.1:8765/tools/sim.html?look=pixel` runs the brain and overlay on a fake two-screen desktop (add `&steer=molly` to steer her with the keys; click the page first)
+- `http://127.0.0.1:8765/tools/app-preview.html#/cats` shows the app window with a stubbed backend (`?clean` hides the test-only cats)
+- `http://127.0.0.1:8765/tools/poses.html` shows every pixel pose
 
 How the code fits together is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

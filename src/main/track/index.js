@@ -6,6 +6,8 @@
 //   foreground()        the focused window as { id, rectPhys }, or null
 //   primaryButtonDown() is the primary mouse button held: true, false, or null
 //                       when this system can't tell
+//   keysDown()          the steering keys now held, as a Set of 'left' 'right' 'up' 'down'
+//                       'shift' 'space' 's' 'l' 'z' 'esc', or null when this system can't tell
 //   compositing()       (X11 only) is a compositing manager running: true,
 //                       false, or null when it can't be told
 // A system without a tracker of its own gets the fallback (none.js).

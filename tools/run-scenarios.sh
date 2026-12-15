@@ -7,7 +7,7 @@ CHROME="${CHROME:-/c/Program Files/Google/Chrome/Application/chrome.exe}"
 
 SERVER_PID=""
 if ! curl -s -o /dev/null http://127.0.0.1:$PORT/; then
-  python -m http.server $PORT >/dev/null 2>&1 &
+  python -m http.server $PORT --bind 127.0.0.1 >/dev/null 2>&1 &
   SERVER_PID=$!
   for _ in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null http://127.0.0.1:$PORT/ && break; sleep 0.5; done
 fi
@@ -15,9 +15,9 @@ cleanup() { [[ -n "$SERVER_PID" ]] && kill "$SERVER_PID" 2>/dev/null; return 0; 
 trap cleanup EXIT
 
 status=0
-for spec in "hover-hold 8000" "lost-mouseup 8000" "pin-click 8000" "climb-walls 8000" "climb-walls 8000 &look=photo" "photo-loop 9000 &look=photo" "pixel-fallback 8000 &look=photo" "photo-broken 8000 &look=photo" "frame-missing 9000 &look=photo" "photo-picks 45000 &look=photo" "pair-cuddle 8000 &look=photo" "two-pairs 8000 &look=photo" "roam 250000"; do
+for spec in "hover-hold 8000" "lost-mouseup 8000" "pin-click 8000" "climb-walls 8000" "climb-walls 8000 &look=photo" "photo-loop 9000 &look=photo" "pixel-fallback 8000 &look=photo" "photo-broken 8000 &look=photo" "frame-missing 9000 &look=photo" "photo-picks 45000 &look=photo" "pair-cuddle 8000 &look=photo" "two-pairs 8000 &look=photo" "climb-walls 30000 &look=3d" "3d-feet 60000 &look=3d" "3d-held 30000 &look=3d" "3d-size 30000 &look=3d" "3d-context 30000 &look=3d" "3d-fallback 15000 &look=3d&nowebgl=1" "3d-fallback 15000 &look=3d&model=missing" "steer 9000" "roam 250000"; do
   set -- $spec
-  line=$("$CHROME" --headless=new --disable-gpu --window-size=1600,900 --virtual-time-budget=$2 --dump-dom "http://127.0.0.1:$PORT/tools/sim.html?scenario=$1&activity=playful$3" 2>/dev/null | grep -oE 'SCENARIO [a-z0-9-]+: (PASS|FAIL)[^<]*')
+  line=$("$CHROME" --headless=new --disable-gpu --enable-unsafe-swiftshader --use-angle=swiftshader --window-size=1600,900 --virtual-time-budget=$2 --dump-dom "http://127.0.0.1:$PORT/tools/sim.html?scenario=$1&activity=playful$3" 2>/dev/null | grep -oE 'SCENARIO [a-z0-9-]+: (PASS|FAIL)[^<]*')
   echo "${line:-SCENARIO $1: NO RESULT}"
   [[ "$line" == *PASS* ]] || status=1
 done

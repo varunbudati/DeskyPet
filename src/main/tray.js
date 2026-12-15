@@ -14,15 +14,27 @@ function menuTemplate(settings, displays, primaryId, change, actions, cats = [],
     enabled: shown(id) || shownCount < maxShown,
     click: item => change({ cats: { [id]: { ...settings.cats?.[id], shown: item.checked } } }),
   });
+  // "Steer a cat": a radio per cat that is out, checked for the steered one. Disabled while paused, with nobody out,
+  // or where neither the keys nor the pointer can be had (`steerSupported` false: no tracker and no pointer).
+  const steerables = actions.steerables || [];
+  const steerItem = {
+    label: 'Steer a cat', enabled: !settings.paused && steerables.length > 0 && actions.steerSupported !== false,
+    submenu: [
+      ...steerables.map(({ id, name }) => ({ label: name.replace(/&/g, '&&'), type: 'radio', checked: actions.steering === id, click: () => actions.steer(id) })),
+      { type: 'separator' },
+      { label: 'Stop steering', enabled: actions.steering != null, click: actions.stopSteer },
+    ],
+  };
   return [
     { label: 'Open DesktopPet', click: actions.openApp },
     { type: 'separator' },
     { label: 'Toss a toy', enabled: !settings.paused && !actions.quiet, click: actions.tossToy },
     { label: actions.placing ? 'Cancel perch placement' : 'Pin a perch…', enabled: !settings.paused, click: actions.beginPin },
     ...(actions.pinned ? [{ label: 'Remove perch', click: actions.removePin }] : []),
+    steerItem,
     { label: actions.quiet ? 'End quiet time' : 'Settle down for 25 minutes', enabled: !settings.paused, click: actions.toggleQuiet },
     { type: 'separator' },
-    { label: 'Look', submenu: [radio('Pixel art', 'look', 'pixel'), radio('Real photos', 'look', 'photo')] },
+    { label: 'Look', submenu: [radio('Pixel art', 'look', 'pixel'), radio('Real photos', 'look', 'photo'), radio('3D', 'look', '3d')] },
     ...cats.map(cat),
     { label: 'Screens', submenu: [
       { label: 'All screens (roam freely)', type: 'radio', checked: !displays.some(d => d.id === settings.display), click: () => change({ display: null }) },

@@ -56,3 +56,9 @@ test('a closed window drops out', { skip }, async () => {
   await until('the TextEdit window gone', () => !t.listWindows(0).some(x => x.id === w.id));
   pid = 0;
 });
+
+test('keysDown() is a Set (nothing held while the test runs)', { skip }, () => {
+  const k = t.keysDown();
+  assert.ok(k instanceof Set);
+  assert.ok(!k.has('esc'));
+});

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { computeWorld } from '../src/renderer/logic/surfaces.mjs';
-import { ACTIVITY, chooseAction, planAscent, planRoam, wantsCuddle } from '../src/renderer/logic/behavior.mjs';
+import { ACTIVITY, chooseAction, planAscent, planRoam, wantsCuddle, ledgeAboveAt, surfaceBelowAt } from '../src/renderer/logic/behavior.mjs';
 
 const A = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, work: { x: 48, y: 0, width: 1872, height: 1080 } };
 const B = { id: 2, bounds: { x: 1920, y: 0, width: 2560, height: 1440 }, work: { x: 1968, y: 0, width: 2512, height: 1440 } };
@@ -210,4 +210,25 @@ test('only a cat with inspectsEdges sniffs a ledge edge', () => {
   const onLedge = traits => ({ ...cat(400, { type: 'ledge', id: 8, y: 720 }), id: 'molly', traits });
   assert.equal(chooseAction(onLedge({ inspectsEdges: true }), world, () => 0.1).type, 'inspectEdge');
   assert.notEqual(chooseAction(onLedge({ likesHeights: true }), world, () => 0.1).type, 'inspectEdge');
+});
+
+test('ledgeAboveAt picks the nearest ledge over x, and none when there is nothing to land on', () => {
+  const world = computeWorld([win(8, 300, 600, 900, 950), win(9, 400, 300, 800, 500)], D);
+  assert.equal(ledgeAboveAt(cat(500), world, 500).id, 8);                       // the lower of the two
+  assert.equal(ledgeAboveAt(cat(500, { type: 'ledge', id: 8, y: 600 }), world, 500).id, 9);   // from the lower one, the next up
+  assert.equal(ledgeAboveAt(cat(500), world, 1500), null);                      // nothing over x
+  assert.equal(ledgeAboveAt(cat(500, { type: 'ledge', id: 9, y: 300 }), world, 500), null);   // already on top
+});
+
+test('surfaceBelowAt gives the surface a hop down lands on, and nothing from a floor or a covered screen', () => {
+  const world = computeWorld([win(8, 300, 600, 900, 950), win(9, 400, 300, 800, 500)], D);
+  const top = { type: 'ledge', id: 9, y: 300 };
+  const d = surfaceBelowAt(cat(500, top), world, 500);
+  assert.deepEqual(d.surface, { type: 'ledge', id: 8, y: 600 });
+  assert.equal(d.ty, 600);
+  const off = surfaceBelowAt(cat(790, top), world, 1000);                       // past the window: down to the floor, clamped
+  assert.deepEqual(off.surface, { type: 'floor', id: 1, y: 1080 });
+  assert.equal(surfaceBelowAt(cat(500), world, 500), null);
+  world.blocked = new Set([1]);
+  assert.equal(surfaceBelowAt(cat(790, top), world, 1000), null);
 });

@@ -3,13 +3,14 @@
 // tray, the settings and the app window. Coordinates shared with the brain are
 // global DIPs.
 'use strict';
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, net, protocol, screen, shell, dialog } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, net, protocol, screen, shell, dialog, globalShortcut } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { loadSettings, saveSettings, normalize } = require('./store');
 const { displayIsCovered, loginItemOptions, frameTouches, displayLabel, physToDip, dipToPhys } = require('./displays');
 const { menuTemplate } = require('./tray');
+const { createSteering, HOTKEY } = require('./steer');
 const { loadTracker, wantsXWayland } = require('./track');
 const { applyAutostart } = require('./autostart');
 const updater = require('./updater');
@@ -31,7 +32,7 @@ const UPDATE_KIND = updater.installKind({ platform: process.platform, arch: proc
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 if (process.platform === 'win32') app.setAppUserModelId('app.deskypet.desktoppet');   // Windows only: other systems have no such call
 
-let settings, brain, tray, appWin, statusTimer;
+let settings, brain, tray, appWin, statusTimer, steering;
 let catstore, catdef, settingsLogic, updates;   // ES modules, loaded at start
 let catList = { cats: [], problems: [], pairs: {} };
 let userRoot;                  // <userData>/cats
@@ -183,7 +184,7 @@ function brainLoop() {
   try {
     if (!settings.paused) {
       const frame = brain.tick();
-      const key = JSON.stringify(brain.activities);
+      const a = brain.activities, key = `${a.placing}|${a.pinned}|${a.quiet}|${brain.steering}|${[...brain.cats.keys()].join(',')}`;   // what the tray shows
       if (key !== activityKey) { activityKey = key; rebuildTray(); }
       rate = frame.rate;
       // Only screens with something on them get frames, plus one last frame
@@ -302,6 +303,7 @@ async function change(patch) {
   try { saveSettings(app.getPath('userData'), settings); } catch (err) { console.error('[DesktopPet] could not save settings', err); }
   if (settings.startWithWindows !== prev.startWithWindows) applyLoginItem();
   brain.setSettings(settings);
+  steering.setPaused(!!settings.paused);   // pausing ends steering and frees the hotkey; resuming takes it again
   if (settings.display !== prev.display) reconcileOverlays();
   for (const o of overlays.values()) updateVisibility(o);
   broadcast();
@@ -332,6 +334,9 @@ function rebuildTray() {
     openApp: () => openApp(), quit: () => app.quit(), ...brain.activities, tossToy: () => brain.tossToy(), loginLabel: LOGIN_LABEL,
     beginPin: () => brain.beginPin(),
     removePin: () => brain.removePin(), toggleQuiet: () => brain.toggleQuiet(),
+    steerSupported: !(tracker.kind === 'none' && !tracker.cursorKnown),
+    steerables: catList.cats.filter(c => brain.cats.has(c.id)).map(({ id, name }) => ({ id, name })), steering: brain.steering,
+    steer: id => { steering.start(id); rebuildTray(); }, stopSteer: () => { steering.stop(); rebuildTray(); },
   }, catList.cats, catdef.MAX_SHOWN);
   tray.setContextMenu(Menu.buildFromTemplate(template));
 }
@@ -529,6 +534,18 @@ function start() {
     brain = createBrain({ cats: catList.cats });
     brain.setPairs(pairCounts());
     brain.setSettings(settings);
+    // The start hotkey: the shown cat nearest the pointer, or stop. Taken by another app: logged once, the tray still works.
+    steering = createSteering({
+      globalShortcut, tracker, brain,
+      hotkey: { accelerator: HOTKEY, onPress: () => {
+        const p = screen.getCursorScreenPoint();
+        steering.toggleNearest(p, [...brain.cats.values()].map(c => ({ id: c.id, x: c.x, y: c.y })));
+        rebuildTray();
+      } },
+      warn: msg => console.error('[DesktopPet]', msg),
+    });
+    steering.setPaused(!!settings.paused);
+    app.on('will-quit', () => steering.setPaused(true));
     await hideNewCatsPastMax([]);   // none known yet: the first six shown stay out, the ones the brain picks
     serveApp();
     // macOS: no Dock icon (the packaged app also says so in Info.plist), and a

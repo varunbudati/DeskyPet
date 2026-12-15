@@ -15,7 +15,7 @@ BASE=test/fixtures/pixel-baseline.json
 # Serve the repo over http unless something already answers; stop only a server this script started.
 SERVER_PID=""
 if ! curl -s -o /dev/null http://127.0.0.1:$PORT/; then
-  python -m http.server $PORT >/dev/null 2>&1 &
+  python -m http.server $PORT --bind 127.0.0.1 >/dev/null 2>&1 &
   SERVER_PID=$!
   for _ in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null http://127.0.0.1:$PORT/ && break; sleep 0.5; done
 fi
