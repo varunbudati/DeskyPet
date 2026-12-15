@@ -4,6 +4,8 @@
 import { DEFAULT_PIXEL, PATTERNS, WHITES } from '../../logic/catdef.mjs';
 import { describeToDesign, COATS, EYES, COLLARS } from '../../logic/describe.mjs';
 import { coatRow, withCoatRow, withCustomCoat, withPattern, forcedWhite, errorText } from '../catinfo.mjs';
+import { COAT_PRESETS, applyPreset, presetDesign, surpriseDesign } from '../../logic/coats.mjs';
+import { renderDesignPreview } from '../../looks/pixel.mjs';
 import { h, segmented, swatches, toggle, posePlayer } from '../ui.mjs';
 
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
@@ -41,6 +43,38 @@ export function pixelTab(app, { target, name }) {
     say(same ? 'No change. Try words like white chest, green eyes or red collar.' : 'Made. Fine-tune it below if anything is off.');
   }
 
+  /* ---------- coat presets ---------- */
+  // One click sets the whole coat (pattern, colours, white, eyes); the collar and
+  // fur length stay as they are. Each button is a small drawing of that coat,
+  // named for screen readers. Only for a new cat: a saved cat's hand-made design
+  // isn't one mis-click from being replaced. UNDO takes back the last coat.
+  const frame = h('canvas', { width: 64, height: 48 });
+  // `before` is the design a preset replaced. Any other change (a pick, MAKE) forgets it, so UNDO never throws a hand edit away.
+  let before = null, viaPreset = false;
+  const forget = () => { before = null; undo.style.visibility = 'hidden'; };
+  const give = (next, said) => { before = design; design = next; viaPreset = true; changed(); viaPreset = false; undo.style.visibility = 'visible'; presetMsg.textContent = said; };
+  const presetBtns = COAT_PRESETS.map(p => {
+    const canvas = h('canvas', { width: 38, height: 35, 'aria-hidden': 'true' });
+    // The cat sits in the middle of the 64x48 frame: crop to her, one art pixel per CSS pixel.
+    renderDesignPreview(frame, presetDesign(p), 'sit', 0);
+    const c = canvas.getContext('2d');
+    c.imageSmoothingEnabled = false;
+    c.drawImage(frame, 13, 9, 38, 35, 0, 0, 38, 35);
+    frame.getContext('2d').clearRect(0, 0, 64, 48);
+    const b = h('button', { type: 'button', class: 'preset', 'aria-label': `${p.name} coat`, 'aria-pressed': 'false', title: p.name,
+      onclick: () => give(applyPreset(design, p), `${p.name} coat set.`) }, canvas);
+    return [p, b];
+  });
+  const surprise = h('button', { type: 'button', class: 'preset surprise', title: 'Surprise me: a random, believable coat', 'aria-label': 'Surprise me: a random coat',
+    onclick: () => { const next = surpriseDesign(Math.random, design); give(next, `Surprise: ${describeCoat(next)}.`); } },
+    h('span', { 'aria-hidden': 'true', text: '?' }), h('small', { 'aria-hidden': 'true', text: 'SURPRISE' }));
+  const undo = h('button', { type: 'button', class: 'linkish undo', text: 'UNDO', 'aria-label': 'Undo the last coat', style: 'visibility:hidden',
+    onclick: () => { if (!before) return; design = before; forget(); changed(); (presetBtns.find(([, b]) => b.getAttribute('aria-pressed') === 'true') ?? [null, surprise])[1].focus(); presetMsg.textContent = 'Coat change undone.'; } });
+  const presetMsg = h('p', { class: 'sr', role: 'status' });
+  const describeCoat = d => `${d.pattern} cat, ${d.white === 'none' ? 'no white' : d.white.replace('chestSocks', 'white chest and socks')}`;
+  const presetRow = h('div', { class: 'presets', role: 'group', 'aria-label': 'Coat presets' }, [...presetBtns.map(([, b]) => b), surprise]);
+  const matches = (p) => ['pattern', 'coat', 'light', 'patches', 'white', 'eyes'].every(k => (design[k] ?? null) === (p.design[k] ?? null));
+
   /* ---------- fine-tune ---------- */
   const set = patch => { design = { ...design, ...patch }; changed(); };
   const coat = swatches('coat', Object.entries(COATS).map(([k, r]) => [k, r.coat, `${cap(k)} coat`]), v => {
@@ -62,12 +96,13 @@ export function pixelTab(app, { target, name }) {
     { labelledBy: 'fur-h', cls: 'compact' });
   const row = (id, title, ...kids) => h('div', { class: 'tune-row' }, h('span', { class: 'tl', id, text: title }), h('div', { class: 'tc' }, ...kids));
 
-  function changed() { sync(); player.redraw(); }
+  function changed() { if (!viaPreset && before) forget(); sync(); player.redraw(); }
   // The pickers show the design. A pattern that decides the white (tuxedo,
   // tortie, pointed) shows only that choice, with the reason beside it in
   // the same row: the row keeps its height, so the page doesn't grow a
   // scrollbar when the reason appears.
   function sync() {
+    for (const [p, b] of presetBtns) b.setAttribute('aria-pressed', String(matches(p)));
     coat.set(coatRow(design) ?? design.coat);
     pattern.set(design.pattern);
     const forced = forcedWhite(design.pattern);
@@ -138,10 +173,13 @@ export function pixelTab(app, { target, name }) {
           row('eyes-h', 'EYES', eyes.el),
           row('collar-h', 'COLLAR', collar.el),
           row('fur-h', 'FUR', fur.el, stripesWrap)))),
-    h('div', { class: 'preview-col' },
+    h('div', { class: target ? 'preview-col' : 'preview-col with-presets' },
       h('div', { class: 'box preview-box' }, h('h2', { class: 'lbl', text: 'PREVIEW' }), player.el),
       h('div', { class: 'actions' }, saveBtn, h('a', { class: 'btn ghost', href: target ? `#/cat/${target.id}` : '#/cats', text: 'CANCEL' })),
-      saveErr));
+      saveErr,
+      target ? null : h('div', { class: 'presets-box' },
+        h('div', { class: 'lbl-row' }, h('h2', { class: 'lbl', text: 'START FROM A COAT' }), undo),
+        presetRow, presetMsg)));
 
   sync();
   player.redraw();

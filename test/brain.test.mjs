@@ -864,7 +864,8 @@ test('frame.steered is the id while steering, else null', () => {
 });
 
 test('steer: a standing cat in mouse mode re-plans at most every 0.25 s', () => {
-  const { brain, run, m, put } = steerRig({ settings: { cats: { ciggy: { shown: false } } } });
+  // snow off: in winter every frame hands the ledges to the overlay, which would count as a read
+  const { brain, run, m, put } = steerRig({ settings: { snow: 'off', cats: { ciggy: { shown: false } } } });
   put(300); m.dur = 0;
   brain.setCursor(300, 900);
   brain.steer('molly');
@@ -1089,4 +1090,72 @@ test('steer: the brain runs at 33 ms while steering in every look', () => {
     brain.steerInput({ down: ['right'], pressed: [] });
     assert.equal(brain.tick().rate, 33, look);
   }
+});
+
+/* ---- the ground shadow's surface (frame gy) ---- */
+
+test('brain: gy finite for hop, fall, jump with dur 0, null floor', () => {
+  const win = { id: 11, left: 300, top: 400, right: 800, bottom: 700 };
+  const r = rig({ displays: [A], windows: [win], settings: { cats: { ciggy: { shown: false } } } });
+  const m = r.cat('molly'), floorY = A.work.y + A.work.height;
+  const gyOf = () => r.brain.tick().cats.find(c => c.id === 'molly').gy;
+  // standing: her own feet
+  Object.assign(m, { x: 900, y: floorY, surface: { type: 'floor', id: 1 }, state: 'stand', dur: 1e9, t0: 1e9, data: {} });
+  assert.equal(gyOf(), floorY);
+  // a hop from the window top down to the floor: the ground slides from where she left to where she lands
+  Object.assign(m, { x: 500, y: 400, surface: { type: 'air' }, state: 'jump', dur: 1, t0: 1e9, data: { x0: 500, y0: 400, tx: 900, ty: floorY, arc: 60, surface: { type: 'floor', id: 1 }, offset: null } });
+  assert.equal(gyOf(), 400);   // not yet started (the clock is behind t0): the ground is where she left
+  const rr = rig({ displays: [A], windows: [win], settings: { cats: { ciggy: { shown: false } } } });
+  const mm = rr.cat('molly');
+  rr.run(0.1);
+  Object.assign(mm, { x: 500, y: 400, surface: { type: 'air' }, state: 'jump', dur: 1, t0: 100.1, data: { x0: 500, y0: 400, tx: 900, ty: floorY, arc: 60, surface: { type: 'floor', id: 1 }, offset: null } });
+  const seen = [];
+  rr.run(0.9, f => { const c = f.cats.find(k => k.id === 'molly'); if (c.state === 'jump') seen.push(c.gy); });
+  assert.ok(seen.length > 5 && seen.every(Number.isFinite), 'finite all the way');
+  assert.ok(seen[0] < 460 && seen[seen.length - 1] > floorY - 100, `slides ${seen[0]} .. ${seen[seen.length - 1]}`);
+  assert.ok(seen.every((g, i) => i === 0 || g >= seen[i - 1]), 'monotonic towards the landing');
+  // dur 0: u would be NaN; gy stays finite and is the landing line
+  Object.assign(mm, { x: 500, y: 400, surface: { type: 'air' }, state: 'jump', dur: 0, t0: 1e9, data: { x0: 500, y0: 400, tx: 900, ty: floorY, arc: 60, surface: { type: 'floor', id: 1 }, offset: null } });
+  const z = rr.brain.tick().cats.find(c => c.id === 'molly');
+  assert.ok(Number.isFinite(z.gy), `dur 0 gy ${z.gy}`);
+  // a fall: the surface under her (the floor here)
+  Object.assign(mm, { x: 900, y: 200, surface: { type: 'air' }, state: 'fall', dur: 1e9, t0: 1e9, data: { vy: 0 } });
+  assert.equal(rr.brain.tick().cats.find(c => c.id === 'molly').gy, floorY);
+  // a fall over a window top: its top is the surface
+  Object.assign(mm, { x: 500, y: 200, surface: { type: 'air' }, state: 'fall', dur: 1e9, t0: 1e9, data: { vy: 0 } });
+  assert.equal(rr.brain.tick().cats.find(c => c.id === 'molly').gy, 400);
+  // a fall with the world gone from under her: no crash, no gy
+  rr.brain.setWorld({ windows: [], displays: [] });
+  Object.assign(mm, { x: 500, y: 200, surface: { type: 'air' }, state: 'fall', dur: 1e9, t0: 1e9, data: { vy: 0 } });
+  let f; assert.doesNotThrow(() => { f = rr.brain.tick(); });
+  const fc = f.cats.find(c => c.id === 'molly');
+  assert.ok(fc.gy == null || Number.isFinite(fc.gy));
+  // held and climbing: none
+  for (const state of ['held', 'climb']) {
+    rr.brain.setWorld({ windows: [win], displays: [A] });
+    Object.assign(mm, { x: 300, y: 500, surface: { type: 'air' }, state, dur: 1e9, t0: 1e9, data: { id: 11, side: 'left', offset: 100 } });
+    assert.equal(rr.brain.tick().cats.find(c => c.id === 'molly').gy ?? null, null, state);
+  }
+});
+
+test('brain: exiting cats keep their ground until gone; gone cats are not in the frame', () => {
+  const r = rig({ displays: [A] });
+  let f0; r.run(0.2, f => { f0 = f; });
+  for (const c of f0.cats) assert.ok(Number.isFinite(c.gy), c.id);
+  r.brain.setAway(true);
+  let sawExit = false;
+  r.run(1, f => { for (const c of f.cats) if (r.cat(c.id).exit) { sawExit = true; assert.ok(Number.isFinite(c.gy), c.id + ' exiting keeps her shadow surface'); } });
+  assert.ok(sawExit, 'a cat was seen leaving');
+  r.run(60);
+  assert.equal(r.brain.away, true);
+  assert.equal(r.brain.tick().cats.length, 0);
+});
+
+test('brain: a steered cat keeps her ground height', () => {
+  const r = rig({ displays: [A], settings: { cats: { ciggy: { shown: false } } } });
+  r.run(0.3);
+  r.brain.steer('molly');
+  let last; r.run(0.2, f => { last = f; });
+  const c = last.cats.find(k => k.id === 'molly');
+  assert.ok(Number.isFinite(c.gy));
 });

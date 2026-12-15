@@ -650,3 +650,19 @@ test('recoverRestore: only the ids in the marker come back; an old undo copy of 
   assert.equal(fs.existsSync(path.join(undo, '.swapping')), false);
   assert.deepEqual(recoverRestore(a.userData, a.userRoot), []);
 });
+
+test('restore: a backup keeps each cat\'s size for the cats that exist now and drops it for the rest', () => {
+  const v = validateBackup(bundleOf({ 'tiger/cat.json': OK_CAT('Tiger') }));
+  const withSizes = { ...bundleOf({ 'tiger/cat.json': OK_CAT('Tiger') }), settings: { cats: { tiger: { size: 0.7 }, molly: { size: 1.3 }, ghost: { size: 1.3 }, ciggy: { size: 1 } } } };
+  const bundle = validateBackup(withSizes);
+  assert.equal(bundle.ok, true);
+  assert.equal(bundle.settings.cats.tiger.size, 0.7, 'the backup file itself carries sizes through normalizeSettings');
+  const after = settingsAfterRestore(bundle.settings, normalizeSettings({ display: 1 }), ['molly', 'ciggy', 'tiger']);
+  assert.equal(after.cats.tiger.size, 0.7); assert.equal(after.cats.molly.size, 1.3);
+  assert.equal('ghost' in after.cats, false, 'no entry, so no size, for a cat that is not there');
+  assert.equal('size' in after.cats.ciggy, false, '1 is never stored');
+  assert.equal(v.ok, true);
+  // backup then restore round-trips a size
+  const made = createBackup({ settings: { cats: { molly: { size: 1.15 } } }, userRoot: tmp(), appVersion: '1' });
+  assert.equal(made.bundle.settings.cats.molly.size, 1.15);
+});

@@ -11,6 +11,7 @@ const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), pars
 const OC = hex(OUTLINE);
 
 import { pixelAnchor as anchorOf, PIXEL_HEIGHT } from '../logic/metrics.mjs';
+import { DEFAULT_BANDANA } from '../logic/accessories.mjs';
 export { anchorOf };
 
 const styleCache = new Map();
@@ -214,23 +215,59 @@ function poseGeo(pose, t) {
 // (The sprite is drawn facing right and mirrored by the overlay, so it is right-facing here.)
 const headInfo = H => ({ x: H.x, y: H.y, r: H.r, sleep: !!H.sleep, top: H.y - (H.sleep ? 7 : 8) });
 export function headOf(pose, t = 0) { return headInfo(poseGeo(pose, t).head); }
-const ACC_COLOURS = { red: '#c8283a', white: '#f6f1e7' };
+const ACC_COLOURS = { red: '#c8283a', white: '#f6f1e7', pink: '#e8588c', darkPink: '#b03a6a', yellow: '#ffd84a', blue: '#5ec8e8', glass: '#2a2018' };
 const accPal = cols => { const pal = []; for (const c of [OUTLINE, ...cols]) { const [r, g, b] = hex(c); pal.push([r, g, b, false], [r * .74 | 0, g * .74 | 0, b * .74 | 0, false]); } return pal; };
-const HAT_PAL = accPal([ACC_COLOURS.red, ACC_COLOURS.white]);
-// Poses where the head is at the top edge of the frame (carried by the scruff, climbing): the
-// hat would not fit above it and would be cut off, so she goes bare while she is in them.
+const HAT_PAL = accPal([ACC_COLOURS.red, ACC_COLOURS.white]), PARTY_PAL = accPal([ACC_COLOURS.pink, ACC_COLOURS.yellow, ACC_COLOURS.blue]), BOW_PAL = accPal([ACC_COLOURS.pink, ACC_COLOURS.darkPink]);
+// Poses where the head is at the top edge of the frame (carried by the scruff, climbing): a hat
+// would not fit above it and would be cut off, so she goes bare while she is in them.
 export const HAT_HIDDEN = new Set(['held', 'climb']);
+// Per item, the poses it is left off in. The hats need room above the head; the bow, bandana and
+// glasses sit on the head or neck, so they stay unless the bounds test (test/accessories + the
+// acc-bounds scenario) shows them cut off in a pose.
+const NO_POSES = new Set();
+const HIDDEN_IN = { santa: HAT_HIDDEN, party: HAT_HIDDEN, bow: new Set(['held']), bandana: NO_POSES, glasses: NO_POSES };
+export const hiddenIn = (item, pose) => !!HIDDEN_IN[item]?.has(pose);
 
-function accessoryLayer(acc, H) {
-  const { x, top } = H, C = ACC_COLOURS, up = v => Math.max(1, v);
+function accessoryLayer(acc, H, st) {
+  const { x, y, top } = H, C = ACC_COLOURS, up = v => Math.max(2.5, v), upBall = v => Math.max(4, v);   // keep every piece, outline included, off the frame's top row
   if (acc.item === 'santa') {
     // a floppy cone falling behind her head, a white band and a pompom
     const t = H.sleep ? 2 : 0;   // a sleeping cat's hat droops lower
     renderLayer(HAT_PAL, g => {
       P(g, [[x - 7, top + 1.5], [x + 6, top + 1], [x + 3.5, top - 4.5], [x - 2, top - 7.5 + t], [x - 9, top - 6 + t], [x - 13, top - 1 + t], [x - 10.5, top + t], [x - 7.5, top - 3]].map(([a, b]) => [a, up(b)]), C.red);
       E(g, x - .5, top + 1.2, 7.4, 2, C.white);
-      E(g, x - 13, up(top - 1 + t), 2.3, 2.3, C.white);
+      E(g, x - 13, upBall(top - 1 + t), 2.3, 2.3, C.white);
     });
+  } else if (acc.item === 'party') {
+    renderLayer(PARTY_PAL, g => {
+      const tip = Math.max(top - 9.5, 4.2);   // a short head-top (sit, pet) gets a shorter cone, not a cut-off one
+      P(g, [[x - 3.5, top + 1.5], [x + 4.5, top + 1.5], [x + 1, tip]], C.pink);
+      E(g, x + 1, tip, 1.7, 1.7, C.yellow);
+    }, g => { for (const d of [0, 4]) L(g, x - 5, top + 1 - d, x + 7, top - 3 - d, 1.3, d ? C.yellow : C.blue); });
+  } else if (acc.item === 'bow') {
+    const bx = x + 4, by = top + .5;
+    renderLayer(BOW_PAL, g => {
+      P(g, [[bx, by], [bx - 5, by - 3], [bx - 5, by + 3]], C.pink);
+      P(g, [[bx, by], [bx + 5, by - 3], [bx + 5, by + 3]], C.pink);
+      E(g, bx, by, 1.7, 1.7, C.darkPink);
+    });
+  } else if (acc.item === 'bandana') {
+    const col = acc.colour || st.collar || DEFAULT_BANDANA, pal = accPal([col, C.white]);
+    // hangs from the neck; a low head (asleep, rolling) gets a shorter point rather than one cut off by the frame's bottom
+    const tip = Math.min(y + 13.6, LH - 3.5), ny = Math.min(y + 6.6, tip - 3.5);
+    renderLayer(pal, g => P(g, [[x - 6.5, ny], [x + 7, ny], [x + .5, tip]], col), g => { px(g, x - 1, ny + 1.5, C.white); px(g, x + 2, ny + 1.5, C.white); if (tip - ny > 5) px(g, x + .5, ny + 3.5, C.white); });
+  } else if (acc.item === 'glasses') {
+    // round frames around the eyes, plotted straight into the frame (no outline: it would fill the lens)
+    const F = FINAL.data, [gr, gg, gb] = hex(C.glass);
+    const dot = (i, j) => { if (i >= 0 && j >= 0 && i < LW && j < LH) { const k = (j * LW + i) * 4; F[k] = gr; F[k + 1] = gg; F[k + 2] = gb; F[k + 3] = 255; } };
+    const ring = (cx, cy) => { for (let j = Math.floor(cy - 4); j <= Math.ceil(cy + 4); j++) for (let i = Math.floor(cx - 4); i <= Math.ceil(cx + 4); i++) {
+      const d = Math.hypot(i + .5 - cx, j + .5 - cy);
+      if (d >= 2.4 && d < 3.5) dot(i, j);
+    } };
+    const eyes = H.sleep ? [[x - 4, y - 1], [x + 2.5, y - 1]] : [[x - 4, y - 1.5], [x + 3, y - 1.5]];
+    for (const [ex, ey] of eyes) ring(Math.round(ex) + 1.5, Math.round(ey) + 1.5);
+    const bx = Math.round(eyes[0][0]) + 5, by = Math.round(eyes[0][1]) + 1;
+    for (let i = bx; i < Math.round(eyes[1][0]) - 1; i++) dot(i, by);
   }
 }
 
@@ -364,7 +401,7 @@ function renderFrame(style, pose, t, face, twitch, acc = null) {
   if (st.short) { G.head.short = true; G.tail.w *= .8; } // short fur: no cheek tufts, slimmer tail
   FINAL.data.fill(0);
   for (const name of G.order) drawLayer(name, G, st, pal, face);
-  if (acc && !HAT_HIDDEN.has(pose)) accessoryLayer(acc, headInfo(G.head));
+  if (acc && !hiddenIn(acc.item, pose)) accessoryLayer(acc, headInfo(G.head), st);
 }
 
 /* ---------- look interface ---------- */

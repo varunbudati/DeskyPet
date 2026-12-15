@@ -25,6 +25,9 @@ contextBridge.exposeInMainWorld('petApp', {
   updateCat: (id, patch) => invoke('cats:updateUser', id, patch),
   removeCat: id => invoke('cats:removeUser', id),
   openFolder: id => invoke('cats:openFolder', id),
+  // Ready-made cats: the list, and adopting one under a name.
+  getStockCats: () => invoke('cats:stock'),
+  adoptCat: (stockId, name) => invoke('cats:adopt', stockId, name),
   // The AI prompt for a new cat ({ name, photosDir }) or for photos of a user cat ({ name, photosDir, id }).
   buildPrompt: ({ name, photosDir, id } = {}) => invoke('cats:prompt', { name, photosDir, id }),
   pickFolder: () => invoke('cats:pickFolder'),
@@ -55,6 +58,14 @@ contextBridge.exposeInMainWorld('petApp', {
   getAway: () => invoke('away:get'),
   comeBack: () => invoke('away:comeBack'),
   showAnyway: () => invoke('away:showAnyway'),
+  // Photo booth: the cats now, saving and copying the picture, and the page main asks the window to open.
+  photoState: () => invoke('photo:state'),
+  savePhoto: bytes => invoke('photo:save', bytes),
+  copyPhoto: bytes => invoke('photo:copy', bytes),
+  onOpen: cb => {
+    ipcRenderer.on('app:open', (_e, hash) => cb(hash));
+    invoke('app:getOpen').then(h => { if (h) cb(h); }).catch(() => {});
+  },
   // Sent on every change and once a second while the window is open, so a "back in 14 min" label counts down.
   onAway: cb => ipcRenderer.on('away', (_e, a) => cb(a)),
   onChange: cb => ipcRenderer.on('settings', (_e, s) => cb(s)),

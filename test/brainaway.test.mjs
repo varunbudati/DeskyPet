@@ -345,3 +345,45 @@ test('away: setAway(true) cancels a perch being placed; the activity reads not-p
   r.brain.setAway(false);
   assert.equal(r.brain.activities.placing, false);
 });
+
+test('away: frame cats carry leaving while they walk out; the frame that makes brain.away true carries snow: null', () => {
+  let clock = 100;
+  const brain = createBrain({ now: () => clock, wall: () => clock, random: seeded(7), cats: starters, today: () => new Date(2026, 11, 24) });
+  brain.setSettings({ activity: 'playful', snow: 'auto' });
+  brain.setWorld({ windows: [], displays: [A] });
+  let f = brain.tick();
+  assert.ok(f.snow, 'winter: the surfaces go out first');
+  assert.ok(f.cats.length && f.cats.every(c => c.leaving === false));
+  brain.setAway(true);
+  let sawLeaving = false, last = null;
+  for (let i = 0; i < 1200 && !brain.away; i++) {
+    clock += 0.05; f = brain.tick();
+    if (f.cats.some(c => c.leaving)) sawLeaving = true;
+    if (f.snow !== undefined) last = f.snow;
+  }
+  assert.ok(sawLeaving, 'a cat on her way out is flagged');
+  assert.equal(brain.away, true);
+  assert.equal(f.cats.length, 0);
+  assert.equal(f.snow, null, 'the last frame before the windows go clears the snow');
+  assert.equal(last, null);
+});
+
+test('away: a cat waiting to leave keeps her shadow surface until she is gone; a returning cat has none', () => {
+  const r = rig();
+  const gy = id => { const c = r.brain.tick().cats.find(k => k.id === id); return c ? c.gy : 'gone'; };
+  r.run(1);
+  const m = r.cat('molly');
+  assert.ok(Number.isFinite(gy('molly')));
+  r.brain.setAway(true);
+  let waiting = 0, walking = 0, bad = null;
+  for (let i = 0; i < 1200 && r.cat('molly') && !m.gone; i++) {
+    const f = r.run(0.05);
+    const c = f.cats.find(k => k.id === 'molly');
+    if (!c) break;
+    if (m.exit && !m.exit.go) waiting++;
+    if (m.exit && m.exit.go) walking++;
+    if (m.exit && !Number.isFinite(c.gy)) bad = `gy ${c.gy} (go ${m.exit.go})`;
+  }
+  assert.ok(waiting > 0 || walking > 0, 'saw her on her way out');
+  assert.equal(bad, null);
+});

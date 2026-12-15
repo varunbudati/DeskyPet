@@ -10,6 +10,7 @@ import { ACCESSORIES, ACCESSORY_NAMES, accessoryFor } from '../../logic/accessor
 import { photoUrl } from '../../logic/metrics.mjs';
 import { statusLine, canShow, catPatch, collarPatch, accessoryPatch } from '../status.mjs';
 import { catSummary, pixelNote, poseTiles, errorText } from '../catinfo.mjs';
+import { sizeRow } from './cat-size.mjs';
 import { h, swatches, segmented, posePlayer, gonePanel, fitCanvas, designOf } from '../ui.mjs';
 
 const BLOCKED = 'Six cats is the most at once — hide one first.';
@@ -107,13 +108,17 @@ function catView(root, app, first, startLeaving, stopLeaving) {
       h('p', { class: 'note', text: 'Starter cat: only the collar can change.' })));
   }
 
-  /* ---------- hat (Pixel and 3D looks) ---------- */
-  const accSeg = segmented('accessory', [['', 'AUTO', 'Automatic: a Santa hat Dec 20-26'], ['none', 'NONE', 'No hat'],
+  /* ---------- accessory: a hat, bow, bandana or glasses (Pixel and 3D looks) ---------- */
+  const accSeg = segmented('accessory', [['', 'AUTO', 'Automatic: a Santa hat Dec 20-26 and a party hat on Dec 31'], ['none', 'NONE', 'No accessory'],
     ...ACCESSORIES.map(a => [a, ACCESSORY_NAMES[a].toUpperCase(), ACCESSORY_NAMES[a]])],
     v => app.setSettings(accessoryPatch(state.settings, cat.id, v || null)), { labelledBy: 'acc-h' });
   const accNote = h('p', { class: 'note' });
   pixelBox.append(h('div', { class: 'collar-field' },
-    h('div', { class: 'sub-row' }, h('h3', { class: 'sub', id: 'acc-h', text: 'HAT' })), accSeg.el, accNote));
+    h('div', { class: 'sub-row' }, h('h3', { class: 'sub', id: 'acc-h', text: 'ACCESSORY' })), accSeg.el, accNote));
+
+  /* ---------- her size: 0.7x to 1.3x ---------- */
+  const size = sizeRow(app, cat.id);
+  pixelBox.append(size.el);
 
   /* ---------- photo version ---------- */
   const photoBox = h('section', { class: 'box photo-box', 'aria-labelledby': 'photo-h' });
@@ -212,10 +217,11 @@ function catView(root, app, first, startLeaving, stopLeaving) {
     if (note) setText(note, pixelNote(!!cat.photos, s.look));
     const pick = s.cats?.[cat.id]?.accessory;
     accSeg.set(pick || '');
+    size.refresh();
     const now = wearing();
     seen = now?.key;
-    setText(accNote, `${pick ? (pick === 'none' ? 'No hat.' : 'Santa hat on.') : s.seasonal === false ? 'Auto is off: Seasonal hats is turned off in Settings.'
-      : now ? 'Auto: wearing the Santa hat for the season.' : 'Auto: a Santa hat Dec 20-26.'} Shown in the Pixel and 3D looks; Photo-look cats wear nothing.`);
+    setText(accNote, `${pick ? (pick === 'none' ? 'No accessory.' : `${ACCESSORY_NAMES[pick]} on.`) : s.seasonal === false ? 'Auto is off: Seasonal hats is turned off in Settings.'
+      : now ? `Auto: wearing the ${now.item === "party" ? "party hat" : ACCESSORY_NAMES[now.item]} for the season.` : 'Auto: a Santa hat Dec 20-26 and a party hat on Dec 31.'} Shown in the Pixel and 3D looks. A cat drawn from photos wears nothing; with no photos she is pixel art in the Photo look and wears it.`);
     if (collar && !dragging) { collar.set(wears); reset.disabled = !s.cats?.[cat.id]?.collar; }
     refreshStatus();
     redraw();

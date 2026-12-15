@@ -191,6 +191,19 @@ test('uniqueUserId: slug, reserved, taken ids and folders get a suffix', () => {
   assert.equal(fs.existsSync(path.join(root, 'pumpkin-2')), false, 'must not create anything');
 });
 
+test('uniqueUserId: never a Windows device name (CON PRN AUX NUL COM1-9 LPT1-9, any case, with an extension)', () => {
+  const root = path.join(tmp, 'cats');
+  const names = ['CON', 'prn', 'Aux', 'nul', 'COM1', 'com9', 'LPT1', 'lpt9', 'Con.txt', 'NUL.tar.gz', 'com3.log'];
+  for (const n of names) {
+    const id = uniqueUserId(root, n, []);
+    assert.ok(!/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(id), `${n} -> ${id}`);
+  }
+  assert.equal(uniqueUserId(root, 'CON', []), 'con-2');
+  assert.equal(uniqueUserId(root, 'com1', ['com1-2']), 'com1-3');
+  assert.equal(uniqueUserId(root, 'Console', []), 'console', 'only the exact device names');
+  assert.equal(uniqueUserId(root, 'com10', []), 'com10');
+});
+
 test('buildPrompt: names the cat and every path verbatim, quoting only paths with spaces', () => {
   const p = buildPrompt({ name: 'Pumpkin', photosDir: String.raw`D:\Pet Photos\pumpkin`, catDir: String.raw`C:\data\cats\pumpkin`, guidePath: String.raw`C:\Program Data\kit\ADD_A_CAT.md` });
   assert.ok(p.includes('Pumpkin'));

@@ -122,9 +122,11 @@ export function serialize(cat) {
 }
 
 // A free id for a new user cat: the name's slug, or slug-2, slug-3... when the
-// id is reserved, already loaded, or a folder exists. Creates nothing.
+// id is reserved, already loaded, a folder exists, or it is a Windows device name
+// (CON, PRN, AUX, NUL, COM1-9, LPT1-9: such a folder cannot be made). Creates nothing.
+const DEVICE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 export function uniqueUserId(userRoot, name, existingIds = []) {
-  const taken = id => RESERVED_IDS.includes(id) || existingIds.includes(id) || fs.existsSync(path.join(userRoot, id));
+  const taken = id => RESERVED_IDS.includes(id) || DEVICE.test(id) || existingIds.includes(id) || fs.existsSync(path.join(userRoot, id));
   const base = slugify(name);
   let id = base;
   for (let n = 2; taken(id); n++) {

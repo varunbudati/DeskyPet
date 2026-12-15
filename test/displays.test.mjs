@@ -166,3 +166,20 @@ test('a monitor left of the primary (negative coordinates) at 125%', () => {
   assert.deepEqual(physToDip({ x: -1920, y: 0, width: 1000, height: 500 }, [left, main]), { x: -1536, y: 0, width: 800, height: 400 });
   assert.deepEqual(dipToPhys(left.bounds, [left, main]), { x: -1920, y: 0, width: 1920, height: 1080 });
 });
+
+test('a 1.3x cat at size L fits inside the frame margin (half width and photo height)', async () => {
+  const { fileURLToPath } = await import('node:url');
+  const { loadCats } = await import('../src/main/catstore.mjs');
+  const { metrics } = await import('../src/renderer/logic/metrics.mjs');
+  const { catScale } = await import('../src/renderer/logic/settings.mjs');
+  const cats = loadCats([{ dir: fileURLToPath(new URL('../assets/cats', import.meta.url)), source: 'starter', urlBase: 'assets/cats/' }]).cats;
+  const scale = catScale('L', 1.3);
+  const halfSprite = 32 * scale;   // the 64 px wide pixel sprite, drawn whole around her position
+  let tallest = 48 * scale;        // and its 48 px high frame
+  for (const c of cats) for (const pose of Object.keys(c.photos.poses)) tallest = Math.max(tallest, metrics('photo', c, pose, 'L', 0, 1.3).height);
+  const near = (x, y) => frameTouches(frameWith({ cats: [{ id: 'x', x, y }] }), screenA);
+  // beside the screen: her body reaches the screen edge from half a sprite away
+  assert.equal(near(screenA.width + halfSprite - 1, 500), true);
+  // below the screen: her body reaches up the screen by her height
+  assert.equal(near(500, screenA.height + tallest - 1), true);
+});

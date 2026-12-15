@@ -7,6 +7,7 @@
 import { h, gonePanel } from '../ui.mjs';
 import { pixelTab } from './add-pixel.mjs';
 import { aiTab } from './add-ai.mjs';
+import { adoptSection } from './add-adopt.mjs';
 
 export function mount(root, app, route) {
   const { state } = app;
@@ -23,18 +24,19 @@ export function mount(root, app, route) {
   const name = nameField(target);
   const pixel = pixelTab(app, { target, name });
   const ai = aiTab(app, { target, name });
+  const adopt = target ? null : adoptSection(app);   // a new cat can also start from a ready-made one (its own tab)
 
   /* ---------- tabs ---------- */
   const TABS = target
     ? [['pixel', 'PIXEL DESIGN', 'change how the pixel cat looks'], ['ai', 'PHOTOS WITH AI', 'add real photos of this cat']]
-    : [['pixel', 'PIXEL CAT', 'made right here, in a minute'], ['ai', 'PHOTO CAT WITH AI', 'from your own photos']];
-  const panels = { pixel: pixel.el, ai: ai.el };
+    : [['pixel', 'PIXEL CAT', 'made right here, in a minute'], ['ai', 'PHOTO CAT WITH AI', 'from your own photos'], ['adopt', 'READY-MADE CAT', 'adopt one to start from']];
+  const panels = { pixel: pixel.el, ai: ai.el, ...(adopt && { adopt: adopt.el }) };
   const tabs = Object.fromEntries(TABS.map(([key, title, sub]) => [key, h('button', {
     type: 'button', role: 'tab', class: 'tab', id: `tab-${key}`, 'aria-controls': `panel-${key}`, onclick: () => show(key),
   }, h('b', { text: title }), h('small', { text: sub }))]));
-  const tablist = h('div', { class: 'tabs', role: 'tablist', 'aria-label': target ? 'What to change' : 'How to make your cat' }, tabs.pixel, tabs.ai);
+  const tablist = h('div', { class: 'tabs', role: 'tablist', 'aria-label': target ? 'What to change' : 'How to make your cat' }, ...TABS.map(([key]) => tabs[key]));
   tablist.addEventListener('keydown', e => {
-    const order = ['pixel', 'ai'];
+    const order = TABS.map(([key]) => key);
     const i = order.findIndex(k => tabs[k] === document.activeElement);
     if (i < 0) return;
     const j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: order.length - 1 }[e.key];
@@ -54,8 +56,9 @@ export function mount(root, app, route) {
       tabs[k].tabIndex = on ? 0 : -1;
       panels[k].hidden = !on;
     }
-    if (!target) (key === 'pixel' ? pixel.slot : ai.slot).append(name.field);
+    if (!target && key !== 'adopt') (key === 'pixel' ? pixel.slot : ai.slot).append(name.field);
     pixel.run(key === 'pixel');
+    adopt?.run(key === 'adopt');
     if (key === 'ai') ai.opened();
   }
 
@@ -65,13 +68,13 @@ export function mount(root, app, route) {
     : h('h1', { class: 'lbl', text: 'ADD A CAT' });
   root.append(h('section', { class: 'page add-page' },
     h('div', { class: 'add-head' }, title, tablist),
-    pixel.el, ai.el));
+    pixel.el, ai.el, adopt?.el));
 
   name.changed();
   show(q.get('photos') ? 'ai' : 'pixel');
 
   let stopped = false;
-  const stop = () => { if (!stopped) { stopped = true; pixel.stop(); ai.stop(); } };
+  const stop = () => { if (!stopped) { stopped = true; pixel.stop(); ai.stop(); adopt?.stop(); } };
   return {
     // The cat being changed was removed (or her folder stopped loading):
     // nothing is left to change, so say so instead.

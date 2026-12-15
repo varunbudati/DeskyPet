@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "name": "Marmalade",
+  "pixel": {
+    "pattern": "tabby",
+    "stripes": true,
+    "coat": "#d9893a",
+    "stripe": "#9a5420",
+    "light": "#f6dcae",
+    "patches": null,
+    "white": "chest",
+    "eyes": "#8fbf3f",
+    "collar": "#2f7de1",
+    "tag": "#ecc94a",
+    "nose": "#e6a49c",
+    "earIn": "#e8b0a0",
+    "fur": "short"
+  },
+  "traits": {
+    "likesHeights": true,
+    "inspectsEdges": false,
+    "rollChance": 0.3,
+    "rollSeconds": 2.4
+  }
+}

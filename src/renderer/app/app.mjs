@@ -1,11 +1,12 @@
 // The DesktopPet app window: a top bar, and the page the hash names
-// (#/cats, #/cat/<id>, #/add, #/settings). A page is a module with
+// (#/cats, #/cat/<id>, #/add, #/photo, #/settings). A page is a module with
 // mount(root, app, route) returning { update?(what), unmount?() };
 // `what` is 'settings', 'cats', 'status' or 'displays'.
 import * as catsPage from './pages/cats.mjs';
 import * as catPage from './pages/cat.mjs';
 import * as addPage from './pages/add.mjs';
 import * as settingsPage from './pages/settings.mjs';
+import * as photoPage from './pages/photo.mjs';
 import { settingsSync } from './sync.mjs';
 import { errorText } from './catinfo.mjs';
 import { h } from './ui.mjs';
@@ -96,6 +97,7 @@ const ROUTES = [
   { path: /^\/cats$/, page: catsPage, nav: 'cats' },
   { path: /^\/cat\/([a-z0-9-]+)$/, page: catPage, nav: 'cats' },
   { path: /^\/add$/, page: addPage, nav: 'cats' },
+  { path: /^\/photo$/, page: photoPage, nav: 'cats' },
   { path: /^\/settings$/, page: settingsPage, nav: 'settings' },
 ];
 
@@ -110,14 +112,47 @@ function route() {
   const first = !shownHash;
   shownHash = location.hash;
   current?.unmount?.();
+  announcer.textContent = '';   // a banner's sentence belongs to the page it was on
   root.replaceChildren();
   root.scrollTop = 0;
   current = r.page.mount(root, app, { args: path.match(r.path).slice(1), query: new URLSearchParams(query) }) || {};
   for (const a of document.querySelectorAll('[data-nav]')) {
     if (a.dataset.nav === r.nav) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
+  nameThePage();
   if (!first) root.focus({ preventScroll: true });
 }
+
+/* ---------- what a screen reader hears ---------- */
+
+// The page area takes focus after each page change, so it is named after the page. The name points at the
+// page's CURRENT h1 (not a copy of its text): a page that rebuilds itself in place (a cat that went away,
+// a renamed cat) keeps the right name, because this is looked at again after every change inside the page.
+function nameThePage() {
+  const heading = root.querySelector('h1');
+  if (!heading) { root.removeAttribute('aria-labelledby'); return; }
+  heading.id ||= 'page-title';
+  if (root.getAttribute('aria-labelledby') !== heading.id) root.setAttribute('aria-labelledby', heading.id);
+}
+
+// The banners on the Cats page (hidden for a while, stepped out, paused) are shown and hidden with the
+// `hidden` attribute, and a live region that was not rendered when its text arrived is often not read.
+// So their words are also put in a region that is always rendered, once, when a banner appears.
+const announcer = h('div', { id: 'announce', class: 'sr', role: 'status', 'aria-live': 'polite' });
+document.body.append(announcer);
+const bannerShown = new WeakSet();
+function bannerNews(records) {
+  for (const rec of records) {
+    const el = rec.target;
+    if (rec.type !== 'attributes' || !el.matches?.('.banner')) continue;
+    if (el.hidden) { if (bannerShown.delete(el)) announcer.textContent = ''; continue; }
+    if (bannerShown.has(el)) continue;
+    bannerShown.add(el);
+    announcer.textContent = (el.firstElementChild ?? el).textContent.replace(/\s+/g, ' ').trim();
+  }
+}
+new MutationObserver(records => { nameThePage(); bannerNews(records); })
+  .observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
 
 /* ---------- start ---------- */
 
@@ -153,6 +188,12 @@ function startFailed(err) {
       retry));
 }
 
+// Main asks for a page (the tray's photo item): go there, or start over when already on it. The preload
+// also replays a request that arrived while this window was still loading.
+api.onOpen?.(hash => {
+  if (typeof hash !== 'string' || !/^#\/[a-z]+$/.test(hash)) return;
+  if (location.hash === hash) current?.update?.('retake'); else location.hash = hash;
+});
 api.onChange(s => sync.heard(s));
 api.onCats(setCats);
 api.onStatus(s => {

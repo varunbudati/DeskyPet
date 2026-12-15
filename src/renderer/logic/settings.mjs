@@ -3,6 +3,7 @@
 // default, so a missing, corrupt or old settings.json can never break startup.
 import { slugify, MAX_SHOWN } from './catdef.mjs';
 import { normalizeAccessory } from './accessories.mjs';
+import { SNOW_MODES } from './snow.mjs';
 
 export const LOOKS = ['pixel', 'photo', '3d'];
 export const FPS3D = [12, 20, 30, 60];   // frames a second while a 3D cat moves
@@ -16,6 +17,23 @@ export const SIZE = {
   L: { scale: 4, photo: 1.33 },
 };
 
+// A cat's own size, on top of the global one: 1 is the usual size, 0.7 a kitten, 1.3 a big tom.
+export const SIZE_STEP = 0.05;
+export const CAT_SIZE = Object.freeze({ min: 0.7, max: 1.3, step: SIZE_STEP, default: 1 });
+export const SIZE_TICKS = Object.freeze([0.7, 0.85, 1, 1.15, 1.3]);   // slider detents (cosmetic)
+const clampSize = v => Math.min(CAT_SIZE.max, Math.max(CAT_SIZE.min, Math.round(v / SIZE_STEP) * SIZE_STEP));
+
+// A cat's size factor from settings: 0.7..1.3 in steps of 0.05; 1 when unset or not a number (strings, NaN, Infinity).
+export function catSize(settings, id) {
+  const v = settings?.cats?.[id]?.size;
+  return typeof v === 'number' && Number.isFinite(v) ? Math.round(clampSize(v) * 100) / 100 : CAT_SIZE.default;
+}
+
+// The pixel scale (also the 3D scale) a cat is drawn at: the global size's scale times her own
+// factor, in eighths so the 64x48 frame stays a whole number of device pixels. At factor 1 it is
+// exactly the global scale. The photo look multiplies SIZE[..].photo by the factor instead (no rounding).
+export const catScale = (size, factor = 1) => Math.round((SIZE[size] || SIZE.M).scale * factor * 8) / 8;
+
 export const DEFAULTS = Object.freeze({
   look: 'pixel',
   display: null,
@@ -23,12 +41,14 @@ export const DEFAULTS = Object.freeze({
   activity: 'normal',
   fps3d: 30,
   cursorPlay: true,
+  shadows: true,             // a soft shadow under each cat
   startWithWindows: false,
   paused: false,
   seasonal: true,            // on matching dates cats wear the season's item unless the owner picked one
   reduceMotion: 'auto',
+  snow: 'auto',              // 'auto': snow in winter (Dec 1 to the end of Feb); 'off': never
   hideInPresentations: true,   // step out of the way during a presentation or a full-screen game (Windows)
-  cats: Object.freeze({}),   // per cat id: { shown?: bool, collar?: '#rrggbb', accessory?: 'none'|'santa'|... }; absent means shown, design collar
+  cats: Object.freeze({}),   // per cat id: { shown?: bool, collar?: '#rrggbb', accessory?: 'none'|'santa'|..., size?: 0.7..1.3 }; absent means shown, design collar
 });
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -75,6 +95,10 @@ export function normalizeSettings(raw) {
     if (collar) c.collar = collar;
     const accessory = normalizeAccessory(rc[id].accessory);
     if (accessory) c.accessory = accessory;
+    if (typeof rc[id].size === 'number' && Number.isFinite(rc[id].size)) {
+      const sz = catSize({ cats: { [id]: rc[id] } }, id);
+      if (sz !== CAT_SIZE.default) c.size = sz;   // 1 is the default: not stored
+    }
     cats[id] = c;
   }
   return {
@@ -84,10 +108,12 @@ export function normalizeSettings(raw) {
     activity: pick(r.activity, ACTIVITIES, DEFAULTS.activity),
     fps3d: pick(r.fps3d, FPS3D, DEFAULTS.fps3d),
     cursorPlay: bool(r.cursorPlay, DEFAULTS.cursorPlay),
+    shadows: bool(r.shadows, DEFAULTS.shadows),
     startWithWindows: bool(r.startWithWindows, DEFAULTS.startWithWindows),
     paused: bool(r.paused, DEFAULTS.paused),
     seasonal: bool(r.seasonal, DEFAULTS.seasonal),
     reduceMotion: pick(r.reduceMotion, REDUCE_MOTION, DEFAULTS.reduceMotion),
+    snow: pick(r.snow, SNOW_MODES, DEFAULTS.snow),
     hideInPresentations: bool(r.hideInPresentations, DEFAULTS.hideInPresentations),
     cats,
   };

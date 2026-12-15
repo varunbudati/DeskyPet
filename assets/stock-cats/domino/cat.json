@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "name": "Domino",
+  "pixel": {
+    "pattern": "tuxedo",
+    "stripes": false,
+    "coat": "#7d818c",
+    "stripe": "#4f525c",
+    "light": "#f3efe6",
+    "patches": null,
+    "white": "chestSocks",
+    "eyes": "#d9c24a",
+    "collar": "#7c3fa9",
+    "tag": "#d3d7df",
+    "nose": "#d9a3a0",
+    "earIn": "#d9a5a0",
+    "fur": "fluffy"
+  },
+  "traits": {
+    "likesHeights": true,
+    "inspectsEdges": true,
+    "rollChance": 0.3,
+    "rollSeconds": 2.4
+  }
+}

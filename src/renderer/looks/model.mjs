@@ -12,6 +12,7 @@ import { clone as cloneSkinned } from '../vendor/three/SkeletonUtils.js';
 import { coatOf } from './coat.mjs';
 import { pixelAnchor, PIXEL_HEIGHT } from '../logic/metrics.mjs';
 import { LW, LH } from './pixel.mjs';
+import { DEFAULT_BANDANA } from '../logic/accessories.mjs';
 
 const RAD = Math.PI / 180;
 const TILT = 15 * RAD;           // the camera looks this far down
@@ -21,7 +22,21 @@ const TURN = 720;                // degrees a second she turns at when her facin
 // taller canvas (logical px of extra rows above / below) instead of being drawn smaller.
 const EXTRA = { climb: { up: 8, down: 0 }, held: { up: 0, down: 5 } };
 const NO_EXTRA = { up: 0, down: 0 };
-const extraOf = pose => EXTRA[pose] || NO_EXTRA;
+// A worn item that rises above (or hangs below) her in a pose gets rows of its own, only while she wears it,
+// so a bare cat keeps her exact frame. { item: { pose: { up, down } } }, measured by the 3d-accessories scenario.
+const EXTRA_WORN = {
+  santa: { jump: { up: 6 }, fall: { up: 16 }, pet: { up: 14 }, bellyroll: { down: 10 }, stretch: { down: 10 } },
+  party: { jump: { up: 6 }, fall: { up: 16 }, pet: { up: 12 }, bellyroll: { down: 8 }, stretch: { down: 8 } },
+  bow: { fall: { up: 12 }, pet: { up: 6 }, bellyroll: { down: 6 } },
+  bandana: { fall: { up: 12 } },
+};
+// The merged frame size per item and pose, built once so the per-frame callers allocate nothing.
+const MERGED = {};
+for (const [item, poses] of Object.entries(EXTRA_WORN)) {
+  MERGED[item] = {};
+  for (const [pose, w] of Object.entries(poses)) { const base = EXTRA[pose] || NO_EXTRA; MERGED[item][pose] = Object.freeze({ up: Math.max(base.up, w.up || 0), down: Math.max(base.down, w.down || 0) }); }
+}
+export const extraFor = (pose, acc) => (acc && MERGED[acc.item]?.[pose]) || EXTRA[pose] || NO_EXTRA;
 const FEET_LIFT = 1.5;           // her lowest paw renders about this far (logical px) below the model origin under the camera tilt; lifting keeps her feet on the anchor line
 const WALL_X = 8;                // in `climb` her paws grip the plane x = +8 of the model
 const ONE_SHOT = new Set(['stretch', 'jump', 'bat']);   // hold their last frame
@@ -168,6 +183,20 @@ export const ready = () => !!model;
 /* ---------- the one renderer ---------- */
 
 let renderer, scene, camera, canvasW = 0, canvasH = 0;
+const onContextLost = ev => { ev.preventDefault(); markUnusable(); };
+// Let go of everything this module holds: the renderer and its GPU context, the model and its geometry. For a window that
+// drew with it only for a while (the photo booth); a later load() / draw() builds them again.
+export function disposeAll() {
+  if (renderer) {
+    const el = renderer.domElement;
+    el.removeEventListener('webglcontextlost', onContextLost);
+    el.removeEventListener('webglcontextrestored', markRestored);   // freeing the context on purpose is not a loss
+    try { renderer.dispose(); renderer.forceContextLoss(); } catch { /* already gone */ }
+    renderer = scene = camera = undefined; canvasW = canvasH = 0;
+  }
+  if (model) { try { model.scene.traverse(o => { o.geometry?.dispose?.(); }); } catch { /* nothing to free */ } }
+  model = null; loadPromise = null; cacheEpoch++;
+}
 function setup() {
   if (renderer) return;
   try {
@@ -176,7 +205,7 @@ function setup() {
     markUnusable();
     throw new Error('3D look unavailable: ' + (e && e.message || e));
   }
-  renderer.domElement.addEventListener('webglcontextlost', ev => { ev.preventDefault(); markUnusable(); });
+  renderer.domElement.addEventListener('webglcontextlost', onContextLost);
   renderer.domElement.addEventListener('webglcontextrestored', markRestored);
   renderer.setPixelRatio(1);
   renderer.setClearColor(0x000000, 0);
@@ -326,37 +355,67 @@ function coatFor(design, collarOverride) {
 // build step. Each is placed in the model's rest pose (x forward, y up, z sideways; the head's
 // centre is about (11, 20, 0)) and parented to the head bone through its inverse bind matrix, so it
 // follows every clip. Colours are sRGB hex.
-const ACC = { red: 0xc8283a, white: 0xf6f1e7 };
-function accMesh(geo, color, pos, rot) {
+const ACC = { red: 0xc8283a, white: 0xf6f1e7, pink: 0xe8588c, darkPink: 0xb03a6a, yellow: 0xffd84a, blue: 0x5ec8e8, glass: 0x2a2018 };
+function accMesh(geo, color, pos, rot, scale) {
   const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide }));
-  m.position.set(...pos); if (rot) m.rotation.set(...rot);
+  m.position.set(...pos); if (rot) m.rotation.set(...rot); if (scale) m.scale.set(...scale);
   return m;
 }
-export function buildAccessory(item) {
+const sph = r => new THREE.SphereGeometry(r, 12, 8);
+// The pieces of an accessory, in rest-pose coordinates. `bandana` is the colour of the bandana (hex string).
+export function buildAccessory(item, bandana) {
   const g = new THREE.Group();
   if (item === 'santa') {
     const hat = new THREE.Group();
     hat.add(accMesh(new THREE.ConeGeometry(6.2, 12, 20, 1, true), ACC.red, [0, 6, 0]));
     hat.add(accMesh(new THREE.TorusGeometry(6.4, 1.5, 8, 24), ACC.white, [0, .4, 0], [Math.PI / 2, 0, 0]));
-    hat.add(accMesh(new THREE.SphereGeometry(2.1, 12, 8), ACC.white, [0, 12.2, 0]));
+    hat.add(accMesh(sph(2.1), ACC.white, [0, 12.2, 0]));
     hat.position.set(10.2, 25.1, 0); hat.rotation.z = 0.5;
     g.add(hat);
+  } else if (item === 'party') {
+    const hat = new THREE.Group();
+    hat.add(accMesh(new THREE.ConeGeometry(4, 11, 20, 1, true), ACC.pink, [0, 5.5, 0]));
+    for (const [y, c] of [[2.6, ACC.yellow], [5.8, ACC.blue]]) hat.add(accMesh(new THREE.TorusGeometry(4 * (1 - y / 11) + .15, .45, 6, 20), c, [0, y, 0], [Math.PI / 2, 0, 0]));
+    hat.add(accMesh(sph(1.4), ACC.yellow, [0, 11.2, 0]));
+    hat.position.set(11, 25.6, 0); hat.rotation.z = 0.12;
+    g.add(hat);
+  } else if (item === 'bow') {
+    const bow = new THREE.Group();
+    for (const s of [-1, 1]) bow.add(accMesh(sph(1), ACC.pink, [s * 2.6, 0, 0], [0, 0, s * .35], [2.6, 1.7, 1]));
+    bow.add(accMesh(sph(1.4), ACC.darkPink, [0, 0, 0]));
+    bow.position.set(10, 27, 5.5); bow.rotation.set(.2, .3, -.2);
+    g.add(bow);
+  } else if (item === 'bandana') {
+    const c = new THREE.Color(bandana || DEFAULT_BANDANA);
+    const cloth = new THREE.Group();
+    cloth.add(accMesh(new THREE.TorusGeometry(5.7, 1, 8, 28), c, [0, 0, 0], [Math.PI / 2, 0, 0]));
+    cloth.add(accMesh(new THREE.ConeGeometry(5.2, 7.5, 3), c, [4.6, -2.6, 0], [0, 0, Math.PI + .25], [.45, 1, 1.15]));
+    cloth.position.set(12, 12.6, 0);
+    g.add(cloth);
+  } else if (item === 'glasses') {
+    for (const s of [-1, 1]) g.add(accMesh(new THREE.TorusGeometry(2.7, .5, 6, 20), ACC.glass, [18.2, 20.6, s * 4.6], [0, Math.PI / 2, 0]));
+    g.add(accMesh(new THREE.CylinderGeometry(.4, .4, 3.4, 6), ACC.glass, [18.3, 20.9, 0], [Math.PI / 2, 0, 0]));
   }
   return g;
 }
+// Poses an item is left off in: carried by the scruff her head is at the top edge of the frame and a hat
+// would be cut off (as on 1.6.1). Everything else fits, with extra rows while worn (EXTRA_WORN).
+export const hiddenIn3d = (item, pose) => (item === 'santa' || item === 'party') && pose === 'held';
 function disposeGroup(g) { g.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } }); g.removeFromParent(); }
 // Wear (or take off) an accessory. The head bone's inverse bind matrix turns rest-pose coordinates
 // into the bone's own space, so the piece moves with the head in every clip.
-// The hat does not depend on the collar, so the key is the item alone: a collar-colour drag never rebuilds it.
-export function wear(inst, acc) {
-  const key = acc ? acc.key : '';
+// Only the bandana is dyed (it follows the collar), so only its key carries a colour: a collar-colour
+// drag never rebuilds a hat, bow or glasses.
+export function wear(inst, acc, bandana) {
+  const dye = acc && acc.item === 'bandana' ? (acc.colour || bandana || DEFAULT_BANDANA) : '';
+  const key = acc ? (dye ? `${acc.key}|${dye}` : acc.key) : '';
   if (inst.accKey === key) return;
   inst.accKey = key;
   if (inst.accGroup) { disposeGroup(inst.accGroup); inst.accGroup = null; }
   if (!acc || !inst.head) return;
   const sk = [...inst.skeletons].find(k => k.bones.includes(inst.head));
-  if (!sk) console.warn('3D look: the head bone is in no skeleton; the hat is not placed');
-  const g = buildAccessory(acc.item);
+  if (!sk) console.warn('3D look: the head bone is in no skeleton; the accessory is not placed');
+  const g = buildAccessory(acc.item, dye);
   g.matrixAutoUpdate = false;
   g.matrix.copy(sk ? sk.boneInverses[sk.bones.indexOf(inst.head)] : new THREE.Matrix4());
   inst.head.add(g);
@@ -468,7 +527,7 @@ export function createSprite(catId) {
   const el = document.createElement('canvas');
   el.className = 'sprite model';
   return {
-    id: catId, el, ctx: el.getContext('2d'), scale: 3, dpr: 1, rows: LH, sized: false, pose: 'stand', facing: 1, inst: null,
+    id: catId, el, ctx: el.getContext('2d'), scale: 3, dpr: 1, rows: LH, sized: false, pose: 'stand', facing: 1, inst: null, worn: null,
     // what was last painted, compared as plain values so an idle repaint check allocates nothing
     last: { design: null, co: undefined, acc: null, pose: '', face: '', step: -1, fast: false, facing: 0, pdx: 0, sq: -1, twitch: false, scale: 0, dpr: 0, epoch: -1 },
     get width() { return LW * this.scale; },
@@ -477,7 +536,7 @@ export function createSprite(catId) {
     anchor() {
       let [ax, ay] = pixelAnchor(this.pose);
       if (this.pose === 'climb' && this.facing < 0) ax = LW - ax;   // 3D sprites are placed unmirrored
-      return [ax * this.scale, (ay + extraOf(this.pose).up) * this.scale];
+      return [ax * this.scale, (ay + extraFor(this.pose, this.worn).up) * this.scale];
     },
     hitTest(lx, ly) {
       const x = Math.floor(lx * this.dpr), y = Math.floor(ly * this.dpr);
@@ -506,7 +565,9 @@ export function draw(sprite, { design, pose, face = 'open', t, since = 0, facing
   const coat = coatFor(design, collarOverride);
   setup();
 
-  const ex = extraOf(pose), rows = LH + ex.up + ex.down;
+  const worn = accessory && !hiddenIn3d(accessory.item, pose) ? accessory : null;
+  sprite.worn = worn;
+  const ex = extraFor(pose, worn), rows = LH + ex.up + ex.down;
   const w = LW * scale * dpr, h = rows * scale * dpr;
   if (sprite.scale !== scale || sprite.dpr !== dpr || sprite.rows !== rows || !sprite.sized) {
     sprite.sized = true;
@@ -516,7 +577,7 @@ export function draw(sprite, { design, pose, face = 'open', t, since = 0, facing
   }
   const inst = sprite.inst || (sprite.inst = makeInstance(sprite.id));
   if (inst.coatKey !== coat.key) paintCat(inst, coat);   // colours only change with the coat
-  wear(inst, pose === 'held' ? null : accessory);   // carried by the scruff, her head is at the frame's top edge and the pompom would be cut off
+  wear(inst, worn, collarOverride || design.collar);
 
   if (pose === 'held' && !heldTop) { measureHeld(inst); inst.clip = null; inst.prev = null; inst.faceKey = ''; }   // only if load() could not
   // A switch starts its cross-fade at the real time; otherwise she is drawn at the step's time.

@@ -1,19 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ACCESSORIES, normalizeAccessory, seasonalItem, accessoryFor, spec } from '../src/renderer/logic/accessories.mjs';
+import { ACCESSORIES, ACCESSORY_NAMES, DEFAULT_BANDANA, normalizeAccessory, seasonalItem, accessoryFor, spec } from '../src/renderer/logic/accessories.mjs';
 import { DEFAULTS, normalizeSettings } from '../src/renderer/logic/settings.mjs';
 import { accessoryPatch } from '../src/renderer/app/status.mjs';
-import { POSES, headOf, HAT_HIDDEN, LW, LH } from '../src/renderer/looks/pixel.mjs';
+import { POSES, headOf, HAT_HIDDEN, hiddenIn, LW, LH } from '../src/renderer/looks/pixel.mjs';
 
 const day = (m, d) => new Date(2026, m - 1, d, 12);   // local noon
 
 /* ---------- settings normalisation ---------- */
 
 test('a cat\'s hat setting is kept when known; unknown or old values fall back to Auto (absent)', () => {
-  const s = normalizeSettings({ cats: { molly: { accessory: 'santa' }, ciggy: { accessory: 'none' }, a: { accessory: 'crown' }, b: { accessory: 7 }, c: {}, d: { accessory: 'bow' }, e: { accessory: 'party' } } });
+  const s = normalizeSettings({ cats: { molly: { accessory: 'santa' }, ciggy: { accessory: 'none' }, a: { accessory: 'crown' }, b: { accessory: 7 }, c: {}, d: { accessory: 'pumpkin' }, e: { accessory: 'Bow' }, f: { accessory: 'bow' }, g: { accessory: 'glasses' } } });
   assert.equal(s.cats.molly.accessory, 'santa');
   assert.equal(s.cats.ciggy.accessory, 'none');
   for (const id of 'abcde') assert.deepEqual(s.cats[id], {}, id);
+  assert.equal(s.cats.f.accessory, 'bow');
+  assert.equal(s.cats.g.accessory, 'glasses');
 });
 
 test('the hat sits beside the collar and shown, and is carried by a patch', () => {
@@ -30,10 +32,11 @@ test('seasonal hats default on; only a boolean changes it', () => {
   assert.equal(normalizeSettings({ seasonal: 'no' }).seasonal, true);
 });
 
-test('normalizeAccessory accepts exactly santa and none', () => {
-  assert.deepEqual(ACCESSORIES, ['santa']);
-  for (const a of ['santa', 'none']) assert.equal(normalizeAccessory(a), a);
-  for (const bad of ['', 'SANTA', 'bow', 'party', 'glasses', 'bandana', null, undefined, {}, ['santa']]) assert.equal(normalizeAccessory(bad), undefined);
+test('normalizeAccessory keeps the five items and none, and drops anything else', () => {
+  assert.deepEqual(ACCESSORIES, ['santa', 'party', 'bow', 'bandana', 'glasses']);
+  for (const a of ACCESSORIES) assert.ok(ACCESSORY_NAMES[a], a);
+  for (const a of [...ACCESSORIES, 'none']) assert.equal(normalizeAccessory(a), a);
+  for (const bad of ['', 'SANTA', 'crown', 'pumpkin', null, undefined, {}, ['santa']]) assert.equal(normalizeAccessory(bad), undefined);
 });
 
 /* ---------- date -> seasonal hat (local time) ---------- */
@@ -44,13 +47,33 @@ test('the Santa hat is worn Dec 20 to 26 and not the days either side', () => {
   assert.equal(seasonalItem(day(12, 27)), null);
 });
 
-test('no other date has a seasonal item', () => {
-  for (const [m, d] of [[10, 31], [12, 15], [12, 31], [1, 1], [7, 4], [3, 3]]) assert.equal(seasonalItem(day(m, d)), null, `${m}/${d}`);
+test('the party hat is worn on Dec 31 only', () => {
+  assert.equal(seasonalItem(day(12, 30)), null);
+  assert.equal(seasonalItem(day(12, 31)).item, 'party');
+  assert.equal(seasonalItem(day(1, 1)), null);
 });
 
-test('the same item is one shared object', () => {
+test('no other date has a seasonal item (no Halloween bandana)', () => {
+  for (const [m, d] of [[10, 25], [10, 28], [10, 31], [11, 1], [12, 15], [1, 1], [7, 4], [3, 3]]) assert.equal(seasonalItem(day(m, d)), null, `${m}/${d}`);
+});
+
+test('spec: one frozen object per (item, colour), keyed item or item:colour', () => {
   assert.equal(spec('santa'), spec('santa'));
   assert.equal(seasonalItem(day(12, 24)), spec('santa'));
+  assert.equal(seasonalItem(day(12, 31)), spec('party'));
+  assert.notEqual(spec('bandana', '#112233'), spec('bandana'));
+  assert.equal(spec('bandana', '#112233'), spec('bandana', '#112233'));
+  assert.equal(spec('bandana').key, 'bandana');
+  assert.equal(spec('bandana', '#112233').key, 'bandana:#112233');
+  assert.ok(Object.isFrozen(spec('bow')));
+  assert.match(DEFAULT_BANDANA, /^#[0-9a-f]{6}$/);
+});
+
+test('accessoryFor: every item can be picked on any day', () => {
+  for (const a of ACCESSORIES) {
+    const s = normalizeSettings({ cats: { pip: { accessory: a } } });
+    assert.equal(accessoryFor(s, 'pip', day(6, 15)).item, a);
+  }
 });
 
 test('accessoryFor: her own pick wins, none means bare, else the season (if seasonal hats are on)', () => {
@@ -87,10 +110,18 @@ test('Dec 26 to Dec 27: the hat stays to the last second of the 26th, then goes'
   assert.equal(worn(s, at(2026, 12, 27, 0, 0, 0)), null);
 });
 
-test('Dec 31 to Jan 1: no hat across the new year', () => {
+test('Dec 30 to Jan 1: the party hat comes at midnight on the 31st and goes at the new year', () => {
   const s = normalizeSettings({});
-  assert.equal(worn(s, at(2026, 12, 31, 23, 59, 59)), null);
+  assert.equal(worn(s, at(2026, 12, 30, 23, 59, 59)), null);
+  assert.equal(worn(s, at(2026, 12, 31, 0, 0, 0)), 'party');
+  assert.equal(worn(s, at(2026, 12, 31, 23, 59, 59)), 'party');
   assert.equal(worn(s, at(2027, 1, 1, 0, 0, 0)), null);
+});
+
+test('seasonal off: no party hat on Dec 31 either, but a pick still shows', () => {
+  const off = normalizeSettings({ seasonal: false, cats: { a: { accessory: 'bow' } } });
+  assert.equal(worn(off, at(2026, 12, 31, 12, 0, 0)), null);
+  assert.equal(accessoryFor(off, 'a', at(2026, 12, 31, 12, 0, 0)).item, 'bow');
 });
 
 test('a pick survives the date flipping; Auto follows it', () => {
@@ -108,9 +139,14 @@ test('the date is local, not UTC: a late-evening local time on Dec 26 still has 
   assert.equal(seasonalItem(new Date(t.getTime() + 31 * 60 * 1000)), null);
 });
 
-test('the hat is not drawn in the poses where the head is at the top edge of the frame', () => {
+test('the hats are not drawn in the poses where the head is at the top edge of the frame', () => {
   assert.deepEqual([...HAT_HIDDEN].sort(), ['climb', 'held']);
   for (const p of HAT_HIDDEN) assert.ok(POSES.includes(p));
+  for (const item of ['santa', 'party']) for (const p of POSES) assert.equal(hiddenIn(item, p), HAT_HIDDEN.has(p), `${item} ${p}`);
+});
+
+test('hiddenIn only names real poses and items', () => {
+  for (const item of ACCESSORIES) for (const p of POSES) assert.equal(typeof hiddenIn(item, p), 'boolean');
 });
 
 /* ---------- pixel anchor per pose ---------- */
@@ -141,7 +177,7 @@ test('the anchor follows the head: lower when she lies down, shifted when she si
 /* ---------- the 3D wear path (no WebGL needed: meshes and materials are plain objects) ---------- */
 
 import * as THREE from '../src/renderer/vendor/three/three.module.js';
-import { wear } from '../src/renderer/looks/model.mjs';
+import { wear, buildAccessory, hiddenIn3d, extraFor } from '../src/renderer/looks/model.mjs';
 
 test('wear: Auto -> None -> Santa builds and frees the hat once each; the same item changes nothing', () => {
   const head = new THREE.Object3D();
@@ -167,4 +203,60 @@ test('wear: Auto -> None -> Santa builds and frees the hat once each; the same i
   wear(inst, santa);
   assert.notEqual(inst.accGroup, first);
   assert.equal(head.children.length, 1);
+});
+
+test('wear: the key is the item alone, except the bandana, which also has its colour', () => {
+  for (const item of ACCESSORIES) {
+    const head = new THREE.Object3D(), inst = { head, skeletons: new Set(), accKey: '', accGroup: null };
+    wear(inst, spec(item), '#112233');
+    const first = inst.accGroup;
+    assert.ok(first, item);
+    wear(inst, spec(item), '#112233');
+    assert.equal(inst.accGroup, first, `${item} rebuilt for the same colour`);
+    wear(inst, spec(item), '#445566');   // a collar-colour change
+    if (item === 'bandana') assert.notEqual(inst.accGroup, first, 'the bandana did not follow the collar');
+    else assert.equal(inst.accGroup, first, `${item} rebuilt on a collar change`);
+  }
+});
+
+test('wear: every item frees all its geometry and materials when taken off or replaced', () => {
+  for (const item of ACCESSORIES) {
+    const head = new THREE.Object3D(), inst = { head, skeletons: new Set(), accKey: '', accGroup: null };
+    wear(inst, spec(item), '#112233');
+    const parts = new Set(), freed = [];
+    let meshes = 0;
+    inst.accGroup.traverse(o => { if (o.isMesh) { meshes++; for (const x of [o.geometry, o.material]) { parts.add(x); const d = x.dispose.bind(x); x.dispose = () => { freed.push(x); d(); }; } } });
+    assert.ok(meshes >= 1, item);
+    wear(inst, null);
+    assert.equal(head.children.length, 0, item);
+    assert.deepEqual(new Set(freed), parts, `${item}: something was not freed`);
+    assert.equal(freed.length, parts.size, `${item}: freed twice`);
+  }
+});
+
+test('buildAccessory: each item is at least one mesh; an unknown item is an empty group', () => {
+  for (const item of ACCESSORIES) { let n = 0; buildAccessory(item, '#123456').traverse(o => { if (o.isMesh) n++; }); assert.ok(n >= 1, item); }
+  let n = 0; buildAccessory('nope').traverse(o => { if (o.isMesh) n++; }); assert.equal(n, 0);
+});
+
+test('3D look: only the scruff-carried pose drops the hats; the other items stay', () => {
+  for (const item of ['santa', 'party']) { assert.equal(hiddenIn3d(item, 'held'), true, item); for (const p of POSES.filter(q => q !== 'held')) assert.equal(hiddenIn3d(item, p), false, `${item} ${p}`); }
+  for (const item of ['bow', 'bandana', 'glasses']) for (const p of POSES) assert.equal(hiddenIn3d(item, p), false, `${item} ${p}`);
+});
+
+test('3D look: extraFor returns the same object every call (no per-frame allocation)', () => {
+  for (const p of POSES) for (const item of [null, ...ACCESSORIES]) { const a = item && spec(item); assert.equal(extraFor(p, a), extraFor(p, a), `${item} ${p}`); }
+});
+
+test('3D look: a bare cat keeps her exact frame; a worn item adds rows only where it needs them', () => {
+  for (const p of POSES) assert.deepEqual(extraFor(p, null), extraFor(p, undefined), p);
+  assert.deepEqual(extraFor('stand', null), { up: 0, down: 0 });
+  assert.deepEqual(extraFor('climb', null), { up: 8, down: 0 });
+  assert.deepEqual(extraFor('held', null), { up: 0, down: 5 });
+  for (const p of ['fall', 'pet']) assert.ok(extraFor(p, spec('santa')).up > 0, `santa ${p}`);
+  for (const p of ['bellyroll', 'stretch']) assert.ok(extraFor(p, spec('santa')).down > 0, `santa ${p}`);
+  assert.ok(extraFor('pet', spec('party')).up > 0);
+  assert.deepEqual(extraFor('pet', spec('glasses')), { up: 0, down: 0 });
+  assert.deepEqual(extraFor('climb', spec('bow')), { up: 8, down: 0 });
+  for (const p of POSES) for (const item of ACCESSORIES) { const b = extraFor(p, null), w = extraFor(p, spec(item)); assert.ok(w.up >= b.up && w.down >= b.down, `${item} ${p} shrank the frame`); }
 });

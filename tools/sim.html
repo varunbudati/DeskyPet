@@ -35,6 +35,7 @@
   import { normalizeCat, normalizePairs, pairKey } from '../src/renderer/logic/catdef.mjs';
   import { resolvePose, poseList } from '../src/renderer/logic/metrics.mjs';
   import { SIZE } from '../src/renderer/logic/settings.mjs';
+  import { driftHeight } from '../src/renderer/logic/snow.mjs';
   const q = new URLSearchParams(location.search);
   // Sim-only switches for the 3D look's fallback (the app never sets either):
   // ?nowebgl=1 makes every canvas refuse a WebGL context, as on a machine without WebGL;
@@ -55,16 +56,21 @@
     { id: 1, bounds: { x: 0, y: 0, width: AW, height: AH }, work: { x: 48, y: 0, width: AW - 48, height: AH } },
     { id: 2, bounds: { x: AW, y: 0, width: W - AW, height: H }, work: { x: AW + 48, y: 0, width: W - AW - 48, height: H } },
   ];
+  // ?stage=1 (previews): a real-looking bottom taskbar (the work area ends 48 px above the screen bottom), the Notes window lower,
+  // and after a moment the cats placed on it and on the right floor. ?stage=jump: Molly also hops about so a shadow's shrink can be filmed.
+  if (q.get('stage')) for (const d of displays) d.work.height = d.bounds.height - 48;
   for (const d of displays) {
     const s = document.createElement('div'); s.className = 'screen';
     Object.assign(s.style, { left: d.bounds.x + 'px', top: d.bounds.y + 'px', width: d.bounds.width + 'px', height: d.bounds.height + 'px' });
-    s.innerHTML = '<div class="taskbar"></div>';
+    s.innerHTML = '<div class="taskbar"></div>' + (q.get('stage') ? '<div style="position:absolute;left:0;right:0;bottom:0;height:48px;background:rgba(28,30,36,.92)"></div>' : '');
     document.body.insertBefore(s, document.getElementById('stage'));
   }
   const fake = [
-    { id: 11, left: 200, top: 120, right: 640, bottom: 400, title: 'Notes' },
+    { id: 11, left: 200, top: q.get('stage') ? 300 : 120, right: 640, bottom: q.get('stage') ? 560 : 400, title: 'Notes' },
     { id: 12, left: AW + 260, top: H - 360, right: AW + 760, bottom: H, title: 'Browser' },
   ];
+  // ?maxwin=1: the Browser window is maximized on the second screen's left part (to its bottom edge), so the snow drift under it can be looked at; the rest of the floor stays open.
+  if (q.get('maxwin')) Object.assign(fake[1], { left: AW + 80, top: 0, right: AW + Math.round((W - AW) * 0.6), bottom: H });
   for (const f of fake) {
     const d = document.createElement('div'); d.className = 'fakewin'; f.el = d;
     d.innerHTML = `<div class="bar">${f.title}</div>`;
@@ -76,6 +82,7 @@
   }
   const paint = () => { for (const f of fake) Object.assign(f.el.style, { left: f.left + 'px', top: f.top + 'px', width: (f.right - f.left) + 'px', height: (f.bottom - f.top) + 'px' }); requestAnimationFrame(paint); };
   paint();
+  if (q.get('nowin')) for (const f of fake) f.el.style.display = 'none';   // ?nowin=1: no windows, the cats stay on the floors
 
   // The starters load from their cat.json files, as catstore does in the app;
   // Pumpkin has no photos, so she is always drawn in the pixel look.
@@ -86,7 +93,15 @@
     cats.push({ ...n.cat, baseUrl: new URL(`${id}/`, catsBase).href });
   }
   const pumpkin = normalizeCat({ name: 'Pumpkin', pixel: { pattern: 'tuxedo', coat: '#23232b', light: '#f2efe8', white: 'chestSocks', eyes: '#d8c24a', collar: '#d9534f' } }, { id: 'pumpkin', source: 'user' });
-  cats.push({ ...pumpkin.cat, photos: null, baseUrl: new URL('pumpkin/', catsBase).href });
+  if (q.get('pumpkin') !== '0') cats.push({ ...pumpkin.cat, photos: null, baseUrl: new URL('pumpkin/', catsBase).href });   // ?pumpkin=0 leaves her out
+  // ?stock=1 adds the four ready-made cats (assets/stock-cats/, from the ready-made cats task) as if adopted: with ?pumpkin=0 that makes six cats.
+  if (q.get('stock')) {
+    const stockBase = new URL('../assets/stock-cats/', location.href);
+    for (const e of await (await fetch(new URL('index.json', stockBase))).json()) {
+      const n = normalizeCat(await (await fetch(new URL(`${e.id}/cat.json`, stockBase))).json(), { id: e.id, source: 'user' });
+      cats.push({ ...n.cat, photos: null, baseUrl: new URL(`${e.id}/`, stockBase).href });
+    }
+  }
   const pairs = {};
   for (const [key, p] of Object.entries(normalizePairs(await (await fetch(new URL('pairs.json', catsBase))).json()).pairs)) {
     pairs[key] = { cuddles: p.cuddles.map(c => ({ url: new URL(c.file, catsBase).href, h: c.h, facing: c.facing })) };
@@ -106,9 +121,11 @@
     cats.push({ ...o, id: id + '2', name: o.name + ' 2' });
   }
   let clockSkew = 0;   // the steer scenario jumps the brain's clock ahead to see the 60 s idle release without waiting
-  const brain = createBrain({ cats, now: () => performance.now() / 1000 + clockSkew });
+  // ?date=2026-12-24 sets the calendar day the brain sees too (winter snow lies Dec 1 to the end of Feb); ?snow=off (or ?seasons=off) turns snow off.
+  const brain = createBrain({ cats, now: () => performance.now() / 1000 + clockSkew, today: () => new Date(simNow()) });
   brain.setPairs(Object.fromEntries(Object.entries(pairs).map(([k, p]) => [k, p.cuddles.length])));
-  const settings = { look: q.get('look') || 'pixel', size: q.get('size') || 'M', activity: q.get('activity') || 'playful', fps3d: +(q.get('fps3d') || 30) };
+  const settings = { look: q.get('look') || 'pixel', size: q.get('size') || 'M', activity: q.get('activity') || 'playful', fps3d: +(q.get('fps3d') || 30),
+    shadows: q.get('shadows') !== '0', snow: (q.get('snow') || q.get('seasons')) === 'off' ? 'off' : 'auto' };   // ?shadows=0 turns the ground shadows off
   // ?acc=santa|none puts that on every cat (or ?acc=molly:santa,ciggy:none);
   // ?date=2026-12-24 pretends it is that day (seasonal mode); ?seasonal=0 turns seasonal mode off.
   if (q.get('acc')) {
@@ -116,13 +133,15 @@
     const ids = cats.map(c => c.id);
     for (const part of q.get('acc').split(',')) { const [a, b] = part.split(':'); for (const id of b ? [a] : ids) settings.cats[id] = { accessory: b || a }; }
   }
+  // ?catsize=molly:1.3,ciggy:0.7 gives cats their own size (settings.cats.<id>.size), alongside any ?acc= entries.
+  for (const part of (q.get('catsize') || '').split(',').filter(Boolean)) { const [id, k] = part.split(':'); (settings.cats ??= {})[id] = { ...settings.cats[id], size: +k }; }
   const simNow = q.get('date') ? () => new Date(q.get('date') + 'T12:00:00').getTime() : () => Date.now();
   if (q.get('seasonal') === '0') settings.seasonal = false;
   brain.setSettings(settings);
   // Energy-governor experiments (tools/measure-cpu.mjs): restms / movems / cap3d set its limits; sleepall keeps every cat asleep.
   brain.setGovernor({ restMs: +q.get('restms') || 0, movingMs: +q.get('movems') || 0, cap3d: +q.get('cap3d') || 0 });
   if (q.get('sleepall')) setInterval(() => { for (const c of brain.cats.values()) if (c.state !== 'sleep') { c.state = 'sleep'; c.t0 = performance.now() / 1000; c.dur = 1e9; c.data = {}; } }, 300);
-  const sendWorld = () => brain.setWorld({ windows: fake.map(({ id, left, top, right, bottom }) => ({ id, left, top, right, bottom })), displays });
+  const sendWorld = () => brain.setWorld({ windows: q.get('nowin') ? [] : fake.map(({ id, left, top, right, bottom }) => ({ id, left, top, right, bottom })), displays });
   sendWorld(); setInterval(sendWorld, 125);
   addEventListener('mousemove', e => brain.setCursor(e.clientX, e.clientY));
 
@@ -190,6 +209,42 @@
   loop();
   await import('../src/renderer/overlay.mjs');
 
+  // ?stage=1: after a moment, Molly stands on the Notes window's top and the others sit on the floor of the right screen.
+  if (q.get('stage')) setTimeout(async () => {
+    const { attachTo } = await import('../src/renderer/logic/attach.mjs');
+    const { computeWorld } = await import('../src/renderer/logic/surfaces.mjs');
+    const world = computeWorld(fake.map(({ id, left, top, right, bottom }) => ({ id, left, top, right, bottom })), displays);
+    const put = (id, x, state, onWin) => {
+      const c = brain.cats.get(id); if (!c) return;
+      const f = world.floors.find(fl => fl.id === 2);
+      Object.assign(c, { state, pick: 0, dur: 9999, t0: performance.now() / 1000, data: {}, facing: x % 2 ? 1 : -1, x, y: onWin ? fake[0].top : f.y,
+        surface: onWin ? attachTo(world, { type: 'ledge', id: fake[0].id, y: fake[0].top }, x) : { type: 'floor', id: f.id } });
+    };
+    put('molly', 420, 'stand', true); put('ciggy', AW + 150, 'sit'); put('pumpkin', AW + 900, 'loaf');
+    if (q.get('stage') === 'jump') {
+      put('molly', AW + 500, 'stand', false);
+      const f = world.floors.find(fl => fl.id === 2);
+      let dir = 1;
+      setInterval(() => { const m = brain.cats.get('molly'); if (!['jump', 'fall', 'sit'].includes(m.state)) Object.assign(m, { state: 'sit', dur: 9999, t0: performance.now() / 1000, data: {} }); }, 50);   // after a hop she sits, not roams
+      setInterval(() => {
+        const m = brain.cats.get('molly'); dir = m.x > AW + 560 ? -1 : m.x < AW + 440 ? 1 : dir;
+        Object.assign(m, { state: 'jump', dur: 1.4, t0: performance.now() / 1000, surface: { type: 'air' }, facing: dir,
+          data: { x0: m.x, y0: f.y, tx: m.x + dir * 90, ty: f.y, arc: 150, surface: { type: 'floor', id: 2 }, offset: null } });
+      }, 2400);
+    }
+  }, 1200);
+  // ?demo=walk (previews): Molly and Ciggy keep walking back and forth along the floor of the left screen.
+  if (q.get('demo') === 'walk') setInterval(() => {
+    const floor = displays[0].work;
+    for (const id of ['molly', 'ciggy']) {
+      const c = brain.cats.get(id);
+      if (!c || ['walk', 'jump', 'fall', 'climb', 'held'].includes(c.state) || c.exit || c.enter) continue;
+      if (c.surface.type !== 'floor' || c.surface.id !== 1) Object.assign(c, { x: floor.x + 200 + (id === 'ciggy' ? 150 : 0), y: floor.y + floor.height, surface: { type: 'floor', id: 1 }, state: 'stand', data: {} });
+      const tx = c.x > (floor.x + floor.width / 2) ? floor.x + 90 + (id === 'ciggy' ? 60 : 0) : floor.x + floor.width - 90 - (id === 'ciggy' ? 60 : 0);
+      Object.assign(c, { state: 'walk', t0: performance.now() / 1000, dur: 0, facing: tx > c.x ? 1 : -1, data: { target: tx, next: null } });
+    }
+  }, 400);
+
   // ?force=molly:climb,ciggy:held keeps those cats climbing the first window / carried by the cursor (for screenshots).
   for (const part of (q.get('force') || '').split(',').filter(Boolean)) {
     const [id, st] = part.split(':'), m = brain.cats.get(id), w = fake[0];
@@ -235,6 +290,48 @@
     }
     return null;
   };
+  // Every accessory in every pose at several moments, both cats: the pixels the item changes (the picture with it minus the
+  // picture without) never touch the canvas edge, or the item is left off in that pose (hiddenIn / hiddenIn3d), and an item
+  // that is shown changes something. Scenario acc-bounds (pixel look) and 3d-accessories (?look=3d).
+  async function accBounds(name, is3d) {
+      const { ACCESSORIES, spec } = await import('../src/renderer/logic/accessories.mjs');
+      const m = await import(is3d ? '../src/renderer/looks/model.mjs' : '../src/renderer/looks/pixel.mjs');
+      const hidden = is3d ? m.hiddenIn3d : m.hiddenIn;
+      await new Promise(r => freeze(name, r));
+      // Strict in both looks: no item pixel on the canvas edge. 3D glasses can hide in the fur of a head turned away or
+      // asleep, so only the pixel look insists they show.
+      const scale = 3, fails = [];
+      let checked = 0, shown = 0;
+      for (const id of ['molly', 'ciggy']) {
+        const design = cats.find(c => c.id === id).pixel, sp = m.createSprite('acc-' + id);
+        const grab = (pose, t, accessory) => {
+          m.draw(sp, { design, pose, face: 'open', t, scale, dpr: 1, accessory, facing: 1, since: 0, fps: 20 });
+          const c = sp.el; return { w: c.width, h: c.height, up: Math.round(sp.anchor()[1]), d: c.getContext('2d').getImageData(0, 0, c.width, c.height).data };
+        };
+        for (const pose of (await import('../src/renderer/looks/pixel.mjs')).POSES) for (const t of [0, .3, .7, 1.4]) {
+          grab(pose, t, null);   // the first draw after a pose change may still be cross-fading
+          const base = grab(pose, t, null);
+          for (const item of ACCESSORIES) {
+            const img = grab(pose, t, spec(item));
+            checked++;
+            let changed = 0, edge = 0; const sides = new Set(), dy = img.up - base.up;
+            for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) {
+              // a worn item may add rows above (or below): line the two pictures up by her feet (the anchor line)
+              const k = (y * img.w + x) * 4, yb = y - dy, kb = (yb * base.w + x) * 4, inside = yb >= 0 && yb < base.h;
+              if (!inside ? img.d[k + 3] !== 0 : (img.d[k] !== base.d[kb] || img.d[k + 1] !== base.d[kb + 1] || img.d[k + 2] !== base.d[kb + 2] || img.d[k + 3] !== base.d[kb + 3])) {
+                changed++; if (x === 0 || y === 0 || x === img.w - 1 || y === img.h - 1) { edge++; sides.add(y === 0 ? 'top' : y === img.h - 1 ? 'bottom' : x === 0 ? 'left' : 'right'); }
+              }
+            }
+            if (hidden(item, pose)) { if (changed) fails.push(`${id} ${item} ${pose}: drawn but meant to be hidden`); continue; }
+            shown++;
+            if (edge) fails.push(`${id} ${item} ${pose} t=${t}: ${edge} px on the canvas edge (${[...sides].join('/')})`);
+            if (!changed && !(is3d && item === 'glasses')) fails.push(`${id} ${item} ${pose}: nothing visible`);
+          }
+        }
+        sp.el.remove?.();
+      }
+      report(name, fails.length === 0, fails.length ? `checked=${checked} failures=${fails.length}: ${[...new Set(fails.map(f => f.replace(/ t=[\d.]+/, '')))].slice(0, 30).join('; ')}` : `checked=${checked} frames, ${shown} with the item shown`);
+  }
   const scenarios = {
     'hover-hold'() {
       freeze('hover-hold', () => setTimeout(() => {
@@ -564,6 +661,8 @@
       }
       report('3d-held', ok, `${out.join('; ')} tolerance ${tol} px`);
     },
+    'acc-bounds': () => accBounds('acc-bounds', false),
+    '3d-accessories': () => accBounds('3d-accessories', true),
     // Needs ?look=3d. Climbing and held cats are drawn at full size, like a standing one: the same model scale (so the same
     // on-screen size), and taller than a standing cat's 34 logical px (a cat shrunk to 0.82 / 0.88 would be under 44 / 42).
     async '3d-size'() {
@@ -658,6 +757,85 @@
           report('steer', brain.steering === null && !tag(), `x ${Math.round(x0)}->${Math.round(m.x)}, up landed on the window top, released after 61 s idle, tag gone`);
         })();
       });
+    },
+    // Every look (&shadows=0 for the switch). Each cat has a shadow while she stands, at her feet; a jumping or falling cat's is
+    // narrower than her grounded one; held and climbing cats have none; with the setting off, none is ever shown.
+    shadow() {
+      const o = globalThis.__petOverlay, off = q.get('shadows') === '0', ground = {}, air = {};
+      let standSeen = 0, airSeen = 0, noneOk = true, placedOk = true, bad = '';
+      const iv = setInterval(() => {
+        for (const c of o.frame.cats) {
+          const el = o.shadowEls.get(c.id), shown = !!el && el.style.display !== 'none';
+          const w = shown ? parseFloat(el.style.width) : 0;
+          if (off) { if (shown) { noneOk = false; bad = c.id + ' has a shadow with shadows off'; } continue; }
+          if (['held', 'climb'].includes(c.state)) { if (shown) { noneOk = false; bad = c.id + ' has a shadow while ' + c.state; } continue; }
+          if (['jump', 'fall'].includes(c.state)) { if (shown) { airSeen++; air[c.id] = Math.min(air[c.id] ?? 1e9, w); } continue; }
+          if (shown) {
+            standSeen++; ground[c.id] = Math.max(ground[c.id] ?? 0, w);
+            const m = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(el.style.transform);
+            const cx = +m[1] + w / 2, cy = +m[2] + parseFloat(el.style.height) / 2;   // her feet are (c.x, c.y)
+            if (Math.abs(cx - c.x) > 3 || Math.abs(cy - c.y) > 3) { placedOk = false; bad = `${c.id} shadow at ${Math.round(cx)},${Math.round(cy)} but feet at ${Math.round(c.x)},${Math.round(c.y)}`; }
+          }
+        }
+      }, 40);
+      setTimeout(() => {
+        clearInterval(iv);
+        const narrower = Object.keys(air).filter(id => ground[id] && air[id] < ground[id]).length;
+        const wider = Object.keys(air).filter(id => ground[id] && air[id] > ground[id] + 0.5);
+        const ok = off ? noneOk : standSeen > 20 && noneOk && placedOk && !wider.length && (airSeen === 0 || narrower > 0);
+        report('shadow', ok, `${off ? 'shadows off, ' : ''}stand samples=${standSeen} air samples=${airSeen} narrower-in-air=${narrower} none-held-climb=${noneOk} at-feet=${placedOk} ${bad} wider=${wider}`);
+      }, 14000);
+    },
+    // Needs &date=2026-12-24 (winter). Walking cats leave prints on the snowy floor or ledge they walk on; once every cat is
+    // still, the prints are gone about 30 s later. The layers never catch a click, the drift is plainly tall, and the dusting on a
+    // window top has a darker edge line (pixel read). Run in the pixel, photo and 3D look.
+    async 'snow-prints'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const o = globalThis.__petOverlay, sn = o.snow;
+      let peak = 0;
+      for (let i = 0; i < 400 && peak < 3; i++) { await sleep(100); peak = Math.max(peak, sn.prints.length); }
+      const layers = [...document.querySelectorAll('canvas.snow-layer')];
+      const inert = layers.length === 2 && layers.every(c => getComputedStyle(c).pointerEvents === 'none');
+      const surf = sn.surfaces, hasSnow = !!surf && surf.floors.length > 0;
+      const surfaces = sn.prints.every(p => [...surf.floors, ...surf.ledges].some(l => Math.abs(l.y - p.y) <= 3));
+      // the drift's visible height: the tallest column of opaque pixels above the first floor, in DIPs (the canvas is at devicePixelRatio)
+      const ground = sn.layers[0], gctx = ground.getContext('2d'), dpr = ground.width / innerWidth;
+      const fl = surf.floors[0], scale = SIZE[settings.size].scale;
+      const colH = x => {
+        const col = gctx.getImageData(Math.round(x * dpr), Math.max(0, Math.round((fl.y - 40) * dpr)), 1, Math.round(41 * dpr)).data;
+        let n = 0; for (let i = col.length - 4; i >= 0; i -= 4) { if (col[i + 3] > 128) n++; else break; }
+        return n / dpr;
+      };
+      let tall = 0, sum = 0, cols = 0;
+      for (let x = fl.x0 + 60; x < fl.x1 - 60; x += 7) { const h = colH(x); tall = Math.max(tall, h); sum += h; cols++; }
+      const want = driftHeight(scale);
+      const driftOk = tall >= want * 0.8 && sum / cols >= want * 0.45;
+      // the dusting: some pixel above a window top is clearly darker than snow (a blue edge line), within 3+2 rows
+      const lg = surf.ledges.find(l => l.x1 - l.x0 > 100);
+      let edge = false;
+      if (lg) for (let x = Math.round((lg.x0 + lg.x1) / 2); x < (lg.x0 + lg.x1) / 2 + 40 && !edge; x += 2) {
+        const col = gctx.getImageData(Math.round(x * dpr), Math.round((lg.y - 6) * dpr), 1, Math.round(8 * dpr)).data;
+        for (let i = 0; i < col.length; i += 4) if (col[i + 3] > 100 && col[i] < 150) edge = true;
+      }
+      freeze('snow-prints', async () => {
+        const before = sn.prints.length;
+        await sleep(30000);
+        report('snow-prints', peak >= 3 && inert && hasSnow && surfaces && driftOk && edge && sn.prints.length === 0,
+          `peak=${peak} prints-at-stillness=${before} after-30s=${sn.prints.length} layers=${layers.length} inert=${inert} snow=${hasSnow} onSurfaces=${surfaces} drift-tallest=${tall.toFixed(1)} mean=${(sum / cols).toFixed(1)} want>=${want.toFixed(1)} dust-edge=${edge}`);
+      });
+    },
+    // Needs &date=2026-06-15 (summer) or &snow=off: no snow, no prints, no canvases, whatever the cats do.
+    async 'snow-off'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const o = globalThis.__petOverlay;
+      let walked = 0, snowSeen = 0;
+      for (let i = 0; i < 150; i++) {
+        await sleep(100);
+        if ([...brain.cats.values()].some(c => c.state === 'walk')) walked++;
+        if (o.snow.surfaces) snowSeen++;
+      }
+      const canvases = document.querySelectorAll('canvas.snow-layer').length;
+      report('snow-off', walked > 5 && snowSeen === 0 && o.snow.prints.length === 0 && canvases === 0, `walking-samples=${walked} frames-with-snow=${snowSeen} prints=${o.snow.prints.length} canvases=${canvases}`);
     },
     roam() {
       const seen = { molly: new Set(), ciggy: new Set() };

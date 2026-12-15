@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Coat presets and Surprise me: contact sheet</title>
+<style>
+  body { margin: 0; padding: 14px; background: #1b1a2e; color: #d8d6f0; font: 13px/1.3 "Cascadia Mono", Consolas, monospace; }
+  h1 { font-size: 13px; letter-spacing: .1em; color: #ffd166; margin: 10px 0 8px; }
+  .grid { display: flex; flex-wrap: wrap; gap: 8px; }
+  figure { margin: 0; width: 192px; }
+  canvas { display: block; width: 192px; height: 144px; background: #2c2a4a; border: 2px solid #0e0d1a; image-rendering: pixelated; }
+  figcaption { font-size: 11px; color: #a9a6cc; margin-top: 2px; }
+</style></head>
+<body>
+<!-- tools/coat-sheet.html?seed=2026&count=12 : every preset, then `count` seeded "Surprise me" cats, drawn with renderDesignPreview. -->
+<h1>COAT PRESETS</h1><div class="grid" id="presets"></div>
+<h1>SURPRISE ME (seeded)</h1><div class="grid" id="surprise"></div>
+<script type="module">
+  import { renderDesignPreview, LW, LH } from '../src/renderer/looks/pixel.mjs';
+  import { COAT_PRESETS, presetDesign, surpriseDesign, seededRng } from '../src/renderer/logic/coats.mjs';
+  const q = new URLSearchParams(location.search);
+  const rng = seededRng(Number(q.get('seed') ?? 2026));
+  const add = (host, design, text) => {
+    const c = document.createElement('canvas');
+    c.width = LW * 3; c.height = LH * 3;
+    renderDesignPreview(c, design, 'sit', 0);
+    const f = document.createElement('figure'), cap = document.createElement('figcaption');
+    cap.textContent = text;
+    f.append(c, cap);
+    host.append(f);
+  };
+  for (const p of COAT_PRESETS) add(document.getElementById('presets'), presetDesign(p), p.name);
+  for (let i = 0; i < Number(q.get('count') ?? 12); i++) {
+    const d = surpriseDesign(rng);
+    add(document.getElementById('surprise'), d, `${d.pattern}${d.white !== 'none' ? ' + ' + d.white : ''}`);
+  }
+  document.title += ' (ready)';
+</script></body></html>

@@ -23,15 +23,16 @@ export function mount(root, app) {
     await app.reloadCats();
     reload.disabled = false;
   });
+  const photo = h('a', { href: '#/photo', class: 'btn ghost small', text: 'TAKE A PHOTO' });
   const resume = h('button', { type: 'button', class: 'btn small', text: 'RESUME', onclick: () => app.setSettings({ paused: false }) });
   const paused = h('div', { class: 'banner', hidden: true },
     h('span', {}, h('b', { text: 'PAUSED' }), ' Your cats are off the desktop until you resume.'), resume);
   // Out of the way ("hide for a while", counting down) or stepped out (a presentation or full-screen game).
   const comeBack = h('button', { type: 'button', class: 'btn small', text: 'BRING THEM BACK', onclick: () => app.api.comeBack?.()?.catch?.(console.error) });
   const hideText = h('span', {});
-  const hiddenBanner = h('div', { class: 'banner away-banner', role: 'status', hidden: true }, hideText, comeBack);
+  const hiddenBanner = h('div', { class: 'banner away-banner', hidden: true }, hideText, comeBack);
   const anyway = h('button', { type: 'button', class: 'btn small', text: 'SHOW THEM ANYWAY', onclick: () => app.api.showAnyway?.()?.catch?.(console.error) });
-  const steppedBanner = h('div', { class: 'banner present-banner', role: 'status', hidden: true },
+  const steppedBanner = h('div', { class: 'banner present-banner', hidden: true },
     h('span', {}, h('b', { text: 'STEPPED OUT:' }), ' presentation or full-screen game'), anyway);
   const add = h('li', { class: 'card add-card' },
     h('a', { href: '#/add' }, h('span', { class: 'plus', 'aria-hidden': 'true' }), h('span', { text: 'ADD A CAT' })));
@@ -42,7 +43,7 @@ export function mount(root, app) {
   const looks = lookControls(app, 'quick-', true);
 
   root.append(h('section', { class: 'page cats-page' },
-    h('div', { class: 'page-head' }, h('h1', { class: 'lbl', id: 'cats-h', text: 'YOUR CATS' }), count, reload),
+    h('div', { class: 'page-head' }, h('h1', { class: 'lbl', id: 'cats-h', text: 'YOUR CATS' }), count, photo, reload),
     paused, hiddenBanner, steppedBanner, grid, problems,
     h('section', { class: 'quick' }, h('h2', { class: 'lbl', text: 'LOOK' }),
       h('div', { class: 'quick-row' }, looks.look.el, looks.size.el, looks.activity.el))));

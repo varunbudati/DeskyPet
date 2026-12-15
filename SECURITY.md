@@ -6,7 +6,7 @@ Security fixes go into the latest release only. To update, use **Check for updat
 
 | Version | Supported |
 | ------- | --------- |
-| 1.7.x (latest release) | Yes |
+| 1.8.x (latest release) | Yes |
 | Anything older than the latest release | No |
 
 ## What counts
@@ -20,6 +20,8 @@ Reports are welcome about:
 - cat files and how the app loads them from `%APPDATA%\DesktopPet\cats` (on macOS `~/Library/Application Support/DesktopPet/cats`, on Linux `~/.config/DesktopPet/cats`) (for example, a cat folder that can make the app run code or read files it shouldn't);
 - the add-a-cat kit tools in `tools/` that ship with the app;
 - the update check and Download and install.
+
+The photo booth and the IPC guard are in scope too. The booth (the Photo page) draws only the cats, from the brain's last frame that main hands it; it never captures the screen, a window, the desktop or the camera, and nothing in the app calls a capture API. Its handlers (`photo:save`, `photo:copy`, `app:getOpen`) check the PNG header (signature, at most 4096 a side, a pixel cap) before decoding and again after, and Save writes only to the path the user picks in the Save dialog. Every `ipcMain.handle` channel (settings, help and backup, cats, adopt, booth, updates) answers the app window only: a message from an overlay or any other sender is refused with `null` and runs nothing, and a test fails if `main.js` has an unguarded `handle` or an extra `ipcMain.on`. A way around that guard, or a way to get the booth to include anything but the cats, is a report worth sending.
 
 Not in scope:
 
