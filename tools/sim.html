@@ -109,6 +109,15 @@
   const brain = createBrain({ cats, now: () => performance.now() / 1000 + clockSkew });
   brain.setPairs(Object.fromEntries(Object.entries(pairs).map(([k, p]) => [k, p.cuddles.length])));
   const settings = { look: q.get('look') || 'pixel', size: q.get('size') || 'M', activity: q.get('activity') || 'playful', fps3d: +(q.get('fps3d') || 30) };
+  // ?acc=santa|none puts that on every cat (or ?acc=molly:santa,ciggy:none);
+  // ?date=2026-12-24 pretends it is that day (seasonal mode); ?seasonal=0 turns seasonal mode off.
+  if (q.get('acc')) {
+    settings.cats = {};
+    const ids = cats.map(c => c.id);
+    for (const part of q.get('acc').split(',')) { const [a, b] = part.split(':'); for (const id of b ? [a] : ids) settings.cats[id] = { accessory: b || a }; }
+  }
+  const simNow = q.get('date') ? () => new Date(q.get('date') + 'T12:00:00').getTime() : () => Date.now();
+  if (q.get('seasonal') === '0') settings.seasonal = false;
   brain.setSettings(settings);
   const sendWorld = () => brain.setWorld({ windows: fake.map(({ id, left, top, right, bottom }) => ({ id, left, top, right, bottom })), displays });
   sendWorld(); setInterval(sendWorld, 125);
@@ -164,10 +173,18 @@
     setClickThrough: v => { window.simCT = v; },
     input: ev => brain.input(ev),
     ready() {},
+    clock: simNow,
   };
   const loop = () => { const f = brain.tick(); onFrame(f); setTimeout(loop, f.rate); };
   loop();
   await import('../src/renderer/overlay.mjs');
+
+  // ?force=molly:climb,ciggy:held keeps those cats climbing the first window / carried by the cursor (for screenshots).
+  for (const part of (q.get('force') || '').split(',').filter(Boolean)) {
+    const [id, st] = part.split(':'), m = brain.cats.get(id), w = fake[0];
+    if (st === 'held') { brain.input({ type: 'grab', id }); setInterval(() => brain.setCursor(500 + 300 * (id === 'molly' ? 0 : 1), 300), 40); }
+    else if (st === 'climb') setInterval(() => Object.assign(m, { state: 'climb', pick: 0, dur: 9999, t0: performance.now() / 1000, x: w.left, y: w.top + 220, facing: 1, surface: { type: 'air' }, data: { id: w.id, side: 'left', offset: 100 } }), 30);
+  }
 
   const history = [];
   setInterval(() => {

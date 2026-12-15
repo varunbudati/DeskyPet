@@ -4,6 +4,7 @@
 // everywhere except on a cat, and reports petting and dragging to the brain.
 import { INITIAL, clickThrough } from './logic/clickthrough.mjs';
 import { normalizeSettings, SIZE } from './logic/settings.mjs';
+import { accessoryFor } from './logic/accessories.mjs';
 import * as pixel from './looks/pixel.mjs';
 import * as photo from './looks/photo.mjs';
 import { setStyle } from './looks/style.mjs';
@@ -202,6 +203,7 @@ function render() {
   }
   const sz = SIZE[settings.size], dpr = window.devicePixelRatio || 1;
   const np = cuddlePair();
+  const now = new Date(api.clock());   // the local date, asked each frame so the hat comes and goes at midnight
   const present = new Set();
   for (const c of frame.cats) {
     present.add(c.id);
@@ -220,7 +222,7 @@ function render() {
       try {
         model.draw(s, {
           design: cat.pixel, pose: c.pose, face: c.face, t: c.t, since: c.since, facing: c.facing, partnerDx, scale: sz.scale, dpr,
-          collarOverride: settings.cats[c.id]?.collar, twitch: c.twitch, fps: settings.fps3d,
+          collarOverride: settings.cats[c.id]?.collar, accessory: accessoryFor(settings, c.id, now), twitch: c.twitch, fps: settings.fps3d,
         });
       } catch {
         broken3d.add(c.id);          // this cat alone is pixel from now on
@@ -231,7 +233,7 @@ function render() {
     if (s.lookName === 'photo') photo.draw(s, { cat, pose: c.pose, pick: c.pick, t: c.t, since: c.since, facing: c.facing, photoFactor: sz.photo });
     else if (s.lookName === 'pixel') pixel.draw(s, {
       design: cat.pixel, pose: c.pose, face: c.face, t: c.t, scale: sz.scale, dpr,
-      collarOverride: settings.cats[c.id]?.collar, twitch: c.twitch,
+      collarOverride: settings.cats[c.id]?.collar, accessory: accessoryFor(settings, c.id, now), twitch: c.twitch,
     });
     const sniff = c.state === 'sniff' ? Math.abs(Math.sin((c.t - c.since) * 6)) : 0;
     place(s, x + c.facing * sniff * 3, y + sniff * 2, s.lookName === 'pixel' ? c.facing < 0 : s.lookName === '3d' ? false : s.mirror);

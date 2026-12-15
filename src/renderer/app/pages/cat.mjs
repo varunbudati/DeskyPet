@@ -6,10 +6,11 @@
 import { renderDesignPreview } from '../../looks/pixel.mjs';
 import { COLLARS } from '../../logic/describe.mjs';
 import { isShown } from '../../logic/settings.mjs';
+import { ACCESSORIES, ACCESSORY_NAMES, accessoryFor } from '../../logic/accessories.mjs';
 import { photoUrl } from '../../logic/metrics.mjs';
-import { statusLine, canShow, catPatch, collarPatch } from '../status.mjs';
+import { statusLine, canShow, catPatch, collarPatch, accessoryPatch } from '../status.mjs';
 import { catSummary, pixelNote, poseTiles, errorText } from '../catinfo.mjs';
-import { h, swatches, posePlayer, gonePanel, fitCanvas, designOf } from '../ui.mjs';
+import { h, swatches, segmented, posePlayer, gonePanel, fitCanvas, designOf } from '../ui.mjs';
 
 const BLOCKED = 'Six cats is the most at once — hide one first.';
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
@@ -79,7 +80,9 @@ function catView(root, app, first, startLeaving, stopLeaving) {
     h('div', { class: 'head-side' }, h('div', { class: 'head-row' }, status, vis), blocked));
 
   /* ---------- pixel version ---------- */
-  const player = posePlayer(app, design);
+  // What she wears now: her pick, else the season's item (the local date, from the bridge's clock).
+  const wearing = () => accessoryFor(state.settings, cat.id, new Date(app.api.clock()));
+  const player = posePlayer(app, design, { accessory: wearing });
   const playerCanvas = player.el.querySelector('canvas');
   const pixelBox = h('section', { class: 'box pixel-box', 'aria-labelledby': 'pixel-h' },
     h('h2', { class: 'lbl', id: 'pixel-h', text: 'PIXEL VERSION' }), player.el);
@@ -103,6 +106,14 @@ function catView(root, app, first, startLeaving, stopLeaving) {
       collar.el,
       h('p', { class: 'note', text: 'Starter cat: only the collar can change.' })));
   }
+
+  /* ---------- hat (Pixel and 3D looks) ---------- */
+  const accSeg = segmented('accessory', [['', 'AUTO', 'Automatic: a Santa hat Dec 20-26'], ['none', 'NONE', 'No hat'],
+    ...ACCESSORIES.map(a => [a, ACCESSORY_NAMES[a].toUpperCase(), ACCESSORY_NAMES[a]])],
+    v => app.setSettings(accessoryPatch(state.settings, cat.id, v || null)), { labelledBy: 'acc-h' });
+  const accNote = h('p', { class: 'note' });
+  pixelBox.append(h('div', { class: 'collar-field' },
+    h('div', { class: 'sub-row' }, h('h3', { class: 'sub', id: 'acc-h', text: 'HAT' })), accSeg.el, accNote));
 
   /* ---------- photo version ---------- */
   const photoBox = h('section', { class: 'box photo-box', 'aria-labelledby': 'photo-h' });
@@ -183,7 +194,7 @@ function catView(root, app, first, startLeaving, stopLeaving) {
     fillPhotos();
   }
   function redraw() {
-    renderDesignPreview(mini, design(), 'sit', 0);
+    renderDesignPreview(mini, design(), 'sit', 0, wearing());
     player.redraw();
   }
   function refreshStatus() {
@@ -199,10 +210,19 @@ function catView(root, app, first, startLeaving, stopLeaving) {
     const wears = designOf(cat, s).collar;
     setText(summary, catSummary(cat, wears));
     if (note) setText(note, pixelNote(!!cat.photos, s.look));
+    const pick = s.cats?.[cat.id]?.accessory;
+    accSeg.set(pick || '');
+    const now = wearing();
+    seen = now?.key;
+    setText(accNote, `${pick ? (pick === 'none' ? 'No hat.' : 'Santa hat on.') : s.seasonal === false ? 'Auto is off: Seasonal hats is turned off in Settings.'
+      : now ? 'Auto: wearing the Santa hat for the season.' : 'Auto: a Santa hat Dec 20-26.'} Shown in the Pixel and 3D looks; Photo-look cats wear nothing.`);
     if (collar && !dragging) { collar.set(wears); reset.disabled = !s.cats?.[cat.id]?.collar; }
     refreshStatus();
     redraw();
   }
+  let seen;
+  // A page left open across midnight: when the season's hat comes or goes, repaint the preview and the note.
+  const dayTimer = setInterval(() => { if (wearing()?.key !== seen) refresh(); }, 60000);
   showCat();
   refresh();
 
@@ -213,7 +233,7 @@ function catView(root, app, first, startLeaving, stopLeaving) {
     },
     // The same cat, read again (her name, design or photos may differ).
     setCat(next) { cat = next; showCat(); refresh(); },
-    destroy() { player.stop(); clearTimeout(blockTimer); },
+    destroy() { player.stop(); clearTimeout(blockTimer); clearInterval(dayTimer); },
   };
 }
 

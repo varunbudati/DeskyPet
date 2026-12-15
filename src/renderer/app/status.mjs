@@ -41,3 +41,9 @@ export function collarPatch(settings, id, collar) {
   const { collar: _old, ...rest } = settings.cats?.[id] || {};
   return { cats: { [id]: collar ? { ...rest, collar } : rest } };
 }
+
+// A settings patch giving a cat an accessory ('none', an item), or (null) back to automatic.
+export function accessoryPatch(settings, id, accessory) {
+  const { accessory: _old, ...rest } = settings.cats?.[id] || {};
+  return { cats: { [id]: accessory ? { ...rest, accessory } : rest } };
+}

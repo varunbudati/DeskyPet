@@ -21,6 +21,7 @@ DesktopPet is a free, open-source desktop companion built with Electron. It adds
 - Create a pixel cat with live coat and color pickers
 - Create a photo cat from local images with a guided AI workflow
 - Switch to a 3D look, where each cat is a stylised 3D cat painted from her pixel design, at a smoothness you choose from 12 to 60 frames a second; it falls back to pixel art where 3D can't run
+- Put a Santa hat on a cat, or leave it on Auto and every cat wears one from Dec 20 to 26 (Pixel and 3D looks; turn it off with Seasonal hats in Settings)
 - Keep everything local: no accounts or telemetry
 
 ![Cats on a desktop, pixel look](docs/images/desktop-pixel.png)

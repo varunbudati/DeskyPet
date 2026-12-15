@@ -35,7 +35,10 @@
   const problems = q.has('clean') ? [] : [{ id: 'smudge', dir: userDir + 'smudge', errors: ['cannot read cat.json: missing'] }];
   const displays = [{ id: 1, label: 'Display 1 · 2560×1440 (main)' }, { id: 2, label: 'Display 2 · 1920×1080' }].slice(0, Number(q.get('screens')) || 2);
 
-  let settings = normalizeSettings({ cats: { 'b-tom-jerry-b': { shown: false } } });
+  // ?date=2026-12-24 pretends it is that day (seasonal outfits); ?acc=molly:santa picks an accessory.
+  const previewNow = q.get('date') ? () => new Date(q.get('date') + 'T12:00:00').getTime() : () => Date.now();
+  const accCats = Object.fromEntries((q.get('acc') || '').split(',').filter(Boolean).map(p => p.split(':')).map(([id, a]) => [id, { accessory: a }]));
+  let settings = normalizeSettings({ cats: { 'b-tom-jerry-b': { shown: false }, ...accCats } });
   const subs = { settings: [], cats: [], status: [], progress: [] };
   const kitDir = 'C:\\Users\\you\\AppData\\Roaming\\DesktopPet\\kit';
   const list = () => structuredClone({ cats, problems });   // fresh copies, as over IPC
@@ -64,6 +67,7 @@
     },
   };
   window.petApp = {
+    clock: previewNow,
     getCats: async () => list(),
     reloadCats: async () => changed(),
     saveCat: async ({ name, pixel } = {}) => {

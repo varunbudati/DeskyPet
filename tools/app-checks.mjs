@@ -315,6 +315,37 @@ const CHECKS = {
     return 'smoothness control shows only in 3D and saves fps3d';
   },
 
+  // The cat page's Hat picker and the Settings "Seasonal hats" switch (the page's clock is pinned to Dec 24).
+  async hat() {
+    await go('#/cat/molly');
+    const note = () => $$('.pixel-box .note').map(n => n.textContent).find(t => t.includes('Photo-look cats wear nothing'));
+    const picks = $$('input[name="accessory"]');
+    expect(picks.map(i => i.getAttribute('aria-label')).join('|') === 'Automatic: a Santa hat Dec 20-26|No hat|Santa hat', `picker options: ${picks.map(i => i.getAttribute('aria-label'))}`);
+    expect(radio('accessory', '').checked, 'Auto is not the default');
+    expect(note() === 'Auto: wearing the Santa hat for the season. Shown in the Pixel and 3D looks; Photo-look cats wear nothing.', `auto note: "${note()}"`);
+    radio('accessory', 'none').click();
+    await wait(30);
+    expect(stub().settings.cats.molly?.accessory === 'none' && radio('accessory', 'none').checked, 'None did not save');
+    expect(note().startsWith('No hat.'), `none note: "${note()}"`);
+    radio('accessory', 'santa').click();
+    await wait(30);
+    expect(stub().settings.cats.molly?.accessory === 'santa' && radio('accessory', 'santa').checked, 'Santa hat did not save');
+    expect(note().startsWith('Santa hat on.'), `santa note: "${note()}"`);
+    expect(count('setSettings') === 2, `settings changes so far: ${count('setSettings')}`);
+    radio('accessory', '').click();
+    await wait(30);
+    expect(!('accessory' in (stub().settings.cats.molly || {})), 'Auto did not clear the pick');
+    await go('#/settings');
+    const sw = $('input[role="switch"][aria-label="Seasonal hats"]');
+    expect(sw && sw.checked, 'Seasonal hats is missing or not on by default');
+    sw.click();
+    await wait(30);
+    expect(stub().settings.seasonal === false && !sw.checked, 'the switch did not turn seasonal hats off');
+    await go('#/cat/molly');
+    expect(note().startsWith('Auto is off'), `off note: "${note()}"`);
+    return 'hat picker saves auto/none/santa with its note; Seasonal hats switch saves';
+  },
+
   // Two quick changes: main's answer to the first doesn't flip the page back
   // while the second is still on its way.
   async 'settings-race'() {

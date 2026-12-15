@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DesktopPet: Santa hat (pixel and 3D)</title>
+<style>
+  body { margin: 0; padding: 8px; background: #eef1f6; font: 11px sans-serif; color: #333; }
+  .row { display: flex; align-items: flex-end; margin-bottom: 3px; }
+  .lab { width: 74px; font-weight: bold; }
+  .cell { margin-right: 4px; background: #fff; position: relative; }
+  .cell small { position: absolute; left: 2px; top: 1px; color: #678; }
+  .cell canvas { display: block; }
+</style>
+</head>
+<body>
+<!-- Dev page, not shipped. Serve the repo root and open /tools/accessory-preview.html
+     ?look=pixel|3d  ?acc=santa|none (default santa)  ?scale=3  ?poses=walk,sleep,... -->
+<div id="err"></div><div id="grid"></div>
+<!-- ?anim=1 shows Molly and Ciggy walking and sleeping in both looks, moving (for a GIF): ?anim=1&acc=santa&scale=4 -->
+<script type="module">
+import { spec } from '../src/renderer/logic/accessories.mjs';
+const q = new URLSearchParams(location.search), scale = +(q.get('scale') || 4), look = q.get('look') || 'pixel';
+const accs = (q.get('acc') || 'santa').split(',');
+const poses = (q.get('poses') || 'walk,stand,sit,loaf,sleep,jump,climb,fall,held,pet,cuddle,bellyroll,stretch,bat').split(',');
+const mod = await import(look === '3d' ? '../src/renderer/looks/model.mjs' : '../src/renderer/looks/pixel.mjs');
+if (look === '3d' || q.get('anim')) await (await import('../src/renderer/looks/model.mjs')).load('../assets/model/cat.glb');
+const json = async n => (await fetch(`../assets/cats/${n}/cat.json`)).json();
+const grid = document.getElementById('grid');
+if (q.get('anim')) {
+  const px = await import('../src/renderer/looks/pixel.mjs'), md = await import('../src/renderer/looks/model.mjs');
+  const accessory = spec(accs[0]);
+  const cells = [];
+  for (const [name, m] of [['pixel', px], ['3d', md]]) {
+    const row = document.createElement('div'); row.className = 'row'; row.innerHTML = `<div class="lab">${name}</div>`; grid.append(row);
+    for (const id of ['molly', 'ciggy']) for (const pose of ['walk', 'sleep']) {
+      const s = m.createSprite(id + name + pose), cell = document.createElement('div'); cell.className = 'cell';
+      cell.innerHTML = `<small>${id} ${pose}</small>`; cell.append(s.el); row.append(cell);
+      cells.push({ m, s, id, pose, design: null });
+    }
+  }
+  for (const c of cells) c.design = (await json(c.id)).pixel;
+  const t0 = performance.now();
+  const loop = () => {
+    const t = (performance.now() - t0) / 1000;
+    for (const c of cells) c.m.draw(c.s, { design: c.design, pose: c.pose, face: 'open', t, scale, dpr: 1, accessory, facing: 1, since: 0, fps: 20 });
+    requestAnimationFrame(loop);
+  };
+  loop(); window.__ready = true;
+} else
+
+for (const id of ['molly', 'ciggy']) for (const a of accs) {
+  const design = (await json(id)).pixel, accessory = a === 'none' ? null : spec(a);
+  const row = document.createElement('div'); row.className = 'row';
+  row.innerHTML = `<div class="lab">${id}<br>${a}</div>`; grid.append(row);
+  for (const pose of poses) {
+    const s = mod.createSprite(id + a + pose);
+    mod.draw(s, { design, pose, face: 'open', t: +(q.get('t') || 0.3), scale, dpr: 1, accessory, facing: 1 });
+    const cell = document.createElement('div'); cell.className = 'cell'; cell.innerHTML = `<small>${pose}</small>`; cell.append(s.el); row.append(cell);
+  }
+}
+document.title += ' ready'; window.__ready = true;
+</script>
+</body>
+</html>
