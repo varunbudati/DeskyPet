@@ -99,7 +99,7 @@ export function fitCanvas(canvas, scale) {
 export const PREVIEW_POSES = [['sit', 'SIT'], ['walk', 'WALK'], ['sleep', 'SLEEP'], ['bellyroll', 'ROLL']];
 const POSE_SECONDS = 2.5;
 
-export function posePlayer(app, design, { scale = 4, label = 'Preview' } = {}) {
+export function posePlayer(app, design, { scale = 4, label = 'Preview', accessory = null } = {}) {
   const canvas = h('canvas', { class: 'avatar', role: 'img', 'aria-label': label });
   const start = performance.now() / 1000;
   let hold = null, lit = -1, dpr = window.devicePixelRatio;
@@ -119,7 +119,7 @@ export function posePlayer(app, design, { scale = 4, label = 'Preview' } = {}) {
       lit = i;
       buttons.forEach((b, j) => { b.classList.toggle('now', j === i); b.setAttribute('aria-pressed', String(hold === PREVIEW_POSES[j][0])); });
     }
-    renderDesignPreview(canvas, design(), PREVIEW_POSES[i][0], t);
+    renderDesignPreview(canvas, design(), PREVIEW_POSES[i][0], t, accessory?.());
   }
   const redraw = () => draw(performance.now() / 1000);
   let off = null;

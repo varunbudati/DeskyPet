@@ -36,7 +36,7 @@ async function loadDesign(cat) {
 
 async function renderDesign(cat, design, pose, face, t) {
   const sprite = createSprite(cat); // fresh sprite per frame: draw() skips repeated keys
-  draw(sprite, { design, pose, face, t, scale: 1, dpr: 1, twitch: false });
+  draw(sprite, { design, pose, face, t, scale: 1, dpr: 1, twitch: false, accessory: null });   // never today's seasonal hat
   const { width, height } = sprite.el;
   return hex(await crypto.subtle.digest('SHA-256', sprite.ctx.getImageData(0, 0, width, height).data));
 }

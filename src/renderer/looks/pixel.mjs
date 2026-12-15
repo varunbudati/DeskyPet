@@ -207,6 +207,33 @@ function poseGeo(pose, t) {
   return G;
 }
 
+
+/* ---------- accessories ---------- */
+// Where a head is, per pose and moment: { x, y, r, sleep, top } in logical px, `top` being the
+// crown of the skull between the ears. Accessories hang off this, so they follow every pose.
+// (The sprite is drawn facing right and mirrored by the overlay, so it is right-facing here.)
+const headInfo = H => ({ x: H.x, y: H.y, r: H.r, sleep: !!H.sleep, top: H.y - (H.sleep ? 7 : 8) });
+export function headOf(pose, t = 0) { return headInfo(poseGeo(pose, t).head); }
+const ACC_COLOURS = { red: '#c8283a', white: '#f6f1e7' };
+const accPal = cols => { const pal = []; for (const c of [OUTLINE, ...cols]) { const [r, g, b] = hex(c); pal.push([r, g, b, false], [r * .74 | 0, g * .74 | 0, b * .74 | 0, false]); } return pal; };
+const HAT_PAL = accPal([ACC_COLOURS.red, ACC_COLOURS.white]);
+// Poses where the head is at the top edge of the frame (carried by the scruff, climbing): the
+// hat would not fit above it and would be cut off, so she goes bare while she is in them.
+export const HAT_HIDDEN = new Set(['held', 'climb']);
+
+function accessoryLayer(acc, H) {
+  const { x, top } = H, C = ACC_COLOURS, up = v => Math.max(1, v);
+  if (acc.item === 'santa') {
+    // a floppy cone falling behind her head, a white band and a pompom
+    const t = H.sleep ? 2 : 0;   // a sleeping cat's hat droops lower
+    renderLayer(HAT_PAL, g => {
+      P(g, [[x - 7, top + 1.5], [x + 6, top + 1], [x + 3.5, top - 4.5], [x - 2, top - 7.5 + t], [x - 9, top - 6 + t], [x - 13, top - 1 + t], [x - 10.5, top + t], [x - 7.5, top - 3]].map(([a, b]) => [a, up(b)]), C.red);
+      E(g, x - .5, top + 1.2, 7.4, 2, C.white);
+      E(g, x - 13, up(top - 1 + t), 2.3, 2.3, C.white);
+    });
+  }
+}
+
 /* ---------- body-part painters ---------- */
 function legSil(g, l, c, paws) { L(g, l.x1, l.y1, l.x2, l.y2, l.w, c); if (paws) E(g, l.x2 + .8, l.y2 + 1.3, l.w * .62, 1.5, c); }
 function legPat(g, G, st, legs) {
@@ -329,7 +356,7 @@ function drawLayer(name, G, st, pal, face) {
 }
 
 // Render one frame of a cat into FINAL (logical 64x48).
-function renderFrame(style, pose, t, face, twitch) {
+function renderFrame(style, pose, t, face, twitch, acc = null) {
   initBuffers();
   const { st, pal } = style;
   const G = poseGeo(pose, t);
@@ -337,6 +364,7 @@ function renderFrame(style, pose, t, face, twitch) {
   if (st.short) { G.head.short = true; G.tail.w *= .8; } // short fur: no cheek tufts, slimmer tail
   FINAL.data.fill(0);
   for (const name of G.order) drawLayer(name, G, st, pal, face);
+  if (acc && !HAT_HIDDEN.has(pose)) accessoryLayer(acc, headInfo(G.head));
 }
 
 /* ---------- look interface ---------- */
@@ -364,10 +392,10 @@ export function createSprite(catId) {
 const SLOW = new Set(['sit', 'loaf', 'sleep', 'cuddle', 'stand', 'pet']);
 const quantise = (pose, t) => { const fps = SLOW.has(pose) ? 4 : 8; return Math.floor(t * fps) / fps; };
 
-export function draw(sprite, { design, pose, face = 'open', t, scale = 3, dpr = 1, collarOverride, twitch = false }) {
+export function draw(sprite, { design, pose, face = 'open', t, scale = 3, dpr = 1, collarOverride, twitch = false, accessory = null }) {
   const style = styleFor(design, collarOverride);
   const tq = quantise(pose, t);
-  const key = `${style.key}|${pose}|${face}|${tq}|${scale}|${dpr}|${twitch}`;
+  const key = `${style.key}|${pose}|${face}|${tq}|${scale}|${dpr}|${twitch}|${accessory ? accessory.key : ''}`;
   sprite.pose = pose;
   if (key === sprite.key) return false;
   sprite.key = key;
@@ -376,7 +404,7 @@ export function draw(sprite, { design, pose, face = 'open', t, scale = 3, dpr = 
     sprite.el.width = LW * scale * dpr; sprite.el.height = LH * scale * dpr;
     sprite.el.style.width = LW * scale + 'px'; sprite.el.style.height = LH * scale + 'px';
   }
-  renderFrame(style, pose, tq, face, twitch);
+  renderFrame(style, pose, tq, face, twitch, accessory);
   const F = FINAL.data;
   for (let i = 0; i < LW * LH; i++) sprite.alpha[i] = F[i * 4 + 3] ? 1 : 0;
   lg.putImageData(FINAL, 0, 0);
@@ -392,13 +420,13 @@ export function draw(sprite, { design, pose, face = 'open', t, scale = 3, dpr = 
 // when it fits) and centred in a canvas the caller sized. Call it every frame;
 // it only repaints when the frame changes.
 const previewKeys = new WeakMap();
-export function renderDesignPreview(canvas, design, pose, t) {
+export function renderDesignPreview(canvas, design, pose, t, accessory = null) {
   const style = styleFor(design);
   const tq = quantise(pose, t);
-  const key = `${style.key}|${pose}|${tq}|${canvas.width}|${canvas.height}`;
+  const key = `${style.key}|${pose}|${tq}|${canvas.width}|${canvas.height}|${accessory ? accessory.key : ''}`;
   if (previewKeys.get(canvas) === key) return false;
   previewKeys.set(canvas, key);
-  renderFrame(style, pose, tq, 'open', false);
+  renderFrame(style, pose, tq, 'open', false, accessory);
   lg.putImageData(FINAL, 0, 0);
   const fit = Math.min(canvas.width / LW, canvas.height / LH), s = fit >= 1 ? Math.floor(fit) : fit;
   const c = canvas.getContext('2d');

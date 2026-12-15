@@ -7,6 +7,7 @@ import { FPS3D } from '../../logic/settings.mjs';
 const loginLabel = platform => (platform && platform !== 'win32' ? 'Start at login' : 'Start with Windows');
 const switchList = platform => [
   ['cursorPlay', 'React to cursor', 'Cats come over to watch the pointer.'],
+  ['seasonal', 'Seasonal hats', 'Cats wear a Santa hat Dec 20-26 (Pixel and 3D looks). A cat\'s own pick always wins.'],
   ['paused', 'Pause (hide cats)', 'Hides every cat until you turn it off.'],
   ['startWithWindows', loginLabel(platform), 'Opens DesktopPet when you sign in.'],
 ];

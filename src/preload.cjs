@@ -10,12 +10,15 @@ contextBridge.exposeInMainWorld('pet', {
   setClickThrough: v => ipcRenderer.send('pet:clickthrough', !!v),
   input: ev => ipcRenderer.send('pet:input', ev),
   ready: () => ipcRenderer.send('pet:ready'),
+  // The time now, in ms since 1970 (a seam so the simulator can pretend it is another day).
+  clock: () => Date.now(),
 });
 
 const invoke = (ch, ...a) => ipcRenderer.invoke(ch, ...a);
 contextBridge.exposeInMainWorld('petApp', {
   // 'win32', 'linux' or 'darwin': only for wording, such as Start with Windows or Start at login.
   platform: process.platform,
+  clock: () => Date.now(),   // as in window.pet
   getCats: () => invoke('cats:list'),
   reloadCats: () => invoke('cats:reload'),
   saveCat: def => invoke('cats:saveUser', def),

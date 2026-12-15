@@ -47,7 +47,7 @@ test('an old v0.1 settings object round-trips unchanged', () => {
     look: 'photo', display: 2779098405, size: 'L', activity: 'calm', cursorPlay: false, startWithWindows: true, paused: false,
     cats: { molly: { shown: true, collar: '#7c3fa9' }, ciggy: { shown: false, collar: '#cc2a30' } },
   };
-  assert.deepEqual(normalizeSettings(old), { ...old, fps3d: 30 });
+  assert.deepEqual(normalizeSettings(old), { ...old, fps3d: 30, seasonal: true });
 });
 
 test('isShown defaults to true', () => {

@@ -320,6 +320,49 @@ function coatFor(design, collarOverride) {
   return c;
 }
 
+
+/* ---------- accessories ---------- */
+// Built in code (small three.js meshes), not in the glb: a few primitives each, no extra file or
+// build step. Each is placed in the model's rest pose (x forward, y up, z sideways; the head's
+// centre is about (11, 20, 0)) and parented to the head bone through its inverse bind matrix, so it
+// follows every clip. Colours are sRGB hex.
+const ACC = { red: 0xc8283a, white: 0xf6f1e7 };
+function accMesh(geo, color, pos, rot) {
+  const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide }));
+  m.position.set(...pos); if (rot) m.rotation.set(...rot);
+  return m;
+}
+export function buildAccessory(item) {
+  const g = new THREE.Group();
+  if (item === 'santa') {
+    const hat = new THREE.Group();
+    hat.add(accMesh(new THREE.ConeGeometry(6.2, 12, 20, 1, true), ACC.red, [0, 6, 0]));
+    hat.add(accMesh(new THREE.TorusGeometry(6.4, 1.5, 8, 24), ACC.white, [0, .4, 0], [Math.PI / 2, 0, 0]));
+    hat.add(accMesh(new THREE.SphereGeometry(2.1, 12, 8), ACC.white, [0, 12.2, 0]));
+    hat.position.set(10.2, 25.1, 0); hat.rotation.z = 0.5;
+    g.add(hat);
+  }
+  return g;
+}
+function disposeGroup(g) { g.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } }); g.removeFromParent(); }
+// Wear (or take off) an accessory. The head bone's inverse bind matrix turns rest-pose coordinates
+// into the bone's own space, so the piece moves with the head in every clip.
+// The hat does not depend on the collar, so the key is the item alone: a collar-colour drag never rebuilds it.
+export function wear(inst, acc) {
+  const key = acc ? acc.key : '';
+  if (inst.accKey === key) return;
+  inst.accKey = key;
+  if (inst.accGroup) { disposeGroup(inst.accGroup); inst.accGroup = null; }
+  if (!acc || !inst.head) return;
+  const sk = [...inst.skeletons].find(k => k.bones.includes(inst.head));
+  if (!sk) console.warn('3D look: the head bone is in no skeleton; the hat is not placed');
+  const g = buildAccessory(acc.item);
+  g.matrixAutoUpdate = false;
+  g.matrix.copy(sk ? sk.boneInverses[sk.bones.indexOf(inst.head)] : new THREE.Matrix4());
+  inst.head.add(g);
+  inst.accGroup = g;
+}
+
 /* ---------- per-cat instance ---------- */
 
 const FACE_KEY = { blink: 'blink', happy: 'happy', sleep: 'sleep', wide: 'wide' };
@@ -348,7 +391,7 @@ function makeInstance(id) {
   });
   const head = root.getObjectByName('head');
   return { id, seed: patchSeed(String(id)), yaw: null, yawT: 0, turning: false, root, mixer: new THREE.AnimationMixer(root), mats, meshes, parts, head, skeletons, actions: new Map(),
-    clip: null, clipSince: 0, prev: null, fadeStart: -9, coatKey: '', faceKey: '', fadeEnd: -9 };
+    clip: null, clipSince: 0, prev: null, fadeStart: -9, coatKey: '', faceKey: '', fadeEnd: -9, accKey: '', accGroup: null };
 }
 
 function actionOf(inst, name) {
@@ -412,6 +455,7 @@ function measureHeld(inst) {
 }
 
 function freeInstance(inst) {
+  if (inst.accGroup) { disposeGroup(inst.accGroup); inst.accGroup = null; }
   inst.mixer.stopAllAction(); inst.mixer.uncacheRoot(inst.root);
   for (const sk of inst.skeletons) sk.dispose();   // its bone texture; the geometry is shared, so it stays
   for (const m of Object.values(inst.mats)) m.dispose();
@@ -426,7 +470,7 @@ export function createSprite(catId) {
   return {
     id: catId, el, ctx: el.getContext('2d'), scale: 3, dpr: 1, rows: LH, sized: false, pose: 'stand', facing: 1, inst: null,
     // what was last painted, compared as plain values so an idle repaint check allocates nothing
-    last: { design: null, co: undefined, pose: '', face: '', step: -1, fast: false, facing: 0, pdx: 0, sq: -1, twitch: false, scale: 0, dpr: 0, epoch: -1 },
+    last: { design: null, co: undefined, acc: null, pose: '', face: '', step: -1, fast: false, facing: 0, pdx: 0, sq: -1, twitch: false, scale: 0, dpr: 0, epoch: -1 },
     get width() { return LW * this.scale; },
     get height() { return PIXEL_HEIGHT * this.scale; },       // her visible height (for the name tag)
     get cssHeight() { return this.rows * this.scale; },       // the canvas: climbing and held have extra rows
@@ -443,7 +487,7 @@ export function createSprite(catId) {
   };
 }
 
-export function draw(sprite, { design, pose, face = 'open', t, since = 0, facing = 1, partnerDx = 0, scale = 3, dpr = 1, collarOverride, twitch = false, fps = 20 }) {
+export function draw(sprite, { design, pose, face = 'open', t, since = 0, facing = 1, partnerDx = 0, scale = 3, dpr = 1, collarOverride, accessory = null, twitch = false, fps = 20 }) {
   if (!model) return false;
   if (unusable) throw new Error('3D look unavailable: the WebGL context was lost');
   const inst0 = sprite.inst, L = sprite.last;
@@ -455,9 +499,9 @@ export function draw(sprite, { design, pose, face = 'open', t, since = 0, facing
   const step = frameStep(pose, t, fast, fps);
   const pdx = pose === 'cuddle' ? Math.sign(partnerDx) : 0, sq = Math.floor(Math.max(0, since) * 4);
   sprite.pose = pose; sprite.facing = f;
-  if (L.step === step && L.fast === fast && L.pose === pose && L.design === design && L.co === collarOverride && L.face === shown && L.facing === f
+  if (L.step === step && L.fast === fast && L.pose === pose && L.design === design && L.co === collarOverride && L.acc === accessory && L.face === shown && L.facing === f
       && L.pdx === pdx && L.sq === sq && L.twitch === twitch && L.scale === scale && L.dpr === dpr && L.epoch === cacheEpoch) return false;
-  L.step = step; L.fast = fast; L.pose = pose; L.design = design; L.co = collarOverride; L.face = shown; L.facing = f;
+  L.step = step; L.fast = fast; L.pose = pose; L.design = design; L.co = collarOverride; L.acc = accessory; L.face = shown; L.facing = f;
   L.pdx = pdx; L.sq = sq; L.twitch = twitch; L.scale = scale; L.dpr = dpr; L.epoch = cacheEpoch;
   const coat = coatFor(design, collarOverride);
   setup();
@@ -472,6 +516,7 @@ export function draw(sprite, { design, pose, face = 'open', t, since = 0, facing
   }
   const inst = sprite.inst || (sprite.inst = makeInstance(sprite.id));
   if (inst.coatKey !== coat.key) paintCat(inst, coat);   // colours only change with the coat
+  wear(inst, pose === 'held' ? null : accessory);   // carried by the scruff, her head is at the frame's top edge and the pompom would be cut off
 
   if (pose === 'held' && !heldTop) { measureHeld(inst); inst.clip = null; inst.prev = null; inst.faceKey = ''; }   // only if load() could not
   // A switch starts its cross-fade at the real time; otherwise she is drawn at the step's time.

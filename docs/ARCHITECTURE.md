@@ -50,6 +50,7 @@ One cat at a time can be steered like a game, with keys or by following the mous
 
 - `looks/pixel.mjs` draws a cat procedurally at 64x48 from the cat's `pixel` design.
 - `looks/photo.mjs` shows the cat's cut-out photos or animation frames. A cat without photos falls back to the pixel look, so every cat works in both looks.
+- **Hats.** The pixel and 3D looks take an optional `accessory` (the Santa hat) in `draw`; the photo look ignores it. `logic/accessories.mjs` is pure: a cat's pick (`santa`, `none`, or absent for Auto) plus the `seasonal` setting and a date give what she wears, Dec 20-26 by the local date. The overlay and the cat page ask the bridge's `clock()` each frame, so the hat comes and goes at midnight with the app running (the simulator and `tools/app-preview.html` supply `?date=`). The hat is left off where the head is at the frame's edge: in the Pixel look while a cat is held or climbing, in the 3D look while she is held only (it fits while climbing). The 3D hat is built on the head bone and rebuilt only when the item changes.
 
 ### 3D look
 

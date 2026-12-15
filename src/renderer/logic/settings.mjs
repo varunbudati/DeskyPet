@@ -2,6 +2,7 @@
 // dynamic import) and the renderer. Anything unrecognised falls back to its
 // default, so a missing, corrupt or old settings.json can never break startup.
 import { slugify, MAX_SHOWN } from './catdef.mjs';
+import { normalizeAccessory } from './accessories.mjs';
 
 export const LOOKS = ['pixel', 'photo', '3d'];
 export const FPS3D = [12, 20, 30, 60];   // frames a second while a 3D cat moves
@@ -23,7 +24,8 @@ export const DEFAULTS = Object.freeze({
   cursorPlay: true,
   startWithWindows: false,
   paused: false,
-  cats: Object.freeze({}),   // per cat id: { shown?: bool, collar?: '#rrggbb' }; absent means shown, design collar
+  seasonal: true,            // on matching dates cats wear the season's item unless the owner picked one
+  cats: Object.freeze({}),   // per cat id: { shown?: bool, collar?: '#rrggbb', accessory?: 'none'|'santa'|... }; absent means shown, design collar
 });
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -61,6 +63,8 @@ export function normalizeSettings(raw) {
     if (typeof rc[id].shown === 'boolean') c.shown = rc[id].shown;
     const collar = colour(rc[id].collar, null);
     if (collar) c.collar = collar;
+    const accessory = normalizeAccessory(rc[id].accessory);
+    if (accessory) c.accessory = accessory;
     cats[id] = c;
   }
   return {
@@ -72,6 +76,7 @@ export function normalizeSettings(raw) {
     cursorPlay: bool(r.cursorPlay, DEFAULTS.cursorPlay),
     startWithWindows: bool(r.startWithWindows, DEFAULTS.startWithWindows),
     paused: bool(r.paused, DEFAULTS.paused),
+    seasonal: bool(r.seasonal, DEFAULTS.seasonal),
     cats,
   };
 }
