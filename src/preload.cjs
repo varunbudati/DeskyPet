@@ -45,6 +45,18 @@ contextBridge.exposeInMainWorld('petApp', {
     ipcRenderer.on('updates:progress', f);
     return () => ipcRenderer.removeListener('updates:progress', f);
   },
+  // Help (all local): the diagnostics text (pass the graphics name from this window), copying text, backup and reset.
+  getDiagnostics: gpu => invoke('help:diagnostics', gpu),
+  copyText: text => invoke('help:copy', text),
+  exportBackup: () => invoke('help:export'),
+  importBackup: () => invoke('help:import'),
+  resetSettings: () => invoke('help:reset'),
+  // Out of the way (hide, presentation, pause): the away model's state, and the two buttons of the banner.
+  getAway: () => invoke('away:get'),
+  comeBack: () => invoke('away:comeBack'),
+  showAnyway: () => invoke('away:showAnyway'),
+  // Sent on every change and once a second while the window is open, so a "back in 14 min" label counts down.
+  onAway: cb => ipcRenderer.on('away', (_e, a) => cb(a)),
   onChange: cb => ipcRenderer.on('settings', (_e, s) => cb(s)),
   // The cat list again after any reload (from this window or elsewhere).
   onCats: cb => ipcRenderer.on('cats:changed', (_e, list) => cb(list)),

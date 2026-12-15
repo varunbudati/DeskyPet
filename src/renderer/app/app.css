@@ -446,3 +446,12 @@ label.lbl { display: block; }
   .cat-card, .switch.nope { transition: none; animation: none; }
   .sw:hover .chip, .sw:hover .pick { translate: none; }
 }
+
+/* Help and backup box */
+.help-box .help-row { margin-top: 14px; }
+.diag-text { margin: 12px 0 0; padding: 10px 12px; max-height: 220px; overflow: auto; background: var(--bg); border: 3px solid var(--edge); color: var(--text); font: 11.5px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; user-select: text; }
+.diag-text[hidden], .help-box .btn[hidden], .help-box .note[hidden] { display: none; }
+.switch-row[hidden] { display: none; }
+.settings-page .energy { margin: 12px 0 0; }
+.settings-page .energy + .field { margin-top: 20px; }
+.help-box #reset-q + .row { margin-top: 10px; }

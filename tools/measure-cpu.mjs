@@ -2,7 +2,7 @@
 //   - the renderer's main-thread time (DevTools Performance.getMetrics: TaskDuration, ScriptDuration), and
 //   - the total CPU seconds of every process of that Chrome instance (found by its throwaway --user-data-dir),
 // over a 60 s window after a 5 s settle. Windows only (uses PowerShell for the process times).
-//   node tools/measure-cpu.mjs --look pixel|3d [--size L] [--cats 6, the only count the simulator honours] [--fps3d 12|20|30|60] [--runs 3] [--gpu auto|on|off] [--seconds 60]
+//   node tools/measure-cpu.mjs --look pixel|3d [--size L] [--cats 6, the only count the simulator honours] [--fps3d 12|20|30|60] [--runs 3] [--port 8765] [--extra 'sleepall=1&restms=1000'  (more sim.html query params)] [--gpu auto|on|off] [--seconds 60]
 // --gpu on tries a hardware-backed WebGL (ANGLE/D3D11); off forces SwiftShader (CPU WebGL, pessimistic).
 // Prints per-run lines and the medians as one JSON line. Serves the repo itself unless port 8765 answers.
 import { spawn, spawnSync } from 'node:child_process';
@@ -15,7 +15,7 @@ const arg = (n, d) => { const i = process.argv.indexOf('--' + n); return i > 0 ?
 const look = arg('look', 'pixel'), size = arg('size', 'L'), cats = arg('cats', '6'), fps3d = arg('fps3d', '30');
 const runs = +arg('runs', 3), gpu = arg('gpu', 'auto'), seconds = +arg('seconds', 60), settle = 5;
 const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
-const PORT = 8765, root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const PORT = +arg('port', 8765), extra = arg('extra', ''), root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
@@ -40,7 +40,7 @@ async function once(n) {
   const token = dir.split(/[\\/]/).pop();
   const flags = gpu === 'off' ? ['--disable-gpu', '--enable-unsafe-swiftshader', '--use-angle=swiftshader']
     : ['--enable-gpu', '--use-angle=d3d11', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'];
-  const url = `http://127.0.0.1:${PORT}/tools/sim.html?look=${look}&size=${size}&cats=${cats}&activity=playful&fps3d=${fps3d}`;
+  const url = `http://127.0.0.1:${PORT}/tools/sim.html?look=${look}&size=${size}&cats=${cats}&activity=playful&fps3d=${fps3d}${extra ? '&' + extra : ''}`;
   const port = 9300 + n + Math.floor(Math.random() * 500);
   const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, '--no-first-run',
     '--window-size=1600,900', '--disable-background-timer-throttling', ...flags, url], { stdio: 'ignore' });
@@ -84,7 +84,7 @@ try {
     const r = await once(i); res.push(r);
     console.log(`run ${i + 1}: renderer=${r.renderer} taskMs=${r.taskMs.toFixed(0)} scriptMs=${r.scriptMs.toFixed(0)} totalCpuS=${r.totalCpuS.toFixed(2)} ${JSON.stringify(r.byType)}`);
   }
-  console.log(JSON.stringify({ look, size, cats: +cats, fps3d: +fps3d, gpu, seconds, renderer: res[0].renderer, taskMs: median(res.map(r => r.taskMs)), scriptMs: median(res.map(r => r.scriptMs)), totalCpuS: median(res.map(r => r.totalCpuS)) }));
+  console.log(JSON.stringify({ extra, look, size, cats: +cats, fps3d: +fps3d, gpu, seconds, renderer: res[0].renderer, taskMs: median(res.map(r => r.taskMs)), scriptMs: median(res.map(r => r.scriptMs)), totalCpuS: median(res.map(r => r.totalCpuS)) }));
 } finally {
   if (server) server.kill();
 }

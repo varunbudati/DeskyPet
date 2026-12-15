@@ -10,6 +10,9 @@
      ?full adds cats until six are out, to try turning on a seventh. ?screens=1 pretends there is one display. ?clean leaves out the HTML-looking name and the broken folder (for screenshots).
      window.stub = { cats, problems, changed(), user(), tray(patch), quiet, settings } lets a script change the list or the settings;
      window.calls[<petApp method>] lists the arguments of every call made to the stub.
+     ?away=hidden|presenting starts out of the way (back in 14 min) or stepped out; ?present=0 pretends presentations can't be detected.
+     ?fail=diag,copy,reset makes those help calls answer { status: 'error', reason } like main.
+     window.stub.away(patch) pushes an away snapshot (patch.reasons is merged) like main's `away` event; ?backup=error, ?restore=bad make backup/restore answer with an error.
      ?check=<name> runs one of the checks in tools/app-checks.mjs and writes CHECK <name>: PASS|FAIL (bash tools/run-app-checks.sh runs them all);
      ?shot=<name> sets up one of its screenshot states. -->
 <script type="module">
@@ -39,7 +42,7 @@
   const previewNow = q.get('date') ? () => new Date(q.get('date') + 'T12:00:00').getTime() : () => Date.now();
   const accCats = Object.fromEntries((q.get('acc') || '').split(',').filter(Boolean).map(p => p.split(':')).map(([id, a]) => [id, { accessory: a }]));
   let settings = normalizeSettings({ cats: { 'b-tom-jerry-b': { shown: false }, ...accCats } });
-  const subs = { settings: [], cats: [], status: [], progress: [] };
+  const subs = { settings: [], cats: [], status: [], progress: [], away: [] };
   const kitDir = 'C:\\Users\\you\\AppData\\Roaming\\DesktopPet\\kit';
   const list = () => structuredClone({ cats, problems });   // fresh copies, as over IPC
   // Like main: cats:changed goes out before the call answers (unless stub.quiet pretends it got lost).
@@ -57,7 +60,19 @@
     if (i < 0) throw ipcError(ch, `no such user cat: ${id}`);
     return i;
   };
+  // The away snapshot main keeps (src/main/away.js snapshot()); comeBack and showAnyway change it the way main does.
+  const reasons0 = { pause: false, hide: false, presenting: false, locked: false, suspended: false };
+  let awaySnap = { reasons: reasons0, paused: false, hideUntil: null, backLabel: null, presenting: false, override: false, frozen: false, presentingSupported: q.get('present') !== '0' };
+  const setAway = patch => {
+    const reasons = { ...awaySnap.reasons, ...(patch.reasons || {}) };
+    awaySnap = { ...awaySnap, ...patch, reasons, paused: reasons.pause, presenting: reasons.presenting };
+    subs.away.forEach(f => f(structuredClone(awaySnap)));
+    return structuredClone(awaySnap);
+  };
+  if (q.get('away') === 'hidden') awaySnap = { ...awaySnap, reasons: { ...reasons0, hide: true }, hideUntil: Date.now() + 14 * 60e3, backLabel: 'back in 14 min' };
+  if (q.get('away') === 'presenting') awaySnap = { ...awaySnap, reasons: { ...reasons0, presenting: true }, presenting: true };
   window.stub = {
+    away: setAway,
     cats, problems, changed, user, quiet: false,
     get settings() { return settings; },
     // A settings change made outside the window (the tray): main saves it and tells everyone.
@@ -66,6 +81,7 @@
       subs.settings.forEach(f => f(settings));
     },
   };
+  const failing = what => (q.get('fail') || '').split(',').includes(what);
   window.petApp = {
     clock: previewNow,
     getCats: async () => list(),
@@ -132,6 +148,40 @@
       return mode === 'restarting' ? { status: 'restarting' } : mode === 'opened' ? { status: 'opened', how: 'deb' } : { status: 'error', reason: mode };
     },
     onUpdateProgress: f => { subs.progress.push(f); return () => { subs.progress = subs.progress.filter(x => x !== f); }; },
+    // Help: a made-up machine, written out like src/main/diagnostics.mjs does (that file needs node, so the
+    // preview can't import it; test/help.test.mjs covers the real text and its redaction).
+    getDiagnostics: async gpu => failing('diag') ? { status: 'error', reason: 'failed' } : [
+      'DesktopPet diagnostics (nothing here is sent anywhere)',
+      "Home folder, your user name and your cats' names are replaced. Read it before you send it.",
+      '',
+      'App version: 1.5.0',
+      'System: win32 Windows 11 Pro 10.0.26200 (x64)',
+      'Session: Windows',
+      'Window tracker: win32',
+      `Graphics: ${gpu || 'ANGLE (Example GPU, Direct3D11)'}`,
+      'Displays (2):', '  1: 2560x1440 at 1.25x', '  2: 1920x1080 at 1x',
+      '',
+      'Settings:',
+      `  look ${settings.look}, size ${settings.size}, activity ${settings.activity}, 3D frames ${settings.fps3d}`,
+      `  react to cursor ${settings.cursorPlay ? 'on' : 'off'}, paused ${settings.paused ? 'on' : 'off'}, start at login ${settings.startWithWindows ? 'on' : 'off'}`,
+      `  reduce motion ${settings.reduceMotion ?? 'auto'} (system asks for less motion: off)`,
+      '  one screen only: no',
+      `Cats: ${cats.length} (${cats.filter(c => isShown(settings, c.id)).length} shown)`,
+      '',
+      'Recent warnings and errors (2):',
+      '  2026-12-14T09:12:03.221Z ERROR [DesktopPet] update check failed: HTTP 403',
+      '  2026-12-14T09:12:41.007Z ERROR [kit] could not copy ~\\AppData\\Roaming\\DesktopPet\\kit\\ADD_A_CAT.md',
+    ].join('\n') + '\n',
+    copyText: async text => { if (failing('copy')) return { status: 'error', reason: 'failed' }; window.copied = text; return true; },
+    exportBackup: async () => (q.get('backup') === 'error' ? { status: 'error', reason: 'your cat folders are too big to back up in one file' }
+      : { status: 'saved', cats: 2, files: 14, skipped: 0, leftOut: ['smudge'] }),
+    importBackup: async () => (q.get('restore') === 'bad' ? { status: 'error', reason: 'this is not a DesktopPet backup' } : { status: 'restored', cats: 2 }),
+    resetSettings: async () => {
+      if (failing('reset')) return { status: 'error', reason: 'failed' }; window.stub.tray(normalizeSettings({ cats: {}, startWithWindows: settings.startWithWindows, display: settings.display })); return settings; },
+    getAway: async () => structuredClone(awaySnap),
+    onAway: f => subs.away.push(f),
+    comeBack: async () => setAway({ reasons: { pause: false, hide: false }, hideUntil: null, backLabel: null }),
+    showAnyway: async () => setAway({ override: awaySnap.presenting }),
     onChange: f => subs.settings.push(f),
     onCats: f => subs.cats.push(f),
     onStatus: f => subs.status.push(f),

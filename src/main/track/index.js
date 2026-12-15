@@ -8,6 +8,9 @@
 //                       when this system can't tell
 //   keysDown()          the steering keys now held, as a Set of 'left' 'right' 'up' 'down'
 //                       'shift' 'space' 's' 'l' 'z' 'esc', or null when this system can't tell
+//   notificationState() (optional, Windows) the system's QUERY_USER_NOTIFICATION_STATE
+//                       number, or null when unreadable. The key is ABSENT when the
+//                       binding could not load, so callers test for its existence.
 //   compositing()       (X11 only) is a compositing manager running: true,
 //                       false, or null when it can't be told
 // A system without a tracker of its own gets the fallback (none.js).

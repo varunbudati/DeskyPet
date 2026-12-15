@@ -7,6 +7,7 @@ import { MAX_SHOWN } from '../../logic/catdef.mjs';
 import { statusLine, canShow, catPatch } from '../status.mjs';
 import { h, toggle, fitCanvas, designOf } from '../ui.mjs';
 import { lookControls } from './settings.mjs';
+import { sharedAwayStore, isOut, isStepped } from '../away.mjs';
 
 const AVATAR_SCALE = 3;     // CSS pixels per art pixel
 const BLOCKED = 'Six cats is the most at once — hide one first.';   // MAX_SHOWN is 6
@@ -25,6 +26,13 @@ export function mount(root, app) {
   const resume = h('button', { type: 'button', class: 'btn small', text: 'RESUME', onclick: () => app.setSettings({ paused: false }) });
   const paused = h('div', { class: 'banner', hidden: true },
     h('span', {}, h('b', { text: 'PAUSED' }), ' Your cats are off the desktop until you resume.'), resume);
+  // Out of the way ("hide for a while", counting down) or stepped out (a presentation or full-screen game).
+  const comeBack = h('button', { type: 'button', class: 'btn small', text: 'BRING THEM BACK', onclick: () => app.api.comeBack?.()?.catch?.(console.error) });
+  const hideText = h('span', {});
+  const hiddenBanner = h('div', { class: 'banner away-banner', role: 'status', hidden: true }, hideText, comeBack);
+  const anyway = h('button', { type: 'button', class: 'btn small', text: 'SHOW THEM ANYWAY', onclick: () => app.api.showAnyway?.()?.catch?.(console.error) });
+  const steppedBanner = h('div', { class: 'banner present-banner', role: 'status', hidden: true },
+    h('span', {}, h('b', { text: 'STEPPED OUT:' }), ' presentation or full-screen game'), anyway);
   const add = h('li', { class: 'card add-card' },
     h('a', { href: '#/add' }, h('span', { class: 'plus', 'aria-hidden': 'true' }), h('span', { text: 'ADD A CAT' })));
   const grid = h('ul', { class: 'cat-grid', 'aria-labelledby': 'cats-h' });
@@ -35,7 +43,7 @@ export function mount(root, app) {
 
   root.append(h('section', { class: 'page cats-page' },
     h('div', { class: 'page-head' }, h('h1', { class: 'lbl', id: 'cats-h', text: 'YOUR CATS' }), count, reload),
-    paused, grid, problems,
+    paused, hiddenBanner, steppedBanner, grid, problems,
     h('section', { class: 'quick' }, h('h2', { class: 'lbl', text: 'LOOK' }),
       h('div', { class: 'quick-row' }, looks.look.el, looks.size.el, looks.activity.el))));
 
@@ -113,14 +121,26 @@ export function mount(root, app) {
     }
     count.replaceChildren('SHOWN ', h('b', { text: `${Math.min(shown, MAX_SHOWN)}/${MAX_SHOWN}` }));
     paused.hidden = !s.paused;
+    showAway();
     looks.refresh(s);
     refreshStatus();
+  }
+
+  const awayStore = sharedAwayStore(app.api);
+  function showAway() {
+    const a = awayStore.now, out = isOut(a);
+    hiddenBanner.hidden = !out;
+    steppedBanner.hidden = !isStepped(a);
+    if (out) {
+      const text = ` - ${a.backLabel || 'until you bring them back'}`;
+      if (hideText.lastChild?.textContent !== text) hideText.replaceChildren(h('b', { text: 'OUT OF THE WAY' }), text);
+    }
   }
 
   // What each cat is doing (main reports it about once a second). In a
   // narrow card "napping · screen 2" breaks before the dot, nowhere else.
   function refreshStatus() {
-    const view = { settings: state.settings, cats: state.cats, status: state.status, screens: state.displays.length };
+    const view = { settings: state.settings, cats: state.cats, status: state.status, screens: state.displays.length, away: awayStore.now };
     for (const card of cards.values()) {
       const line = statusLine(view, card.cat.id).replace(/ · screen (\d+)$/, ' ·\u00a0screen\u00a0$1');
       if (card.status.textContent !== line) card.status.textContent = line;
@@ -151,6 +171,7 @@ export function mount(root, app) {
   const onResize = () => { if (!document.hidden) draw(performance.now() / 1000); };
 
   build(); refresh();
+  const stopAway = awayStore.subscribe(() => { showAway(); refreshStatus(); });
   const stop = app.animate(draw);
   addEventListener('resize', onResize);
 
@@ -162,7 +183,7 @@ export function mount(root, app) {
       onResize();
     },
     unmount() {
-      stop();
+      stop(); stopAway();
       removeEventListener('resize', onResize);
       for (const c of cards.values()) clearTimeout(c.timer);
     },

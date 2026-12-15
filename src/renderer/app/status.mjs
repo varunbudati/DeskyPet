@@ -13,9 +13,10 @@ const shownIds = (settings, cats) => cats.filter(c => isShown(settings, c.id)).m
 // One cat's status line. `status` is main's report ({ [id]: { state, screen } },
 // screens counted from 1); `screens` is how many displays there are. The brain
 // puts out the first MAX_SHOWN shown cats in list order, so any later one waits.
-export function statusLine({ settings, cats, status, screens }, id) {
+export function statusLine({ settings, cats, status, screens, away }, id) {
   if (!isShown(settings, id)) return 'hidden';
   if (settings.paused) return 'paused';
+  if (away?.reasons?.hide || (away?.reasons?.presenting && !away.override)) return 'out of the way';
   if (!shownIds(settings, cats).slice(0, MAX_SHOWN).includes(id)) return `waiting (${MAX_SHOWN} max)`;
   const s = status?.[id];
   if (!s) return '…';
