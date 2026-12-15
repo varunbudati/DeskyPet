@@ -69,3 +69,28 @@ test('the Win32 tracker lists this desktop\'s windows', { skip: process.platform
   assert.ok(keys instanceof Set, 'a Set of the steering key names held now');
   for (const k of keys) assert.ok(['left', 'right', 'up', 'down', 'shift', 'space', 's', 'l', 'z', 'esc'].includes(k), k);
 });
+
+test('win32 tracker still exports listWindows/foreground when notificationState is null', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  const t = loadTracker('win32', {});
+  assert.equal(typeof t.listWindows, 'function');
+  assert.equal(typeof t.foreground, 'function');
+  assert.ok(!('notificationState' in t) || typeof t.notificationState === 'function');
+});
+
+test('win32 notificationState() returns a number or null', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  const t = loadTracker('win32', {});
+  if (t.notificationState === undefined) return;   // binding unavailable: the key is simply absent
+  const v = t.notificationState();
+  assert.ok(v === null || Number.isInteger(v), String(v));
+});
+
+test('win32 tracker built with a failing notification loader omits notificationState entirely', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+  const win32 = require('../src/main/track/win32.js');
+  const t = win32.build(() => null);
+  assert.equal('notificationState' in t, false);
+  assert.equal(Object.keys(t).includes('notificationState'), false);
+  assert.equal(typeof t.listWindows, 'function');
+  assert.equal(typeof t.foreground, 'function');
+  const fn = () => 5;
+  assert.equal(win32.build(() => fn).notificationState, fn);
+});

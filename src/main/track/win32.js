@@ -3,6 +3,7 @@
 // Win32 via koffi. See index.js for the shape every tracker shares.
 'use strict';
 const koffi = require('koffi');
+const { loadNotificationState } = require('./win32-notify');
 
 const user32 = koffi.load('user32.dll');
 const dwmapi = koffi.load('dwmapi.dll');
@@ -98,4 +99,16 @@ function keysDown() {
   return out;
 }
 
-module.exports = { kind: 'win32', cursorKnown: true, listWindows, foreground, primaryButtonDown, keysDown };
+// notificationState is optional: only present when shell32's
+// SHQueryUserNotificationState could be bound. build() takes the loader so the
+// absent case can be tested.
+function build(loadNotify) {
+  const notificationState = loadNotify(koffi);
+  return {
+    kind: 'win32', cursorKnown: true, listWindows, foreground, primaryButtonDown, keysDown,
+    ...(notificationState ? { notificationState } : {}),
+  };
+}
+
+module.exports = build(loadNotificationState);
+Object.defineProperty(module.exports, 'build', { value: build, enumerable: false });

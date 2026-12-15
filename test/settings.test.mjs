@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULTS, FPS3D, SIZE, normalizeSettings, isShown, hideNewPastMax } from '../src/renderer/logic/settings.mjs';
+import { DEFAULTS, FPS3D, SIZE, REDUCE_MOTION, normalizeSettings, isShown, hideNewPastMax, motionReduced } from '../src/renderer/logic/settings.mjs';
 
 test('missing settings load as the defaults', () => {
   assert.deepEqual(normalizeSettings(undefined), DEFAULTS);
@@ -47,7 +47,7 @@ test('an old v0.1 settings object round-trips unchanged', () => {
     look: 'photo', display: 2779098405, size: 'L', activity: 'calm', cursorPlay: false, startWithWindows: true, paused: false,
     cats: { molly: { shown: true, collar: '#7c3fa9' }, ciggy: { shown: false, collar: '#cc2a30' } },
   };
-  assert.deepEqual(normalizeSettings(old), { ...old, fps3d: 30, seasonal: true });
+  assert.deepEqual(normalizeSettings(old), { ...old, fps3d: 30, seasonal: true, reduceMotion: 'auto', hideInPresentations: true });
 });
 
 test('isShown defaults to true', () => {
@@ -109,4 +109,28 @@ test('fps3d: default 30, 12/20/30/60 kept, anything else becomes 30', () => {
   assert.equal(normalizeSettings({ look: '3d' }).fps3d, 30);
   for (const n of FPS3D) assert.equal(normalizeSettings({ fps3d: n }).fps3d, n);
   for (const bad of [25, '60', null, 0, -12, NaN]) assert.equal(normalizeSettings({ fps3d: bad }).fps3d, 30);
+});
+
+test('reduceMotion: default auto, bad values become auto, motionReduced follows the OS only on auto', () => {
+  assert.equal(DEFAULTS.reduceMotion, 'auto');
+  assert.deepEqual(REDUCE_MOTION, ['auto', 'on', 'off']);
+  for (const v of REDUCE_MOTION) assert.equal(normalizeSettings({ reduceMotion: v }).reduceMotion, v);
+  for (const bad of ['yes', true, 1, null, undefined, 'ON']) assert.equal(normalizeSettings({ reduceMotion: bad }).reduceMotion, 'auto');
+  assert.equal(motionReduced({ reduceMotion: 'auto' }, true), true);
+  assert.equal(motionReduced({ reduceMotion: 'auto' }, false), false);
+  assert.equal(motionReduced({ reduceMotion: 'on' }, false), true);
+  assert.equal(motionReduced({ reduceMotion: 'off' }, true), false);
+});
+
+test('hideInPresentations: default true, only a real boolean changes it', () => {
+  assert.equal(DEFAULTS.hideInPresentations, true);
+  assert.equal(normalizeSettings({}).hideInPresentations, true);
+  assert.equal(normalizeSettings({ hideInPresentations: false }).hideInPresentations, false);
+  for (const bad of ['no', 0, null]) assert.equal(normalizeSettings({ hideInPresentations: bad }).hideInPresentations, true);
+});
+
+test('an old hiddenUntil key (hide is never saved) is dropped', () => {
+  const s = normalizeSettings({ hiddenUntil: 8.64e15, paused: true });
+  assert.equal('hiddenUntil' in s, false);
+  assert.equal(s.paused, true);
 });

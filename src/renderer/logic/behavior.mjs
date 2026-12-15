@@ -12,6 +12,7 @@ export const ROAM_LANDING = 120; // how far onto the next screen a cat lands
 export const ACTIVITY = {
   calm:    { walk: 2, sit: 3,   loaf: 3, sleep: 4, ascend: 1,   descend: 1,   roam: 1 },
   normal:  { walk: 4, sit: 2.5, loaf: 2, sleep: 2, ascend: 2.5, descend: 1.5, roam: 1.6 },
+  reduced: { walk: 1.5, sit: 3, loaf: 3.5, sleep: 5, ascend: 0.5, descend: 0.5, roam: 0 },   // reduce motion: slow, never to another screen
   playful: { walk: 6, sit: 1,   loaf: 1, sleep: 1, ascend: 4,   descend: 2.5, roam: 2.4 },
 };
 

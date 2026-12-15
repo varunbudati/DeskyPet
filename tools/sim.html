@@ -119,6 +119,9 @@
   const simNow = q.get('date') ? () => new Date(q.get('date') + 'T12:00:00').getTime() : () => Date.now();
   if (q.get('seasonal') === '0') settings.seasonal = false;
   brain.setSettings(settings);
+  // Energy-governor experiments (tools/measure-cpu.mjs): restms / movems / cap3d set its limits; sleepall keeps every cat asleep.
+  brain.setGovernor({ restMs: +q.get('restms') || 0, movingMs: +q.get('movems') || 0, cap3d: +q.get('cap3d') || 0 });
+  if (q.get('sleepall')) setInterval(() => { for (const c of brain.cats.values()) if (c.state !== 'sleep') { c.state = 'sleep'; c.t0 = performance.now() / 1000; c.dur = 1e9; c.data = {}; } }, 300);
   const sendWorld = () => brain.setWorld({ windows: fake.map(({ id, left, top, right, bottom }) => ({ id, left, top, right, bottom })), displays });
   sendWorld(); setInterval(sendWorld, 125);
   addEventListener('mousemove', e => brain.setCursor(e.clientX, e.clientY));
@@ -175,7 +178,15 @@
     ready() {},
     clock: simNow,
   };
-  const loop = () => { const f = brain.tick(); onFrame(f); setTimeout(loop, f.rate); };
+  // Out of your way (no tray in the sim): press H to hide / bring back, or ?hide=<s>&back=<s> to leave and return at those times.
+  let simAway = false;
+  const toggleAway = on => { simAway = on ?? !simAway; brain.setAway(simAway); };
+  window.simToggleAway = toggleAway;
+  addEventListener('keydown', e => { if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'h' || e.key === 'H')) toggleAway(); });
+  if (q.get('hide')) setTimeout(() => toggleAway(true), +q.get('hide') * 1000);
+  if (q.get('back')) setTimeout(() => toggleAway(false), +q.get('back') * 1000);
+  // Like the app: once every cat is out of sight the loop idles (slowly) and nothing is drawn.
+  const loop = () => { if (brain.away) { setTimeout(loop, 1000); return; } const f = brain.tick(); onFrame(f); setTimeout(loop, f.rate); };
   loop();
   await import('../src/renderer/overlay.mjs');
 

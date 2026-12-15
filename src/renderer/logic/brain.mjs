@@ -22,10 +22,18 @@ const STEER_MOUSE = 40;        // px the pointer must move from where it was at 
 const STEER_REPLAN = 0.25;     // s between mouse-mode plans
 const STEER_BUFFER = 0.3;      // s a press made while she was busy stays valid
 const POUNCE = 60;             // px of a pounce
+const SCAMPER = 2.2;           // leaving: walking speed multiplier
+const STROLL = 1.3;            // coming back: walking speed multiplier
+const EXIT_GAP = 0.7;          // s between one cat leaving (or returning) and the next
 
-export function createBrain({ now = () => performance.now() / 1000, random = Math.random, pickRandom = Math.random, cats: defs = [] } = {}) {
+// `now` is the brain's own clock (main freezes it while the PC is locked or asleep); `wall` is the clock for
+// things that must end on time anyway (Settle down), by default the same as `now`.
+export function createBrain({ now = () => performance.now() / 1000, wall = now, random = Math.random, pickRandom = Math.random, cats: defs = [] } = {}) {
   let catDefs = defs;
   let settings = normalizeSettings(undefined);
+  let gov = { restMs: 250, movingMs: 50, cap3d: 60 };   // the energy governor's limits (main sets them; never saved)
+  let reduced = false;   // reduce motion (main decides from the setting and the OS): calm, no screen-to-screen walks, no pointer chasing
+  let awayWanted = false;   // main's away model: the cats are off the desktop (hidden, or a presentation); they walk out, and stroll back when this clears
   let world = null;
   let input = { windows: [], displays: [] };
   let cursor = null;
@@ -114,7 +122,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
       const { floor, x } = spawnX(i, wanted.length);
       cats.set(def.id, {
         id: def.id, def, x, y: floor.y, surface: { type: 'floor', id: floor.id }, facing: random() < 0.5 ? 1 : -1,
-        state: 'stand', t0: now(), dur: 0.5, data: {}, seed: rand(0, 10), nextZ: 0,
+        state: 'stand', t0: now(), dur: 0.5, data: {}, seed: rand(0, 10), nextZ: 0, gone: awayWanted,   // created while away is wanted (a presentation at launch): never seen
       });
     });
   }
@@ -125,7 +133,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
   function otherCat(c) {
     let best, bestD = Infinity, bestSame = false;
     for (const o of cats.values()) {
-      if (o === c) continue;
+      if (o === c || o.gone || o.exit || o.enter) continue;
       const same = sameSurface(c, o), d = Math.abs(o.x - c.x);
       if (same !== bestSame ? same : d < bestD) { best = o; bestD = d; bestSame = same; }
     }
@@ -215,7 +223,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
 
   function startCuddle(c, partnerId) {
     const o = cats.get(partnerId);
-    const near = o && o.id !== steered && CALM.has(o.state) && Math.abs(o.x - c.x) < halfWidth() * 3 && Math.abs(o.y - c.y) < 4;
+    const near = o && !o.gone && !o.exit && !o.enter && o.id !== steered && CALM.has(o.state) && Math.abs(o.x - c.x) < halfWidth() * 3 && Math.abs(o.y - c.y) < 4;
     if (!near) return decide(c);
     const dur = rand(10, 20);
     c.facing = o.x > c.x ? 1 : -1;
@@ -251,7 +259,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
       const side = c.x < o.x ? -1 : 1;
       return walkTo(c, o.x + side * halfWidth() * 1.6, { then: 'cuddle', partner: o.id });
     }
-    const a = chooseAction(view(c), world, random, settings.activity);
+    const a = chooseAction(view(c), world, random, reduced ? 'reduced' : settings.activity);
     if (a.type === 'inspectEdge') return walkTo(c, a.tx, { then: 'sniff', facing: a.facing });
     if (a.type === 'walk') return walkTo(c, spaced(c, a.tx));
     if (a.type === 'ascend') {
@@ -396,8 +404,115 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
 
   /* ---------- per-tick update ---------- */
 
+  /* ---------- away: leave by the nearest free screen edge, return the same way ---------- */
+
+  const awayFloor = c => (c.surface.type === 'floor' && floorById(world, c.surface.id)) || floorAt(world, c.x, c.y);
+  // The screen's own edges (the floor stops short of them for a taskbar), to walk out past and in from.
+  function screenEdges(f) {
+    const b = input.displays.find(d => d.id === f.id)?.bounds;
+    return b ? { x0: b.x, x1: b.x + b.width } : { x0: f.x0, x1: f.x1 };
+  }
+  // An edge with another screen right beside it only leads onto that screen, so free (outer) edges win; the nearest of those.
+  function exitDir(c, f) {
+    const e = screenEdges(f);
+    const free = d => !input.displays.some(g => g.id !== f.id && Math.abs(d > 0 ? g.bounds.x - e.x1 : g.bounds.x + g.bounds.width - e.x0) < 8);
+    const near = c.x < (e.x0 + e.x1) / 2 ? -1 : 1;
+    return free(near) || !free(-near) ? near : -near;
+  }
+  const slot = () => { let n = 0; for (const o of cats.values()) if (o.exit && !o.exit.go) n++; return n; };
+
+  // At once, with no walk: out of sight, remembering the edge she would have used (she strolls in from it).
+  function vanish(c) {
+    const f = world && awayFloor(c);
+    if (f) { c.exitDir = exitDir(c, f); c.exitFloor = f.id; }
+    delete c.exit; delete c.enter;
+    c.gone = true;
+    set(c, 'stand', 0, {}, 0);
+  }
+
+  function beginExit(c) {
+    const f = awayFloor(c);
+    if (!f || world.blocked.has(f.id)) { c.gone = true; return; }
+    c.surface = { type: 'floor', id: f.id }; c.y = f.y; c.x = clampToFloor(f, c.x, halfWidth());
+    set(c, 'stand', 0, {}, 0);
+    c.exit = { t: now() + 0.15 + slot() * EXIT_GAP, dir: exitDir(c, f), floor: f.id, go: false };
+  }
+
+  function exitStep(c, t, dt) {
+    const x = c.exit, f = floorById(world, x.floor);
+    if (!f) { c.gone = true; delete c.exit; return; }
+    if (!x.go) {
+      if (t < x.t) return;
+      x.go = true; c.facing = x.dir; set(c, 'walk', 0, {});
+    }
+    c.x += x.dir * WALK_SPEED * size().scale * SCAMPER * dt; c.y = f.y;
+    const e = screenEdges(f);
+    if (x.dir < 0 ? c.x < e.x0 - halfWidth() * 1.6 : c.x > e.x1 + halfWidth() * 1.6) {
+      c.gone = true; c.exitDir = x.dir; c.exitFloor = x.floor; delete c.exit; set(c, 'stand', 0, {}, 0);
+    }
+  }
+
+  // She waits out of sight for her turn, then strolls in from the edge she left by.
+  function beginEnter(c) {
+    let f = c.exitFloor != null ? floorById(world, c.exitFloor) : null;
+    if (!f || world.blocked.has(f.id)) f = world.floors.find(g => !world.blocked.has(g.id)) || world.floors[0];
+    const side = c.exitDir ?? (random() < 0.5 ? -1 : 1);
+    let n = 0; for (const o of cats.values()) if (o.enter) n++;
+    const room = (f.x1 - f.x0) * 0.5 - halfWidth() * 2;
+    const tx = clampToFloor(f, side < 0 ? f.x0 + halfWidth() * 3 + rand(0, room * 0.4) : f.x1 - halfWidth() * 3 - rand(0, room * 0.4), halfWidth());
+    c.gone = true; delete c.exit;
+    c.enter = { t: now() + 0.2 + n * EXIT_GAP, side, floor: f.id, tx };
+  }
+
+  function enterStep(c, t, dt) {
+    const e = c.enter, f = floorById(world, e.floor);
+    if (!f) { delete c.enter; c.gone = false; set(c, 'stand', 0.5); return; }
+    if (c.gone) {
+      if (t < e.t) return;
+      c.gone = false; c.surface = { type: 'floor', id: f.id }; c.y = f.y; c.facing = -e.side;
+      const edge = screenEdges(f);
+      c.x = e.side < 0 ? edge.x0 - halfWidth() * 1.6 : edge.x1 + halfWidth() * 1.6;
+      set(c, 'walk', 0, {});
+    }
+    const step = WALK_SPEED * size().scale * STROLL * dt, dir = Math.sign(e.tx - c.x) || 1;
+    c.facing = dir; c.x += dir * Math.min(step, Math.abs(e.tx - c.x)); c.y = f.y;
+    if (Math.abs(e.tx - c.x) < 0.5) { delete c.enter; set(c, 'stand', 0.7); }
+  }
+
+  // Runs ahead of the normal behaviour; true when it has dealt with the cat this tick.
+  function awayUpdate(c, t, dt) {
+    if (c.exit && c.state === 'held') delete c.exit;     // picked up on her way out: she tries again after landing
+    if (c.gone && !c.enter && !awayWanted) beginEnter(c);
+    if (c.enter && awayWanted) { const was = c.gone; delete c.enter; if (was) return true; }   // sent away again: out of sight stays out, one on screen leaves
+    if (c.enter) { enterStep(c, t, dt); return true; }
+    if (c.gone) return true;
+    if (awayWanted && !c.exit && !AIRBORNE.has(c.state)) {
+      if (c.surface.type === 'ledge') {   // up on a window: hop down to her screen's floor first (the exit is along the floor)
+        const f = floorById(world, displayOf(c)) || world.floors.find(g => !world.blocked.has(g.id)) || world.floors[0];
+        if (!f) { c.gone = true; return true; }
+        jumpTo(c, clampToFloor(f, c.x, halfWidth()), f.y, { type: 'floor', id: f.id }, 'hop');
+        return true;
+      }
+      beginExit(c);
+      if (c.gone) return true;
+    }
+    if (c.exit && !awayWanted) {
+      if (c.exit.go) {   // already on her way out: she turns round and strolls back in
+        const x = c.exit, f = floorById(world, x.floor);
+        delete c.exit;
+        if (!f) { set(c, 'stand', 0.3, {}, 0); return true; }
+        c.enter = { t: 0, side: x.dir, floor: f.id, tx: clampToFloor(f, c.x - x.dir * halfWidth() * 3, halfWidth()) };
+        return true;
+      }
+      delete c.exit; set(c, 'stand', 0.3, {}, 0); return true;   // changed her mind before setting off
+    }
+    if (c.exit) { exitStep(c, t, dt); return true; }
+    return false;
+  }
+
   function update(c, t, dt) {
     const el = t - c.t0;
+    if (awayUpdate(c, t, dt)) return;
     switch (c.state) {
       case 'walk': {
         const r = walkStep({ ...c, halfWidth: halfWidth() }, world, c.data.target, WALK_SPEED * size().scale * dt * (c.data.run ? 2 : 1));
@@ -464,7 +579,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
 
   function followAll() {
     for (const c of cats.values()) {
-      if (AIRBORNE.has(c.state)) continue;
+      if (AIRBORNE.has(c.state) || c.gone || c.exit || c.enter) continue;
       const r = followAttachment({ ...c, halfWidth: halfWidth() }, world);
       if (r.fall) startFall(c);
       else { c.x = r.x; c.y = r.y; }
@@ -505,7 +620,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
     if (!rollMouse(toy, world, dt)) { toy = null; return; }
     if (quietUntil || held || t < toy.nextPlay || Math.abs(toy.vx) > 190) return;
     const floor = floorById(world, toy.floor);
-    const candidates = [...cats.values()].filter(c => !batted.has(c.id) && c.id !== steered && displayOf(c) === toy.floor &&
+    const candidates = [...cats.values()].filter(c => !c.gone && !c.enter && !c.exit && !batted.has(c.id) && c.id !== steered && displayOf(c) === toy.floor &&
       (['stand','sit','loaf'].includes(c.state) || (c.state === 'walk' && !c.data.next)));
     candidates.sort((a,b) => Math.hypot(a.x-toy.x,a.y-toy.y) - Math.hypot(b.x-toy.x,b.y-toy.y));
     const c = candidates[0];
@@ -542,13 +657,13 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
     removePin() { pin = null; placing = false; },
     toggleQuiet() {
       if (quietUntil) { endQuiet(); return; }
-      quietUntil = now() + 25 * 60;
+      quietUntil = wall() + 25 * 60;   // wall time: a locked PC freezes the brain's clock, not the lunch break
       if (held === TOY) held = null;
       toy = null; settle();
     },
     tossToy() {
-      if (!world || quietUntil || held) return;
-      const near = [...cats.values()].filter(c => !['sleep','cuddle','held'].includes(c.state) &&
+      if (!world || quietUntil || held || awayWanted) return;
+      const near = [...cats.values()].filter(c => !c.gone && !c.enter && !c.exit && !['sleep','cuddle','held'].includes(c.state) &&
         !world.blocked.has(displayOf(c))).sort((a,b) => cursor ?
           Math.hypot(a.x-cursor.x,a.y-cursor.y) - Math.hypot(b.x-cursor.x,b.y-cursor.y) : 0)[0];
       const f = near ? floorAt(world, near.x, near.y) : world.floors.find(f => !world.blocked.has(f.id));
@@ -566,6 +681,35 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
       catDefs = Array.isArray(next) ? next : [];
       if (world) { syncShown(); followAll(); }
     },
+
+    // Main's away model (hide, presentation): true sends every cat off by the nearest free screen edge,
+    // or, with { instant: true } (a presentation), makes them vanish at once; false brings them strolling back in.
+    // Steering ends. Cats created while it is on start gone (see syncShown).
+    setAway(on, { instant = false } = {}) {
+      on = !!on;
+      awayWanted = on;
+      if (!on) return;
+      placing = false;   // the overlays would otherwise keep catching every click once the cats are back
+      if (steered) stopSteering();
+      if (held === TOY) held = null;
+      toy = null;
+      // Nobody is left cuddling, petted or batting at a cat that is about to leave.
+      for (const c of cats.values()) if (!c.gone && ['cuddle', 'pet', 'bellyroll', 'bat'].includes(c.state)) set(c, 'stand', 0, {}, 0);
+      if (instant && world) {
+        if (held) held = null;
+        for (const c of cats.values()) if (!c.gone) vanish(c);
+      }
+    },
+    // True once every cat has gone out of sight (the app can stop drawing and ticking).
+    get away() { if (!awayWanted) return false; for (const c of cats.values()) if (!c.gone || c.enter) return false; return true; },
+
+    // The energy governor's limits (main sets them; never saved). Defaults are the normal rates.
+    setGovernor(g = {}) {
+      gov = { restMs: g.restMs > 0 ? g.restMs : 250, movingMs: g.movingMs > 0 ? g.movingMs : 50, cap3d: g.cap3d > 0 ? g.cap3d : 60 };
+    },
+
+    // Reduce motion (main decides from the setting and the OS): the 'reduced' activity, no chasing the pointer. Steering is the user's own.
+    setReduceMotion(on) { reduced = !!on; },
 
     // Main always sends whole settings, so `cats` (when given) replaces the
     // per-cat entries outright: a cat main forgot (removed) is forgotten here too.
@@ -600,10 +744,10 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
         const f = floorAt(world, x, y);
         if (!world.blocked.has(f.id)) Object.assign(toy, { x: clampToFloor(f,x,0), y: Math.min(y,f.y-7), floor: f.id });
       }
-      if (!moved || !world || held || placing || quietUntil || settings.paused || !settings.cursorPlay) return;
+      if (!moved || !world || held || placing || quietUntil || awayWanted || reduced || settings.paused || !settings.cursorPlay) return;
       const t = now();
       for (const c of cats.values()) {
-        if (c.id === steered || !['sit', 'loaf', 'stand'].includes(c.state) || t < (c.nextCursorPlay ?? 0)) continue;
+        if (c.gone || c.enter || c.exit || c.id === steered || !['sit', 'loaf', 'stand'].includes(c.state) || t < (c.nextCursorPlay ?? 0)) continue;
         const display = input.displays.find(d => d.id === displayOf(c));
         if (!display || display.covered) continue;
         const b = display.bounds;
@@ -649,7 +793,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
     steer(id) {
       if (id == null) return stopSteering();
       const c = cats.get(id);
-      if (!c || !world || settings.paused) return;
+      if (!c || !world || settings.paused || awayWanted || c.gone || c.exit || c.enter) return;
       if (steered && steered !== id) stopSteering();
       // A cuddle ends for both; they decide afresh.
       if (c.state === 'cuddle') {
@@ -663,7 +807,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
 
     // Held keys and newly pressed ones (see the plan); any key counts as input and switches to keys.
     steerInput({ down = [], pressed = [] } = {}) {
-      if (!steer) return;
+      if (!steer || awayWanted) return;
       steer.down = new Set(down);
       const c = cats.get(steered);
       if (c && (down.length || pressed.length) && !steerBlocked(c)) {
@@ -680,11 +824,12 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
     tick() {
       const t = now(), dt = Math.min(0.1, Math.max(0, t - last));
       last = t;
-      if (quietUntil && t >= quietUntil) endQuiet();
+      if (quietUntil && wall() >= quietUntil) endQuiet();
       if (steer && t - steer.lastInput >= STEER_IDLE) stopSteering();   // runs even while her screen is covered
       if (world) {
         playWithToy(t, dt);
         for (const c of [...cats.values()]) {
+          if (awayWanted && !c.gone && c.state !== 'held' && world.blocked.has(displayOf(c))) { c.gone = true; delete c.exit; }   // behind a fullscreen app: just gone
           const d = displayOf(c);
           if (d != null && world.blocked.has(d) && c.state !== 'held') continue;   // waiting behind a fullscreen app
           if (c.id === steered) steerTick(c, t);
@@ -693,7 +838,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
       }
       for (let i = floaties.length - 1; i >= 0; i--) if ((t - floaties[i].t0) / FLOAT_LIFE >= 1) floaties.splice(i, 1);
 
-      const frameCats = [...cats.values()].map(c => {
+      const frameCats = [...cats.values()].filter(c => !c.gone).map(c => {
         const tt = t + c.seed;
         const face = ['pet','bellyroll'].includes(c.state) ? 'happy' : c.state === 'fall' ? 'wide' : (tt % 4.1) < 0.14 ? 'blink' : 'open';
         return {
@@ -735,7 +880,7 @@ export function createBrain({ now = () => performance.now() / 1000, random = Mat
         held,
         steered,
         // With look '3d' the brain runs at the 3D rate even while the overlay still shows pixel (model loading, no WebGL); accepted.
-        rate: Math.min(held ? 16 : moving ? Math.min(settings.look === '3d' ? Math.round(1000 / (settings.fps3d || 30)) : 50, steered ? 33 : Infinity) : 250, loopRate()),
+        rate: Math.min(held ? 16 : moving ? Math.min(settings.look === '3d' ? Math.round(1000 / Math.min(settings.fps3d || 30, gov.cap3d)) : gov.movingMs, steered ? 33 : Infinity) : gov.restMs, loopRate()),
       };
     },
   };

@@ -8,6 +8,7 @@ export const LOOKS = ['pixel', 'photo', '3d'];
 export const FPS3D = [12, 20, 30, 60];   // frames a second while a 3D cat moves
 export const SIZES = ['S', 'M', 'L'];
 export const ACTIVITIES = ['calm', 'normal', 'playful'];
+export const REDUCE_MOTION = ['auto', 'on', 'off'];   // auto follows the operating system's "reduce motion" setting
 
 export const SIZE = {
   S: { scale: 2, photo: 0.67 },
@@ -25,6 +26,8 @@ export const DEFAULTS = Object.freeze({
   startWithWindows: false,
   paused: false,
   seasonal: true,            // on matching dates cats wear the season's item unless the owner picked one
+  reduceMotion: 'auto',
+  hideInPresentations: true,   // step out of the way during a presentation or a full-screen game (Windows)
   cats: Object.freeze({}),   // per cat id: { shown?: bool, collar?: '#rrggbb', accessory?: 'none'|'santa'|... }; absent means shown, design collar
 });
 
@@ -32,6 +35,13 @@ const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const pick = (v, allowed, dflt) => (allowed.includes(v) ? v : dflt);
 const bool = (v, dflt) => (typeof v === 'boolean' ? v : dflt);
 const colour = (v, dflt) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : dflt);
+
+// Whether the cats should move less: always on, never, or (auto) as the OS asks.
+// Applied by the brain (setReduceMotion) without touching the saved activity: the
+// 'reduced' activity in behavior.mjs (calm, never walks to another screen) and no
+// chasing the pointer. Steering by the user is not limited.
+export const motionReduced = (settings, osPrefersReduced) =>
+  settings?.reduceMotion === 'on' || (settings?.reduceMotion !== 'off' && !!osPrefersReduced);
 
 // A cat is shown unless its entry says otherwise.
 export const isShown = (settings, id) => settings?.cats?.[id]?.shown !== false;
@@ -77,6 +87,8 @@ export function normalizeSettings(raw) {
     startWithWindows: bool(r.startWithWindows, DEFAULTS.startWithWindows),
     paused: bool(r.paused, DEFAULTS.paused),
     seasonal: bool(r.seasonal, DEFAULTS.seasonal),
+    reduceMotion: pick(r.reduceMotion, REDUCE_MOTION, DEFAULTS.reduceMotion),
+    hideInPresentations: bool(r.hideInPresentations, DEFAULTS.hideInPresentations),
     cats,
   };
 }

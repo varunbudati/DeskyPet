@@ -1,7 +1,9 @@
 // The Settings page: look, size, activity, screens and the on/off options.
 // Every change is saved at once; changes made elsewhere (the tray) show up here.
 import { h, segmented, toggle } from '../ui.mjs';
+import { helpBox } from './help.mjs';
 import { FPS3D } from '../../logic/settings.mjs';
+import { sharedAwayStore } from '../away.mjs';
 
 // The setting keeps its old name everywhere; only Windows calls it Start with Windows.
 const loginLabel = platform => (platform && platform !== 'win32' ? 'Start at login' : 'Start with Windows');
@@ -11,6 +13,9 @@ const switchList = platform => [
   ['paused', 'Pause (hide cats)', 'Hides every cat until you turn it off.'],
   ['startWithWindows', loginLabel(platform), 'Opens DesktopPet when you sign in.'],
 ];
+// Shown only where main can tell a presentation or full-screen game is running (away.presentingSupported).
+const PRESENT = ['hideInPresentations', 'Hide in presentations', 'Cats step out of the way during a presentation or a full-screen game.'];
+const ENERGY = 'Paused when the PC sleeps, and on Windows and macOS also while the screen is locked. The cats move at a lower frame rate on battery (within a minute of unplugging on Windows, and on Linux where the system reports battery status).';
 
 // Look, size and activity as segmented controls. The Cats page shows a
 // short version of the same three (`short`); radio names get `prefix`.
@@ -134,7 +139,18 @@ export function mount(root, app) {
     return { key, sw, el: h('label', { class: 'switch-row' }, h('span', { class: 'txt' }, h('b', { text: label }), h('small', { text: hint })), sw) };
   });
 
+  const present = (() => {
+    const [key, label, hint] = PRESENT;
+    const sw = toggle(label, on => set({ [key]: on }));
+    const el = h('label', { class: 'switch-row', hidden: true }, h('span', { class: 'txt' }, h('b', { text: label }), h('small', { text: hint })), sw);
+    return { key, sw, el };
+  })();
+  switches.push(present);
+  const motion = segmented('reduceMotion', [['auto', 'AUTO', 'Follow my system'], ['on', 'ON', 'Always reduce motion'], ['off', 'OFF', 'Never reduce motion']], v => set({ reduceMotion: v }), { labelledBy: 'motion-h' });
+  const away = sharedAwayStore(window.petApp);
+  const stopAway = away.subscribe(a => { present.el.hidden = !a.presentingSupported; });
   const upd = updatesBox();
+  const help = helpBox();
   const field = (id, title, ...kids) => h('div', { class: 'field' }, h('h2', { class: 'lbl', id, text: title }), ...kids);
   root.append(h('section', { class: 'page settings-page' },
     h('div', { class: 'settings-grid' },
@@ -144,16 +160,19 @@ export function mount(root, app) {
         field('size-h', 'SIZE', looks.size.el),
         field('activity-h', 'ACTIVITY', looks.activity.el)),
       h('div', { class: 'box' },
-        h('h2', { class: 'lbl', text: 'BEHAVIOUR' }), ...switches.map(s => s.el)),
+        h('h2', { class: 'lbl', text: 'BEHAVIOUR' }), ...switches.map(s => s.el),
+        h('p', { class: 'note energy', text: ENERGY }),
+        field('motion-h', 'REDUCE MOTION', motion.el, h('p', { class: 'note', text: "Slower, calmer cats that stay on their own screen and ignore the pointer. Auto follows your system's reduce-motion setting." }))),
       h('div', { class: 'box wide' },
         field('screens-h', 'SCREENS', screens.el, h('p', { class: 'note', text: 'With every screen on, cats walk from one to the next.' }))),
       h('div', { class: 'box wide' },
         field('steer-h', 'STEERING', h('p', { class: 'note', text: `Steer a cat like a game: ${window.petApp?.platform === 'darwin' ? '⌘⌥K' : 'Ctrl+Alt+K'}, or from the tray.` }))),
-      upd.box)));
+      upd.box, help.box)));
 
   function refresh() {
     const s = state.settings;
     looks.refresh(s);
+    motion.set(s.reduceMotion ?? 'auto');
     smooth.set(s.fps3d ?? 30);
     smoothField.hidden = s.look !== '3d';
     // A saved screen that isn't plugged in counts as all screens (main does the same).
@@ -163,7 +182,7 @@ export function mount(root, app) {
 
   fillScreens(); refresh();
   return {
-    unmount() { upd.stop(); },
+    unmount() { upd.stop(); help.stop(); stopAway(); },
     update(what) {
       if (what === 'status') return;
       if (what === 'displays') fillScreens();

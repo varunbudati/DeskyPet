@@ -1,41 +1,90 @@
 // The tray menu, built from the current settings. `change(patch)` saves a
 // settings change; `actions` holds the non-setting commands.
+//
+// Structure (plan-1.7.0 section 2):
+//   Open DesktopPet | [Bring the cats back + status | Stepped out + Show them anyway] | Toss a toy |
+//   Play > | Settle down | Quiet && away > | Pause | cats | Look && feel > | More > | Quit
+// Each later release adds ONE entry to the array of the group it belongs to; nothing is
+// stubbed in advance. Top-level entries (separators excluded): <= 12 for 0 to 3 cats, <= 11 for
+// 4 or more (cats fold into "Cats (n of m out)"); the away rows add up to two while hidden or
+// presenting. Windows reads "&" as a mnemonic, so group labels and cat names double it.
 'use strict';
 const { displayLabel } = require('./displays');
+
+const INLINE_CATS = 3;   // up to this many cats are listed in the menu itself; more fold into "Cats (n of m out)"
+const realEntries = items => items.filter(i => i.type !== 'separator');
+// A group with fewer than two entries is not worth a submenu: its entry renders inline.
+const group = (label, items) => realEntries(items).length < 2 ? realEntries(items) : [{ label, submenu: items }];
 
 // `cats` is the loaded cat list ({ id, name }); at most `maxShown` may be out at once.
 function menuTemplate(settings, displays, primaryId, change, actions, cats = [], maxShown = 6) {
   const radio = (label, key, value) => ({ label, type: 'radio', checked: settings[key] === value, click: () => change({ [key]: value }) });
+  const heading = label => ({ label, enabled: false });
   const shown = id => settings.cats?.[id]?.shown !== false;
   const shownCount = cats.filter(c => shown(c.id)).length;
-  // Windows menus read "&" as a mnemonic marker, so a literal one is doubled.
   const cat = ({ id, name }) => ({
     label: name.replace(/&/g, '&&'), type: 'checkbox', checked: shown(id),
     enabled: shown(id) || shownCount < maxShown,
     click: item => change({ cats: { [id]: { ...settings.cats?.[id], shown: item.checked } } }),
   });
-  // "Steer a cat": a radio per cat that is out, checked for the steered one. Disabled while paused, with nobody out,
+
+  // The shared away model's snapshot (src/main/away.js). Without one (older callers) only settings.paused counts.
+  const snap = actions.away || null;
+  const reasons = snap?.reasons || {};
+  const paused = !!settings.paused || !!snap?.paused;
+  const hidden = !!reasons.hide;
+  const presenting = !!reasons.presenting && !snap?.override;   // "Show them anyway" ends the effect, not the poll
+  const away = paused || hidden || presenting;
+  // Steering follows the model's stopsSteering when it is given, else every reason that stops it
+  // (never reasons.presenting alone: an overridden presentation allows steering again).
+  const stopsSteering = typeof snap?.stopsSteering === 'boolean' ? snap.stopsSteering : (away || !!snap?.frozen || !!reasons.locked || !!reasons.suspended);
+
+  // "Steer a cat": a radio per cat that is out, checked for the steered one. Disabled while away, with nobody out,
   // or where neither the keys nor the pointer can be had (`steerSupported` false: no tracker and no pointer).
   const steerables = actions.steerables || [];
   const steerItem = {
-    label: 'Steer a cat', enabled: !settings.paused && steerables.length > 0 && actions.steerSupported !== false,
+    label: 'Steer a cat', enabled: !stopsSteering && steerables.length > 0 && actions.steerSupported !== false,
     submenu: [
       ...steerables.map(({ id, name }) => ({ label: name.replace(/&/g, '&&'), type: 'radio', checked: actions.steering === id, click: () => actions.steer(id) })),
       { type: 'separator' },
       { label: 'Stop steering', enabled: actions.steering != null, click: actions.stopSteer },
     ],
   };
-  return [
-    { label: 'Open DesktopPet', click: actions.openApp },
-    { type: 'separator' },
-    { label: 'Toss a toy', enabled: !settings.paused && !actions.quiet, click: actions.tossToy },
-    { label: actions.placing ? 'Cancel perch placement' : 'Pin a perch…', enabled: !settings.paused, click: actions.beginPin },
+
+  const awayRows = [];
+  if (hidden) {
+    awayRows.push({ label: actions.hotkeyLabel ? `Bring the cats back (${actions.hotkeyLabel})` : 'Bring the cats back', click: actions.comeBack });
+    awayRows.push({ label: `Out of the way: ${snap.backLabel || 'until you bring them back'}`, enabled: false });
+  }
+  if (reasons.presenting && !snap?.override) {
+    awayRows.push({ label: 'Stepped out: presentation or full-screen game', enabled: false });
+    awayRows.push({ label: 'Show them anyway', click: actions.showAnyway });
+  }
+
+  const play = [
+    { label: actions.placing ? 'Cancel perch placement' : 'Pin a perch…', enabled: !away, click: actions.beginPin },
     ...(actions.pinned ? [{ label: 'Remove perch', click: actions.removePin }] : []),
     steerItem,
-    { label: actions.quiet ? 'End quiet time' : 'Settle down for 25 minutes', enabled: !settings.paused, click: actions.toggleQuiet },
+  ];
+
+  const hide = (label, choice) => ({ label, enabled: !paused, click: () => actions.hideFor?.(choice) });
+  const quiet = [
+    hide('Hide for 15 minutes', '15m'), hide('Hide for 1 hour', '1h'), hide('Hide until tomorrow', 'tomorrow'), hide('Hide until I bring them back', 'forever'),
+    ...(actions.presentingSupported ? [
+      { type: 'separator' },
+      { label: 'Hide in presentations', type: 'checkbox', checked: settings.hideInPresentations !== false, click: item => change({ hideInPresentations: item.checked }) },
+    ] : []),
+  ];
+
+  const lookAndFeel = [
+    heading('Look'), radio('Pixel art', 'look', 'pixel'), radio('Real photos', 'look', 'photo'), radio('3D', 'look', '3d'),
     { type: 'separator' },
-    { label: 'Look', submenu: [radio('Pixel art', 'look', 'pixel'), radio('Real photos', 'look', 'photo'), radio('3D', 'look', '3d')] },
-    ...cats.map(cat),
+    heading('Size'), radio('Small', 'size', 'S'), radio('Medium', 'size', 'M'), radio('Large', 'size', 'L'),
+    { type: 'separator' },
+    heading('Activity'), radio('Calm', 'activity', 'calm'), radio('Normal', 'activity', 'normal'), radio('Playful', 'activity', 'playful'),
+  ];
+
+  const more = [
     { label: 'Screens', submenu: [
       { label: 'All screens (roam freely)', type: 'radio', checked: !displays.some(d => d.id === settings.display), click: () => change({ display: null }) },
       { type: 'separator' },
@@ -45,15 +94,28 @@ function menuTemplate(settings, displays, primaryId, change, actions, cats = [],
         click: () => change({ display: d.id }),
       })),
     ] },
-    { label: 'Size', submenu: [radio('Small', 'size', 'S'), radio('Medium', 'size', 'M'), radio('Large', 'size', 'L')] },
-    { label: 'Activity', submenu: [radio('Calm', 'activity', 'calm'), radio('Normal', 'activity', 'normal'), radio('Playful', 'activity', 'playful')] },
-    { type: 'separator' },
     { label: 'React to cursor', type: 'checkbox', checked: settings.cursorPlay, click: item => change({ cursorPlay: item.checked }) },
-    { label: 'Pause (hide cats)', type: 'checkbox', checked: settings.paused, click: item => change({ paused: item.checked }) },
     { label: actions.loginLabel || 'Start with Windows', type: 'checkbox', checked: settings.startWithWindows, click: item => change({ startWithWindows: item.checked }) },
+  ];
+
+  const catItems = cats.length <= INLINE_CATS ? cats.map(cat) : [{ label: `Cats (${shownCount} of ${cats.length} out)`, submenu: cats.map(cat) }];
+
+  return [
+    { label: 'Open DesktopPet', click: actions.openApp },
+    ...awayRows,
+    { type: 'separator' },
+    { label: 'Toss a toy', enabled: !away && !actions.quiet, click: actions.tossToy },
+    ...group('Play', play),
+    { label: actions.quiet ? 'End quiet time' : 'Settle down for 25 minutes', enabled: !away, click: actions.toggleQuiet },
+    ...group('Quiet && away', quiet),
+    { label: 'Pause (hide cats)', type: 'checkbox', checked: !!settings.paused, click: item => change({ paused: item.checked }) },
+    { type: 'separator' },
+    ...catItems,
+    ...group('Look && feel', lookAndFeel),
+    ...group('More', more),
     { type: 'separator' },
     { label: 'Quit', click: actions.quit },
   ];
 }
 
-module.exports = { menuTemplate };
+module.exports = { menuTemplate, group, INLINE_CATS };

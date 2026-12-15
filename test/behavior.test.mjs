@@ -36,7 +36,7 @@ test('Molly favours high perches and Ciggy inspects a nearby ledge edge', () => 
 });
 
 test('activity tables cover every action', () => {
-  for (const level of ['calm', 'normal', 'playful']) {
+  for (const level of ['calm', 'normal', 'playful', 'reduced']) {
     assert.deepEqual(Object.keys(ACTIVITY[level]).sort(), ['ascend', 'descend', 'loaf', 'roam', 'sit', 'sleep', 'walk']);
   }
 });
@@ -231,4 +231,11 @@ test('surfaceBelowAt gives the surface a hop down lands on, and nothing from a f
   assert.equal(surfaceBelowAt(cat(500), world, 500), null);
   world.blocked = new Set([1]);
   assert.equal(surfaceBelowAt(cat(790, top), world, 1000), null);
+});
+
+test('the reduced profile (reduce motion) never roams and is the calmest walker', () => {
+  assert.equal(ACTIVITY.reduced.roam, 0);
+  assert.ok(ACTIVITY.reduced.walk < ACTIVITY.calm.walk + 1 && ACTIVITY.reduced.sleep >= ACTIVITY.calm.sleep);
+  const world = computeWorld([], [A, B]);
+  for (let s = 1; s <= 300; s++) assert.notEqual(chooseAction(cat(400), world, seeded(s), 'reduced').type, 'roam');
 });

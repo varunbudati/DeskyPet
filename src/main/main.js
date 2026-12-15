@@ -3,8 +3,9 @@
 // tray, the settings and the app window. Coordinates shared with the brain are
 // global DIPs.
 'use strict';
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, net, protocol, screen, shell, dialog, globalShortcut } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, net, protocol, screen, shell, dialog, globalShortcut, powerMonitor, systemPreferences, clipboard } = require('electron');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { loadSettings, saveSettings, normalize } = require('./store');
@@ -15,11 +16,13 @@ const { loadTracker, wantsXWayland } = require('./track');
 const { applyAutostart } = require('./autostart');
 const updater = require('./updater');
 const { ensureKit, appFile, overlayCat, listCat } = require('./cats');
+const { createWiring, IDLE_PAUSED_MS, IDLE_HIDDEN_MS } = require('./wiring');
+const { registerHelp } = require('./help');
+const { createLog, tee } = require('./applog');
 
 const ROOT = path.join(__dirname, '..', '..');
 const TRACK_MS = 125;
 const CURSOR_MS = 33;
-const STATUS_MS = 1000;
 
 // Under Wayland, run through XWayland so the overlays can be placed and kept on top.
 if (wantsXWayland(process.platform, process.env)) app.commandLine.appendSwitch('ozone-platform', 'x11');
@@ -32,8 +35,8 @@ const UPDATE_KIND = updater.installKind({ platform: process.platform, arch: proc
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 if (process.platform === 'win32') app.setAppUserModelId('app.deskypet.desktoppet');   // Windows only: other systems have no such call
 
-let settings, brain, tray, appWin, statusTimer, steering;
-let catstore, catdef, settingsLogic, updates;   // ES modules, loaded at start
+let settings, brain, tray, appWin, steering, wiring, appLog;
+let catstore, catdef, settingsLogic, updates, backup;   // ES modules, loaded at start
 let catList = { cats: [], problems: [], pairs: {} };
 let userRoot;                  // <userData>/cats
 let kitReady = false;
@@ -44,6 +47,7 @@ let activityKey = '';
 let composited = true;         // false on X11 while no compositing manager runs
 let compositorNoted = false;
 let noCompositorSince = 0;
+let openWhenStarted = false;   // a second launch arrived before start-up finished
 let started = false;           // true once everything below is running
 let pendingUpdate = null;      // the checked release file from the last check (the window never sees its address)
 let installing = false;
@@ -87,10 +91,14 @@ async function hideNewCatsPastMax(knownIds) {
   if (patch) await change(patch);
 }
 
+// The cats' names and folder names are replaced in the log and in diagnostics.
+const setLogWords = () => { if (appLog) appLog.setWords(catList.cats.flatMap(c => [c.name, c.id])); };
+
 // Read the cat folders again and hand the result to the brain, overlays and tray.
 async function reloadCats() {
   const known = catList.cats.map(c => c.id);
   catList = catstore.loadCats(catRoots());
+  setLogWords();
   await hideNewCatsPastMax(known);
   brain.setCats(catList.cats);
   brain.setPairs(pairCounts());
@@ -172,33 +180,34 @@ function reconcileOverlays() {
 
 function updateVisibility(o) {
   if (!live(o.win)) return;
-  const show = !settings.paused && !o.covered && composited;
+  const show = !wiring.idle() && !o.covered && composited;
   if (show && !o.win.isVisible()) { o.win.showInactive(); o.win.setAlwaysOnTop(true, 'screen-saver'); }
   else if (!show && o.win.isVisible()) { o.win.setIgnoreMouseEvents(true); o.win.hide(); }
 }
 
 /* ---------------- the brain loop ---------------- */
 
-function brainLoop() {
-  let rate = 500;
-  try {
-    if (!settings.paused) {
-      const frame = brain.tick();
-      const a = brain.activities, key = `${a.placing}|${a.pinned}|${a.quiet}|${brain.steering}|${[...brain.cats.keys()].join(',')}`;   // what the tray shows
-      if (key !== activityKey) { activityKey = key; rebuildTray(); }
-      rate = frame.rate;
-      // Only screens with something on them get frames, plus one last frame
-      // for a screen something just left (so it clears). While a perch is
-      // being placed every screen needs frames: they all catch the click.
-      for (const o of overlays.values()) {
-        if (!o.ready || !live(o.win) || !o.win.isVisible()) { o.hadContent = true; continue; }
-        const touches = frameTouches(frame, o.display.bounds);
-        if (touches || o.hadContent || frame.placing) o.win.webContents.send('frame', frame);
-        o.hadContent = touches || !!frame.placing;
-      }
-    }
-  } catch (err) { console.error('[DesktopPet]', err); }
-  setTimeout(brainLoop, rate);
+// One brain tick and its frames; returns the delay before the next one. The loop that re-arms it lives in
+// the loops registry (wiring.js), so it stops while the screen is locked or the PC sleeps.
+function brainStep() {
+  if (wiring.idle()) {   // paused, presenting, or hidden with every cat gone: nothing to draw
+    wiring.syncIdle(false);
+    return wiring.away.snapshot().paused ? IDLE_PAUSED_MS : IDLE_HIDDEN_MS;
+  }
+  const frame = brain.tick();
+  const a = brain.activities, key = `${a.placing}|${a.pinned}|${a.quiet}|${brain.steering}|${[...brain.cats.keys()].join(',')}`;   // what the tray shows
+  if (key !== activityKey) { activityKey = key; rebuildTray(); }
+  // Only screens with something on them get frames, plus one last frame
+  // for a screen something just left (so it clears). While a perch is
+  // being placed every screen needs frames: they all catch the click.
+  for (const o of overlays.values()) {
+    if (!o.ready || !live(o.win) || !o.win.isVisible()) { o.hadContent = true; continue; }
+    const touches = frameTouches(frame, o.display.bounds);
+    if (touches || o.hadContent || frame.placing) o.win.webContents.send('frame', frame);
+    o.hadContent = touches || !!frame.placing;
+  }
+  wiring.syncIdle(false);   // the last cat just left: the windows go
+  return frame.rate;
 }
 
 /* ---------------- windows, displays, fullscreen ---------------- */
@@ -214,7 +223,7 @@ function converter() {
 }
 
 function pump() {
-  if (settings.paused) return;
+  if (wiring.idle()) return;
   const list = tracker.listWindows();
   const fg = tracker.foreground();
   const rects = list.map(w => w.rectPhys);
@@ -280,7 +289,7 @@ function checkCompositing() {
 // pointer can't be seen, the overlays never learn it is over a cat, so they
 // stay click-through.
 function pollCursor() {
-  if (settings.paused) return;
+  if (wiring.idle()) return;
   const p = tracker.cursorKnown ? screen.getCursorScreenPoint() : null;
   if (p) brain.setCursor(p.x, p.y);
   if (brain.held && tracker.primaryButtonDown() === false) brain.input({ type: 'release' });
@@ -299,15 +308,16 @@ function pollCursor() {
 
 async function change(patch) {
   const prev = settings;
-  settings = await normalize({ ...settings, ...patch, cats: { ...settings.cats, ...(patch.cats || {}) } });
+  settings = await normalize({ ...settings, ...wiring.withPause(patch), cats: { ...settings.cats, ...(patch.cats || {}) } });
   try { saveSettings(app.getPath('userData'), settings); } catch (err) { console.error('[DesktopPet] could not save settings', err); }
   if (settings.startWithWindows !== prev.startWithWindows) applyLoginItem();
   brain.setSettings(settings);
-  steering.setPaused(!!settings.paused);   // pausing ends steering and frees the hotkey; resuming takes it again
+  wiring.away.setPaused(!!settings.paused);   // unpausing clears a hide
+  wiring.syncMotion();
+  if (settings.hideInPresentations !== prev.hideInPresentations) wiring.syncDnd();
   if (settings.display !== prev.display) reconcileOverlays();
-  for (const o of overlays.values()) updateVisibility(o);
+  wiring.applyAway(false);   // brain, steering (the K hotkey follows away.stopsSteering), windows, app window, tray
   broadcast();
-  rebuildTray();
 }
 
 // The setting is still called startWithWindows; on Linux it writes an XDG
@@ -337,6 +347,8 @@ function rebuildTray() {
     steerSupported: !(tracker.kind === 'none' && !tracker.cursorKnown),
     steerables: catList.cats.filter(c => brain.cats.has(c.id)).map(({ id, name }) => ({ id, name })), steering: brain.steering,
     steer: id => { steering.start(id); rebuildTray(); }, stopSteer: () => { steering.stop(); rebuildTray(); },
+    away: wiring.awayState(), hideFor: c => wiring.hideFor(c), comeBack: () => wiring.comeBack(), showAnyway: () => wiring.showAnyway(),
+    hotkeyLabel: wiring.hotkeyLabel, presentingSupported: wiring.presentingSupported,
   }, catList.cats, catdef.MAX_SHOWN);
   tray.setContextMenu(Menu.buildFromTemplate(template));
 }
@@ -346,6 +358,7 @@ function rebuildTray() {
 const APP_URL = 'app://pet/src/renderer/app/index.html';
 
 function openApp() {
+  wiring.wake();   // real input: someone is here
   if (process.env.DP_DEBUG) process.stdout.write('[app] window opened\n');
   if (MAC) app.focus({ steal: true });   // a menu bar app is never frontmost on its own
   if (live(appWin)) {
@@ -369,10 +382,9 @@ function openApp() {
   win.once('ready-to-show', () => { if (live(win)) { win.show(); win.moveTop(); win.focus(); } });
   win.on('closed', () => {
     if (appWin === win) appWin = null;
-    clearInterval(statusTimer); statusTimer = null;
+    wiring.setStatus(false);
   });
-  clearInterval(statusTimer);
-  statusTimer = setInterval(guarded(sendStatus), STATUS_MS);
+  wiring.setStatus(true);   // the one-second status timer: registered with the loops, so it stops while locked
 }
 
 // What each cat out on the desktop is doing, for the Cats page: her brain
@@ -511,7 +523,25 @@ function start() {
     return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
   });
 
-  app.on('second-instance', () => openApp());
+  // Help, backup and the away:* channels. Every one of them answers the app window only.
+  const fromApp = e => live(appWin) && e.sender === appWin.webContents;
+  const osPrefersReducedMotion = () => { try { return !!systemPreferences.getAnimationSettings().prefersReducedMotion; } catch { return false; } };
+  const facts = () => ({
+    version: app.getVersion(), platform: process.platform, osVersion: typeof os.version === 'function' ? os.version() : os.release(), arch: process.arch,
+    sessionType: process.platform === 'linux' ? (process.env.XDG_SESSION_TYPE || 'unknown') : process.platform === 'win32' ? 'Windows' : 'macOS',
+    trackerKind: tracker.kind,
+    displays: screen.getAllDisplays().map(d => ({ width: d.size.width, height: d.size.height, scale: d.scaleFactor })),
+    settings, catCount: catList.cats.length, shownCount: catList.cats.filter(c => settingsLogic.isShown(settings, c.id)).length,
+    reducedMotionOS: osPrefersReducedMotion(), catWords: catList.cats.flatMap(c => [c.name, c.id]),
+  });
+  // Settings REPLACE here (restore, reset): the per-cat entries not in `next` go away, then the usual change().
+  const replaceSettings = async next => {
+    settings = { ...settings, cats: {} };
+    await change(next);
+    await hideNewCatsPastMax([]);
+  };
+  // A second launch in the first moments (before start-up finished) opens the window once start-up is done.
+  app.on('second-instance', () => { if (started) openApp(); else openWhenStarted = true; });
   // macOS starts no second instance: opening the app again from Finder or Launchpad reopens this one.
   app.on('activate', () => { if (started) openApp(); });
   app.on('window-all-closed', e => e.preventDefault());
@@ -523,15 +553,34 @@ function start() {
     catstore = await import(pathToFileURL(path.join(ROOT, 'src', 'main', 'catstore.mjs')).href);
     settingsLogic = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'settings.mjs')).href);
     updates = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'updates.mjs')).href);
+    backup = await import(pathToFileURL(path.join(ROOT, 'src', 'main', 'backup.mjs')).href);
+    // A small local log of warnings and errors (never sent anywhere): it feeds "Copy diagnostics".
+    appLog = createLog({ dir: path.join(app.getPath('userData'), 'logs') });
+    tee(appLog);
     updater.cleanDownloads(path.join(app.getPath('userData'), 'updates'));
     userRoot = path.join(app.getPath('userData'), 'cats');
     fs.mkdirSync(userRoot, { recursive: true });
+    // A restore that was cut off part-way is put right before any cat is read.
+    try { backup.recoverRestore(app.getPath('userData'), userRoot, fs); backup.cleanStaging(app.getPath('userData'), fs); } catch (err) { console.error('[DesktopPet] restore recovery failed', err); }
     catList = catstore.loadCats(catRoots());
+    setLogWords();
     if (process.env.DP_DEBUG) {
       process.stdout.write(`[cats] ${catList.cats.map(c => c.id).join(' ')}\n`);
       for (const p of catList.problems) process.stdout.write(`[cats] problem ${p.id}: ${p.errors.join('; ')}\n`);
     }
-    brain = createBrain({ cats: catList.cats });
+    // The wiring owns the away model, the loops, the governor, the presentation poll and the hide hotkey.
+    // The brain's clock leaves frozen time out; quiet time runs on the wall clock.
+    wiring = createWiring({
+      powerMonitor, globalShortcut, onQuit: fn => app.on('will-quit', fn),
+      getBrain: () => brain, getSteering: () => steering, getSettings: () => settings, change, tracker,
+      refreshWindows: () => { for (const o of overlays.values()) updateVisibility(o); },
+      refreshWorld: () => { lastWorld = ''; guarded(pump)(); },
+      broadcastAway: state => { if (live(appWin)) appWin.webContents.send('away', state); },
+      sendStatus: guarded(sendStatus), rebuildTray,
+      brainStep, motion: { osPrefersReduced: osPrefersReducedMotion, motionReduced: (...a) => settingsLogic.motionReduced(...a) },
+      log: (...a) => console.error('[DesktopPet]', ...a), platform: process.platform,
+    });
+    brain = createBrain({ cats: catList.cats, now: wiring.brainNow, wall: () => Date.now() / 1000 });
     brain.setPairs(pairCounts());
     brain.setSettings(settings);
     // The start hotkey: the shown cat nearest the pointer, or stop. Taken by another app: logged once, the tray still works.
@@ -544,8 +593,14 @@ function start() {
       } },
       warn: msg => console.error('[DesktopPet]', msg),
     });
-    steering.setPaused(!!settings.paused);
     app.on('will-quit', () => steering.setPaused(true));
+    wiring.init();   // restores pause only; hide, presenting and locked are never restored
+    registerHelp({
+      ipcMain, fromApp, dialog, clipboard, fsApi: fs, parentWindow: () => (live(appWin) ? appWin : undefined),
+      getSettings: () => settings, replaceSettings, reloadCats, getCatIds: () => catList.cats.map(c => c.id), facts,
+      userRoot, userData: app.getPath('userData'), appVersion: app.getVersion(), appLog, away: wiring.away, loginLabel: LOGIN_LABEL,
+    });
+    wiring.registerHotkey();   // Ctrl+Alt+H; the tray names it only when it registered
     await hideNewCatsPastMax([]);   // none known yet: the first six shown stay out, the ones the brain picks
     serveApp();
     // macOS: no Dock icon (the packaged app also says so in Info.plist), and a
@@ -554,25 +609,30 @@ function start() {
     tray = new Tray(nativeImage.createFromPath(path.join(ROOT, 'assets', 'icons', MAC ? 'trayTemplate.png' : 'tray.png')));
     tray.setToolTip('DesktopPet');
     // Only Windows needs telling to open the menu on a left click; macOS and Linux trays do it themselves.
-    if (process.platform === 'win32') tray.on('click', () => tray.popUpContextMenu());
+    if (process.platform === 'win32') tray.on('click', () => { wiring.wake(); wiring.rebuildTray(); tray.popUpContextMenu(); });
+    else tray.on('click', () => wiring.wake());
+    tray.on('right-click', () => wiring.wake());
     if (process.env.DP_DEBUG) process.stdout.write(`[track] ${tracker.kind}\n`);
     guarded(checkCompositing)();
     reconcileOverlays();
     if (settings.startWithWindows) applyLoginItem();   // keep the registered path current
     for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, guarded(reconcileOverlays));
     guarded(pump)();
-    setInterval(guarded(pump), TRACK_MS);
-    setInterval(guarded(pollCursor), CURSOR_MS);
-    if (tracker.compositing) setInterval(guarded(checkCompositing), 2000);
-    setInterval(guarded(() => { for (const o of overlays.values()) if (live(o.win) && o.win.isVisible()) o.win.setAlwaysOnTop(true, 'screen-saver'); }), 3000);
-    brainLoop();
+    // Every timer goes through the loops registry so that all of them stop while the screen is locked or the PC sleeps.
+    wiring.addLoops({
+      pump: guarded(pump), pollCursor: guarded(pollCursor),
+      checkCompositing: tracker.compositing ? guarded(checkCompositing) : null,
+      keepOnTop: guarded(() => { for (const o of overlays.values()) if (live(o.win) && o.win.isVisible()) o.win.setAlwaysOnTop(true, 'screen-saver'); }),
+      // DP_DEBUG=1: print where each cat is every 2 s (for diagnosing behaviour on a real desktop).
+      debugDump: process.env.DP_DEBUG ? () => {
+        const line = [...brain.cats.values()].map(c => `${c.id}:${c.state}@${Math.round(c.x)},${Math.round(c.y)}/${c.surface.type}${c.surface.id ?? ''}`).join('  ');
+        process.stdout.write(`[pets] ${new Date().toISOString().slice(11, 19)} ${line}\n`);
+      } : null,
+    }, { trackMs: TRACK_MS, cursorMs: CURSOR_MS });
+    wiring.begin();   // the presentation poll, every loop (the brain's included) and the lock watchdog
+    app.on('will-quit', () => wiring.shutdown());
     started = true;
-    // DP_DEBUG=1: print where each cat is every 2 s (for diagnosing behaviour on a real desktop).
-    if (process.env.DP_DEBUG) setInterval(() => {
-      const line = [...brain.cats.values()].map(c => `${c.id}:${c.state}@${Math.round(c.x)},${Math.round(c.y)}/${c.surface.type}${c.surface.id ?? ''}`).join('  ');
-      process.stdout.write(`[pets] ${new Date().toISOString().slice(11, 19)} ${line}
-`);
-    }, 2000);
+    if (openWhenStarted) { openWhenStarted = false; openApp(); }
   });
 }
 

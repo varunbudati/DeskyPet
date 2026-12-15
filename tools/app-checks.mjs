@@ -480,6 +480,131 @@ const CHECKS = {
     expect(count('getCats') === 2, `getCats was called ${count('getCats')} times`);
     return 'error panel, then RETRY showed the cats';
   },
+
+  // Help box: nothing is asked of main until a button is pressed; the text shown is what is copied;
+  // backup and restore say what happened; reset asks first (with the exact words) and only then resets.
+  async help() {
+    await go('#/settings');
+    expect(count('getDiagnostics') === 0 && count('copyText') === 0 && count('exportBackup') === 0, 'help was asked of main before any click');
+    button('SHOW DIAGNOSTICS').click();
+    await wait(60);
+    const text = $('.diag-text')?.textContent || '';
+    expect(text.includes('App version: 1.5.0') && /Cats: \d+ \(\d+ shown\)/.test(text), 'diagnostics text is missing its facts');
+    expect(!text.includes('Pumpkin') && !text.includes('Tom') && !text.includes('you\\') && !/Users/.test(text), 'diagnostics text holds a cat name or a user path');
+    expect(text.includes('~\\AppData'), 'the home folder was not replaced by ~');
+    const said = $('.help-box .note[role=status]').textContent;
+    expect(said.includes("Home folder, your user name and your cats' names are replaced. Read it before you send it.") && !said.includes('no names'), `diagnostics note: "${said}"`);
+    button('COPY').click();
+    await wait(30);
+    expect(window.copied === text, 'COPY did not copy exactly the text shown');
+
+    button('BACK UP…').click();
+    await wait(30);
+    const bmsg = () => $$('.help-box .note[role=status]')[1].textContent;
+    expect(bmsg() === 'Saved 2 cats; 1 cat left out because it has a problem.', `export message: "${bmsg()}"`);
+    api().importBackup = async () => ({ status: 'error', reason: 'this is not a DesktopPet backup' });
+    button('RESTORE…').click();
+    await wait(30);
+    expect(bmsg() === "Couldn't restore: this is not a DesktopPet backup", `restore error: "${bmsg()}"`);
+    api().importBackup = async () => ({ status: 'cancelled' });
+    button('RESTORE…').click();
+    await wait(30);
+    expect(bmsg() === '', `a cancelled restore said "${bmsg()}"`);
+
+    const detail = "This puts every setting back to its default, shows all your cats again and brings them back if they were paused. Your cats and photos are not touched. This PC's Start with Windows and screen choice are kept as they are.";
+    button('RESET SETTINGS').click();
+    expect(count('resetSettings') === 0 && $('#reset-q') && !$('#reset-q').hidden, 'RESET did not ask first');
+    expect($('#reset-q').textContent === detail, `reset question: "${$('#reset-q').textContent}"`);
+    button('CANCEL').click();
+    expect(count('resetSettings') === 0 && $('#reset-q').hidden, 'CANCEL reset the settings or left the question up');
+    radio('look', '3d').click(); radio('reduceMotion', 'on').click();
+    await wait(30);
+    button('RESET SETTINGS').click(); button('YES, RESET').click();
+    await wait(40);
+    expect(count('resetSettings') === 1 && stub().settings.look === 'pixel' && radio('reduceMotion', 'auto').checked, 'reset did not restore the defaults');
+    return 'diagnostics shown then copied as shown; export names left-out cats; restore error shown; reset asks first with the exact words';
+  },
+
+  // The Cats page banner follows main's `away` events: the countdown text ticks, the buttons call main,
+  // pause wins, and each cat's line says "out of the way".
+  async 'away-banner'() {
+    await go('#/cats');
+    const ban = () => $$('.banner').filter(b => !b.hidden).map(b => [...b.children].map(c => c.textContent.trim()).join(' '));
+    await wait(30);
+    expect(ban().length === 0, `a banner showed with nothing wrong: ${ban()}`);
+    expect($$('.banner[role=status]').length === 2, 'the away banners are not live regions');
+    stub().away({ reasons: { hide: true }, backLabel: 'back in 14 min', hideUntil: Date.now() + 14 * 60e3 });
+    expect(ban().join('|') === 'OUT OF THE WAY - back in 14 min BRING THEM BACK', `hidden banner: ${ban()}`);
+    stub().away({ backLabel: 'back in 13 min' });
+    expect(ban().join('|') === 'OUT OF THE WAY - back in 13 min BRING THEM BACK', `after a tick: ${ban()}`);
+    await wait(1100);   // the stub's status report
+    expect(card('Ciggy').querySelector('.status').textContent === 'out of the way', `status: "${card('Ciggy').querySelector('.status').textContent}"`);
+    button('BRING THEM BACK').click();
+    await wait(30);
+    expect(count('comeBack') === 1 && ban().length === 0, `BRING THEM BACK: ${count('comeBack')} calls, banners ${ban()}`);
+    stub().away({ reasons: { presenting: true } });
+    expect(ban().join('|') === 'STEPPED OUT: presentation or full-screen game SHOW THEM ANYWAY', `presenting banner: ${ban()}`);
+    button('SHOW THEM ANYWAY').click();
+    await wait(30);
+    expect(count('showAnyway') === 1 && ban().length === 0, `SHOW THEM ANYWAY: ${count('showAnyway')} calls, banners ${ban()}`);
+    stub().away({ reasons: { presenting: false }, override: false });
+    stub().tray({ paused: true });
+    stub().away({ reasons: { hide: true, pause: true }, backLabel: 'back in 9 min' });
+    await wait(30);
+    expect(ban().length === 1 && ban()[0].startsWith('PAUSED'), `paused and hidden together: ${ban()}`);
+    return 'banner shows hidden countdown and stepped out, ticks on away events, buttons call comeBack/showAnyway, paused wins';
+  },
+
+  // Settings: Reduce motion saves, Hide in presentations shows only where presentations can be detected,
+  // and the energy note is the honest one.
+  async 'settings-motion'() {
+    await go('#/settings');
+    await wait(30);
+    expect(radio('reduceMotion', 'auto').checked, 'AUTO is not the default');
+    for (const [v, spoken] of [['auto', 'Follow my system'], ['on', 'Always reduce motion'], ['off', 'Never reduce motion']]) expect(radio('reduceMotion', v).getAttribute('aria-label') === spoken, `option ${v} is not labelled "${spoken}"`);
+    radio('reduceMotion', 'on').click();
+    await wait(30);
+    expect(stub().settings.reduceMotion === 'on' && radio('reduceMotion', 'on').checked, 'ON did not save');
+    stub().tray({ reduceMotion: 'off' });
+    await wait(30);
+    expect(radio('reduceMotion', 'off').checked, 'a change from the tray did not show');
+    const sw = $('input[role="switch"][aria-label="Hide in presentations"]');
+    expect(sw && sw.offsetParent && sw.checked, 'Hide in presentations is missing or off by default');
+    sw.click();
+    await wait(30);
+    expect(stub().settings.hideInPresentations === false, 'Hide in presentations did not save');
+    const notes = $$('.settings-page .note').map(n => n.textContent);
+    expect(notes.includes('Paused when the PC sleeps, and on Windows and macOS also while the screen is locked. The cats move at a lower frame rate on battery (within a minute of unplugging on Windows, and on Linux where the system reports battery status).'), 'the energy note is missing');
+    expect(!notes.some(t => /screen (is )?off/i.test(t)), 'a note claims something about the screen being off');
+    expect($$('.switch-row small').some(s => s.textContent === 'Hides every cat until you turn it off.'), 'the Pause hint changed');
+    stub().away({ presentingSupported: false });
+    await wait(10);
+    expect(!sw.offsetParent, 'Hide in presentations still shows where presentations cannot be detected');
+    return 'reduce motion saves and follows the tray; Hide in presentations only when supported; energy note and Pause hint';
+  },
+
+  // help.js answers failures as { status: 'error' }: the Help box must say so, never "[object Object]", "Copied." or "back to defaults".
+  async 'help-errors'() {
+    await go('#/settings');
+    button('SHOW DIAGNOSTICS').click();
+    await wait(60);
+    const said = () => $$('.help-box .note[role=status]').map(n => n.textContent);
+    expect(said()[0] === "Couldn't gather the diagnostics." && $('.diag-text').hidden && button('COPY').hidden, `failed diagnostics: ${said()}`);
+    const diag = api().getDiagnostics;
+    api().getDiagnostics = async () => 'some text';
+    button('SHOW DIAGNOSTICS').click();
+    await wait(60);
+    button('COPY').click();
+    await wait(30);
+    expect(said()[0].startsWith("Couldn't copy"), `failed copy said: "${said()[0]}"`);
+    api().getDiagnostics = diag;
+    stub().tray({ look: '3d' });
+    button('RESET SETTINGS').click(); button('YES, RESET').click();
+    await wait(40);
+    expect(said()[2] === "Couldn't reset the settings." && stub().settings.look === '3d', `failed reset said: "${said()[2]}"`);
+    expect(document.activeElement === button('RESET SETTINGS'), 'focus was lost after answering the reset question');
+    return 'failed diagnostics, copy and reset each say so; focus returns to RESET SETTINGS';
+  },
 };
 
 // Before the app starts.
@@ -538,6 +663,26 @@ const SHOTS = {
     for (let i = 0; i < 50 && !button('CHECK FOR UPDATES'); i++) await wait(50);
     button('CHECK FOR UPDATES').click();
   },
+  // Settings page, Help box: the diagnostics showing (?shot=help-reset: the reset question; help-saved: backup message).
+  async help() {
+    await go('#/settings');
+    button('SHOW DIAGNOSTICS').click();
+    await wait(60);
+    $('.help-box').scrollIntoView();
+  },
+  async 'help-reset'() {
+    await go('#/settings');
+    button('RESET SETTINGS').click();
+    await wait(30);
+    $('.help-box').scrollIntoView();
+  },
+  async 'help-saved'() {
+    await go('#/settings');
+    button('BACK UP…').click();
+    await wait(30);
+    $('.help-box').scrollIntoView();
+  },
+  async 'settings-top'() { await go('#/settings'); },
   async 'add-make'() {
     await go('#/add');
     type($('#cat-name'), 'Domino');

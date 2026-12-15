@@ -9,7 +9,8 @@ CHROME="${CHROME:-/c/Program Files/Google/Chrome/Application/chrome.exe}"
 
 # name and the extra query it needs
 ALL=("names" "seventh &full" "add-refused" "double-add" "add-refresh-fails" "confirm-survives" "cat-in-place"
-     "caption-look" "add-gone" "add-fits" "settings-3d" "settings-steer" "settings-fps3d" "settings-race" "settings-error" "updates" "startup-retry" "hat &date=2026-12-24")
+     "caption-look" "add-gone" "add-fits" "settings-3d" "settings-steer" "settings-fps3d" "settings-race" "settings-error" "updates" "startup-retry" "hat &date=2026-12-24"
+     "help" "help-errors &fail=diag,copy,reset" "away-banner" "settings-motion")
 specs=()
 if (( $# )); then
   for want in "$@"; do
