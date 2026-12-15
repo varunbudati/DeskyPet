@@ -3,7 +3,7 @@
 // cats touch its display. It also hit-tests the cursor so clicks pass through
 // everywhere except on a cat, and reports petting and dragging to the brain.
 import { INITIAL, clickThrough } from './logic/clickthrough.mjs';
-import { normalizeSettings, SIZE } from './logic/settings.mjs';
+import { normalizeSettings, SIZE, catSize, catScale } from './logic/settings.mjs';
 import { accessoryFor } from './logic/accessories.mjs';
 import * as pixel from './looks/pixel.mjs';
 import * as photo from './looks/photo.mjs';
@@ -11,6 +11,8 @@ import { setStyle } from './looks/style.mjs';
 import { DEFAULT_PIXEL } from './logic/catdef.mjs';
 import { findPairs } from './logic/pairing.mjs';
 import { TOY } from './logic/props.mjs';
+import { shadowGeometry } from './logic/shadow.mjs';
+import { createSnow } from './looks/snow.mjs';
 
 const MARGIN = 320;   // draw cats this far outside the display too (they straddle edges)
 
@@ -20,6 +22,7 @@ mouse.className = 'felt-mouse';
 const cushion = document.createElement('div');
 cushion.className = 'cushion';
 stage.append(cushion, mouse);
+const snow = createSnow(stage);   // winter drift and paw prints (canvases exist only in season): under everything, never takes a click
 const api = window.pet;
 
 let settings = normalizeSettings(undefined);
@@ -34,6 +37,8 @@ const brokenPairs = new Set();   // pairs whose every cuddle picture failed to l
 const cuddlePicks = new Map();   // pairKey -> { bad: Set, shown } pictures that failed here, the one drawn
 let preloadDone = false;         // the cats' pictures are preloaded once per cats load
 const steeringTags = new Set();  // cats whose tag is showing the steering text
+const shadowEls = new Map();     // cat id -> ground shadow element (made when first needed)
+const shadowOut = { w: 0, h: 0, opacity: 0, cell: 0 };   // shadowGeometry's result, reused every frame
 const tags = new Map();          // cat id -> name tag element
 const floatEls = new Map();      // floaty key -> element
 const cuddleSprites = new Map(); // pairKey -> combined cuddle sprite
@@ -131,6 +136,31 @@ function tagFor(id, steering = false) {
   return t;
 }
 
+// The ground shadow of a cat: one flat element under her sprite, sized and placed with plain style writes (cached
+// by setStyle, so a cat standing still costs nothing). The geometry (and the pixel look's dither cell) comes from
+// shadow.mjs; her sprite width already follows her own size. Hidden when the setting is off or she has none
+// (held, climbing, leaving or returning, far above her surface).
+function drawShadow(id, lookName, state, x, y, gy, bodyW, bodyH) {
+  let el = shadowEls.get(id);
+  if (!settings.shadows || !shadowGeometry(shadowOut, lookName, state, y, gy, bodyW, bodyH)) {
+    if (el) hideShadowEl(el);
+    return;
+  }
+  if (!el) { el = Object.assign(document.createElement('div'), { className: 'shadow' }); stage.appendChild(el); shadowEls.set(id, el); el._sh = { look: '', w: -1, h: -1, o: -1, cell: -1, tx: NaN, ty: NaN, shown: false }; el.style.display = 'none'; }
+  const st = el._sh, { w, h, opacity, cell } = shadowOut;
+  // Plain numbers are compared first: nothing is built or written for a shadow that has not changed.
+  if (st.look !== lookName) { st.look = lookName; el.className = 'shadow ' + lookName; st.cell = -1; }
+  if (!st.shown) { st.shown = true; el.style.display = ''; }
+  if (st.w !== w) { st.w = w; el.style.width = w + 'px'; }
+  if (st.h !== h) { st.h = h; el.style.height = h + 'px'; }
+  if (st.o !== opacity) { st.o = opacity; el.style.opacity = opacity; }
+  if (st.cell !== cell) { st.cell = cell; el.style.backgroundSize = cell ? `100% 100%, ${cell}px ${cell}px` : ''; }
+  const tx = Math.round(x - w / 2), ty = Math.round(y - h / 2);
+  if (st.tx !== tx || st.ty !== ty) { st.tx = tx; st.ty = ty; el.style.transform = `translate(${tx}px, ${ty}px)`; }
+}
+function hideShadowEl(el) { const st = el._sh; if (st.shown) { st.shown = false; el.style.display = 'none'; } }
+function hideShadow(id) { const el = shadowEls.get(id); if (el) hideShadowEl(el); }
+
 function dropSprites() {
   for (const s of sprites.values()) removeSprite(s);
   sprites.clear();
@@ -209,10 +239,12 @@ function render() {
     present.add(c.id);
     let s = spriteFor(c.id);
     const cat = catFor(c.id);
+    const k = catSize(settings, c.id), scale = catScale(settings.size, k);   // her own size on top of the global one
     const x = c.x - origin.x, y = c.y - origin.y;
     const show = nearby(x, y) && !inPair(c.id, np);
     if (!show) {
       setStyle(s.el, 'display', 'none');
+      if (!inPair(c.id, np)) hideShadow(c.id);   // a cuddling cat's shadow is the pair's, drawn below
       if (steeringTags.delete(c.id) && tags.get(c.id)) tags.get(c.id).style.opacity = hovered === c.id ? 1 : 0;   // she walked off this screen: its tag goes
       continue;
     }
@@ -221,7 +253,7 @@ function render() {
       if (c.state === 'cuddle' && c.partner) { const o = frame.cats.find(k => k.id === c.partner); if (o) partnerDx = o.x - c.x; }
       try {
         model.draw(s, {
-          design: cat.pixel, pose: c.pose, face: c.face, t: c.t, since: c.since, facing: c.facing, partnerDx, scale: sz.scale, dpr,
+          design: cat.pixel, pose: c.pose, face: c.face, t: c.t, since: c.since, facing: c.facing, partnerDx, scale, dpr,
           collarOverride: settings.cats[c.id]?.collar, accessory: accessoryFor(settings, c.id, now), twitch: c.twitch, fps: settings.fps3d,
         });
       } catch {
@@ -230,14 +262,15 @@ function render() {
       }
     }
     setStyle(s.el, 'display', '');
-    if (s.lookName === 'photo') photo.draw(s, { cat, pose: c.pose, pick: c.pick, t: c.t, since: c.since, facing: c.facing, photoFactor: sz.photo });
+    if (s.lookName === 'photo') photo.draw(s, { cat, pose: c.pose, pick: c.pick, t: c.t, since: c.since, facing: c.facing, photoFactor: sz.photo * k });
     else if (s.lookName === 'pixel') pixel.draw(s, {
-      design: cat.pixel, pose: c.pose, face: c.face, t: c.t, scale: sz.scale, dpr,
+      design: cat.pixel, pose: c.pose, face: c.face, t: c.t, scale, dpr,
       collarOverride: settings.cats[c.id]?.collar, accessory: accessoryFor(settings, c.id, now), twitch: c.twitch,
     });
     const sniff = c.state === 'sniff' ? Math.abs(Math.sin((c.t - c.since) * 6)) : 0;
     place(s, x + c.facing * sniff * 3, y + sniff * 2, s.lookName === 'pixel' ? c.facing < 0 : s.lookName === '3d' ? false : s.mirror);
     setStyle(s.el, 'zIndex', c.state === 'held' ? '10' : '1');
+    drawShadow(c.id, s.lookName, c.state, x, y, c.gy == null ? null : c.gy - origin.y, s.width, s.height);
     const steering = frame.steered === c.id;
     if (steering || hovered === c.id) {
       const t = tagFor(c.id, steering);
@@ -248,6 +281,7 @@ function render() {
     if (steering) steeringTags.add(c.id);
   }
   for (const [id, s] of sprites) if (!present.has(id)) { removeSprite(s); sprites.delete(id); }
+  for (const [id, el] of shadowEls) if (!present.has(id)) { el.remove(); shadowEls.delete(id); }
 
   renderNo++;
   for (let k = 0; k < np; k++) {
@@ -271,8 +305,13 @@ function render() {
     cs.seen = renderNo;
     const x = (a.x + b.x) / 2 - origin.x, y = a.y - origin.y;
     setStyle(cs.el, 'display', nearby(x, y) ? '' : 'none');
-    photo.draw(cs, { cat: cs.combined, pose: 'cuddle', pick: cuddleIndex(key, info.cuddles.length), t: a.t, since: a.since, facing: 1, photoFactor: sz.photo });
+    photo.draw(cs, { cat: cs.combined, pose: 'cuddle', pick: cuddleIndex(key, info.cuddles.length), t: a.t, since: a.since, facing: 1,
+      // The brain spaces a pair by the larger half width (brain.mjs spaced/cuddle): the combined picture is sized by the larger factor, the same rule.
+      photoFactor: sz.photo * Math.max(catSize(settings, a.id), catSize(settings, b.id)) });
     place(cs, x, y, false);
+    // One shadow under the pair, a little wider than a single cat's; the other cat of the pair has none of her own.
+    if (nearby(x, y)) drawShadow(a.id, 'photo', 'cuddle', x, y, y, cs.width * 1.1, cs.height); else hideShadow(a.id);
+    hideShadow(b.id);
   }
   for (const cs of cuddleSprites.values()) if (cs.seen !== renderNo) setStyle(cs.el, 'display', 'none');
 
@@ -407,7 +446,8 @@ setInterval(() => {
 
 /* ---------------- wiring ---------------- */
 
-api.onOrigin(o => { origin = o; render(); });
+api.onOrigin(o => { origin = o; snow.resize(o); render(); });
+window.addEventListener('resize', () => snow.resize());
 
 api.onSettings(raw => {
   const was = settings.look;
@@ -435,8 +475,10 @@ api.onCats(({ cats: list, pairs: p }) => {
   render();
 });
 
+const snowSize = { get scale() { return SIZE[settings.size].scale; }, scaleOf: id => catScale(settings.size, catSize(settings, id)) };
 api.onFrame(f => {
   frame = f;
+  snow.update(f, origin, snowSize);
   if (!!f.placing !== placing) {
     placing = !!f.placing;
     setStyle(document.body, 'cursor', placing ? 'crosshair' : '');
@@ -448,6 +490,6 @@ api.onFrame(f => {
 window.addEventListener('contextmenu', e => e.preventDefault());
 
 // Read-only peek for the dev simulator (tools/sim.html).
-globalThis.__petOverlay = { sprites, cuddleSprites, get frame() { return frame; }, get model3d() { return model3d; } };
+globalThis.__petOverlay = { sprites, cuddleSprites, shadowEls, snow, get frame() { return frame; }, get model3d() { return model3d; } };
 
 api.ready();

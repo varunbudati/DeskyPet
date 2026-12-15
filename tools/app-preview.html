@@ -41,7 +41,7 @@
   // ?date=2026-12-24 pretends it is that day (seasonal outfits); ?acc=molly:santa picks an accessory.
   const previewNow = q.get('date') ? () => new Date(q.get('date') + 'T12:00:00').getTime() : () => Date.now();
   const accCats = Object.fromEntries((q.get('acc') || '').split(',').filter(Boolean).map(p => p.split(':')).map(([id, a]) => [id, { accessory: a }]));
-  let settings = normalizeSettings({ cats: { 'b-tom-jerry-b': { shown: false }, ...accCats } });
+  let settings = normalizeSettings({ look: q.get('look') ?? undefined, cats: { 'b-tom-jerry-b': { shown: false }, ...accCats } });
   const subs = { settings: [], cats: [], status: [], progress: [], away: [] };
   const kitDir = 'C:\\Users\\you\\AppData\\Roaming\\DesktopPet\\kit';
   const list = () => structuredClone({ cats, problems });   // fresh copies, as over IPC
@@ -91,6 +91,27 @@
       if (!r.ok) throw ipcError('cats:saveUser', r.errors.join('; '));
       const id = freeId(r.cat.name);
       cats.push(user(id, r.cat.name, r.cat.pixel));
+      changed();
+      return { id };
+    },
+    // The ready-made cats, from assets/stock-cats; adopting copies one into the user cats like main's cats:adopt.
+    getStockCats: async () => {
+      const base = new URL('../assets/stock-cats/', location.href);
+      const out = [];
+      for (const e of await (await fetch(new URL('index.json', base))).json()) {
+        const r = normalizeCat(await (await fetch(new URL(`${e.id}/cat.json`, base))).json(), { id: e.id, source: 'stock' });
+        out.push({ id: e.id, name: r.cat.name, blurb: e.blurb, pixel: r.cat.pixel, traits: r.cat.traits });
+      }
+      return out;
+    },
+    adoptCat: async (stockId, name) => {
+      const base = new URL('../assets/stock-cats/', location.href);
+      const raw = await (await fetch(new URL(`${stockId}/cat.json`, base))).json();
+      if (typeof name !== 'string' || !name.trim()) throw ipcError('cats:adopt', 'a name is needed');
+      const r = normalizeCat({ ...raw, name }, { id: '', source: 'user' });
+      if (!r.ok) throw ipcError('cats:adopt', r.errors.join('; '));
+      const id = freeId(r.cat.name);
+      cats.push({ ...r.cat, id, source: 'user', baseUrl: `app://pet/usercats/${id}/`, dir: userDir + id });
       changed();
       return { id };
     },
@@ -182,6 +203,26 @@
     onAway: f => subs.away.push(f),
     comeBack: async () => setAway({ reasons: { pause: false, hide: false }, hideUntil: null, backLabel: null }),
     showAnyway: async () => setAway({ override: awaySnap.presenting }),
+    // The photo booth. ?photo=pair|cuddle|three|gone|none (or stub.photoMode) picks who is out and what they do; nothing is
+    // captured from a screen. The stub frame has the fields of the brain's frame that the booth reads ('gone' puts a cat
+    // that left the desktop in the frame: it must stay out of the picture).
+    photoState: async () => {
+      const mode = window.stub.photoMode || q.get('photo') || 'pair';
+      if (mode === 'none') return null;
+      const pairsFile = await (await fetch(new URL('pairs.json', catsBase))).json();
+      const pairs = Object.fromEntries(Object.entries(pairsFile).map(([k, p]) => [k, { cuddles: p.cuddle.map(c => ({ url: new URL(c.file, catsBase).href, h: c.h, facing: c.facing })) }]));
+      const t = 12.3;
+      const cat = (id, x, state, o = {}) => ({ id, name: id, hasPhotos: id !== 'pumpkin', x, y: 900, state, pose: state, pick: 0, face: 'open', t, since: t - 5, facing: 1, partner: null, onCushion: false, twitch: false, ...o });
+      const cuddle = mode === 'cuddle';
+      const list = cuddle ? [cat('molly', 800, 'cuddle', { partner: 'ciggy' }), cat('ciggy', 860, 'cuddle', { partner: 'molly', facing: -1 })]
+        : [cat('ciggy', 1200, 'sit', { facing: -1 }), cat('molly', 400, 'loaf')];
+      if (mode === 'three') list.push(cat('pumpkin', 800, 'stand'));
+      if (mode === 'gone') list.push(cat('pumpkin', 800, 'stand', { gone: true }));
+      return structuredClone({ frame: { cats: list, cushion: null, placing: false, pairPicks: { 'ciggy+molly': Number(q.get('pick')) || 0 } }, cats: cats.map(c => ({ id: c.id, name: c.name, pixel: c.pixel, photos: c.photos, baseUrl: c.baseUrl })), pairs, settings });
+    },
+    savePhoto: async bytes => { window.saved = { size: bytes.length, png: bytes[1] === 0x50 }; window.savedBytes = bytes; return { status: 'saved' }; },
+    copyPhoto: async bytes => { window.copiedPhoto = { size: bytes.length, png: bytes[1] === 0x50 }; window.copiedBytes = bytes; return { status: 'copied' }; },
+    onOpen: () => {},
     onChange: f => subs.settings.push(f),
     onCats: f => subs.cats.push(f),
     onStatus: f => subs.status.push(f),

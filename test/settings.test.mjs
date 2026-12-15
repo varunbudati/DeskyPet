@@ -47,7 +47,7 @@ test('an old v0.1 settings object round-trips unchanged', () => {
     look: 'photo', display: 2779098405, size: 'L', activity: 'calm', cursorPlay: false, startWithWindows: true, paused: false,
     cats: { molly: { shown: true, collar: '#7c3fa9' }, ciggy: { shown: false, collar: '#cc2a30' } },
   };
-  assert.deepEqual(normalizeSettings(old), { ...old, fps3d: 30, seasonal: true, reduceMotion: 'auto', hideInPresentations: true });
+  assert.deepEqual(normalizeSettings(old), { ...old, fps3d: 30, seasonal: true, reduceMotion: 'auto', hideInPresentations: true, shadows: true, snow: 'auto' });
 });
 
 test('isShown defaults to true', () => {
@@ -133,4 +133,17 @@ test('an old hiddenUntil key (hide is never saved) is dropped', () => {
   const s = normalizeSettings({ hiddenUntil: 8.64e15, paused: true });
   assert.equal('hiddenUntil' in s, false);
   assert.equal(s.paused, true);
+});
+
+test('a per-cat size is kept inside its entry, 1 is not stored, and old files load unchanged', () => {
+  const s = normalizeSettings({ cats: { molly: { shown: false, collar: '#aabbcc', size: 1.25 }, ciggy: { size: 1 } } });
+  assert.deepEqual(s.cats.molly, { shown: false, collar: '#aabbcc', size: 1.25 });
+  assert.deepEqual(s.cats.ciggy, {});
+  assert.deepEqual(normalizeSettings({ cats: { molly: { shown: false } } }).cats.molly, { shown: false });
+});
+
+test('shadows and snow go through normalizeSettings, so backup and restore carry them', () => {
+  const s = normalizeSettings({ shadows: false, snow: 'off' });
+  assert.deepEqual([s.shadows, s.snow], [false, 'off']);
+  assert.deepEqual(normalizeSettings(JSON.parse(JSON.stringify(s))), s);
 });

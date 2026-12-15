@@ -14,3 +14,12 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
        opacity: 0; white-space: nowrap; }
 .floaty { position: absolute; pointer-events: none; font: 700 20px "Segoe UI", system-ui, sans-serif; transform-origin: 50% 100%;
           text-shadow: 0 1px 2px rgba(0, 0, 0, .4); }
+/* Ground shadows: one flat ellipse per cat, under her sprite (the sprites are z-index 1). */
+.shadow { position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; border-radius: 50%; will-change: transform; }   /* its own layer: moving it does not re-rasterise the gradient */
+.shadow.photo, .shadow.\33 d { background: radial-gradient(closest-side, rgba(0, 0, 0, .9), rgba(0, 0, 0, .55) 45%, rgba(0, 0, 0, 0) 100%); }
+/* Pixel: a hard-edged ellipse, dithered like pixel art (a checkerboard ring round a solid core). */
+.shadow.pixel {
+  background:
+    radial-gradient(closest-side, #000 0 54%, transparent 55%),
+    conic-gradient(#000 25%, transparent 0 50%, #000 0 75%, transparent 0) 0 0 / 4px 4px;
+}

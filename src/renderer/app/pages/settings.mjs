@@ -9,7 +9,8 @@ import { sharedAwayStore } from '../away.mjs';
 const loginLabel = platform => (platform && platform !== 'win32' ? 'Start at login' : 'Start with Windows');
 const switchList = platform => [
   ['cursorPlay', 'React to cursor', 'Cats come over to watch the pointer.'],
-  ['seasonal', 'Seasonal hats', 'Cats wear a Santa hat Dec 20-26 (Pixel and 3D looks). A cat\'s own pick always wins.'],
+  ['shadows', 'Shadows', 'A soft shadow under each cat, on the taskbar or a window top.'],
+  ['seasonal', 'Seasonal hats', 'Cats wear a Santa hat Dec 20-26 and a party hat on Dec 31 (Pixel and 3D looks). A cat\'s own pick always wins.'],
   ['paused', 'Pause (hide cats)', 'Hides every cat until you turn it off.'],
   ['startWithWindows', loginLabel(platform), 'Opens DesktopPet when you sign in.'],
 ];
@@ -139,6 +140,11 @@ export function mount(root, app) {
     return { key, sw, el: h('label', { class: 'switch-row' }, h('span', { class: 'txt' }, h('b', { text: label }), h('small', { text: hint })), sw) };
   });
 
+  // Snow is 'auto' (December 1 to the end of February) or 'off' in the settings; the switch on = Auto.
+  const snowSw = toggle('Snow in winter', on => set({ snow: on ? 'auto' : 'off' }));
+  const snowRow = h('label', { class: 'switch-row' }, h('span', { class: 'txt' }, h('b', { text: 'Snow in winter' }),
+    h('small', { text: 'December to February: a drift along the taskbar, a dusting on window tops and paw prints that fade. Off: never.' })), snowSw);
+
   const present = (() => {
     const [key, label, hint] = PRESENT;
     const sw = toggle(label, on => set({ [key]: on }));
@@ -146,6 +152,8 @@ export function mount(root, app) {
     return { key, sw, el };
   })();
   switches.push(present);
+  const snowAt = switches.findIndex(s => s.key === 'seasonal') + 1;   // right after the hats: the two seasonal things sit together
+  switches.splice(snowAt, 0, { key: 'snow', sw: snowSw, el: snowRow, auto: true });
   const motion = segmented('reduceMotion', [['auto', 'AUTO', 'Follow my system'], ['on', 'ON', 'Always reduce motion'], ['off', 'OFF', 'Never reduce motion']], v => set({ reduceMotion: v }), { labelledBy: 'motion-h' });
   const away = sharedAwayStore(window.petApp);
   const stopAway = away.subscribe(a => { present.el.hidden = !a.presentingSupported; });
@@ -153,6 +161,7 @@ export function mount(root, app) {
   const help = helpBox();
   const field = (id, title, ...kids) => h('div', { class: 'field' }, h('h2', { class: 'lbl', id, text: title }), ...kids);
   root.append(h('section', { class: 'page settings-page' },
+    h('h1', { class: 'sr', text: 'SETTINGS' }),   // the page has no visible title; its sections are h2
     h('div', { class: 'settings-grid' },
       h('div', { class: 'box' },
         field('look-h', 'LOOK', looks.look.el, h('p', { class: 'note', text: 'In the Photo look, a cat without photos stays in pixel art.' })),
@@ -177,7 +186,7 @@ export function mount(root, app) {
     smoothField.hidden = s.look !== '3d';
     // A saved screen that isn't plugged in counts as all screens (main does the same).
     screens.set(state.displays.some(d => d.id === s.display) ? s.display : '');
-    for (const { key, sw } of switches) sw.checked = !!s[key];
+    for (const { key, sw, auto } of switches) sw.checked = auto ? s[key] !== 'off' : !!s[key];
   }
 
   fillScreens(); refresh();

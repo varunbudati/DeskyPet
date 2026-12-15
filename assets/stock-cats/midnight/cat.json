@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "name": "Midnight",
+  "pixel": {
+    "pattern": "solid",
+    "stripes": false,
+    "coat": "#26252b",
+    "stripe": "#17161a",
+    "light": "#3a3a44",
+    "patches": null,
+    "white": "none",
+    "eyes": "#e0a82e",
+    "collar": "#cc2a30",
+    "tag": "#d3d7df",
+    "nose": "#5a4a4e",
+    "earIn": "#6a4f55",
+    "fur": "short"
+  },
+  "traits": {
+    "likesHeights": false,
+    "inspectsEdges": true,
+    "rollChance": 0.2,
+    "rollSeconds": 2.4
+  }
+}

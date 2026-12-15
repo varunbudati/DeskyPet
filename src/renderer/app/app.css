@@ -9,8 +9,8 @@
   --well: #15132a;
   --text: #f2eee5;
   --soft: #e8e3ff;
-  --muted: #b9b3d8;
-  --dim: #8c86b3;
+  --muted: #bdb8da;   /* 4.5:1 on the hover grey too (was #b9b3d8: 4.35) */
+  --dim: #948eb8;     /* 4.5:1 on the panel (was #8c86b3: 4.13) */
   --warn: #ff8f6b;
   --focus: #f2eee5;
   color-scheme: dark;
@@ -105,6 +105,8 @@ main::-webkit-scrollbar-thumb:hover { background: var(--ghost-hi); }
 .count { color: var(--muted); font-size: 11.5px; letter-spacing: .1em; }
 .count b { color: var(--gold); }
 .page-head .btn { margin-left: auto; }
+.page-head .count + .btn { margin-left: auto; }
+.page-head .count + .btn + .btn { margin-left: 0; }
 
 .banner {
   display: flex; align-items: center; gap: 14px; margin: 0 0 18px; padding: 9px 12px 9px 14px;
@@ -149,7 +151,6 @@ main::-webkit-scrollbar-thumb:hover { background: var(--ghost-hi); }
   position: relative; z-index: 1; margin: 0; padding: 8px 12px 10px 14px;
   background: var(--well); border-top: 3px solid var(--edge); color: var(--gold); font-size: 11.5px;
 }
-.block-msg:empty { display: none; }
 .block-msg::before { content: "! " / ""; font-weight: 700; }
 
 .add-card { min-height: 222px; }
@@ -240,7 +241,6 @@ main::-webkit-scrollbar-thumb:hover { background: var(--ghost-hi); }
 .in[aria-invalid="true"] { border-color: var(--warn); }
 label.lbl { display: block; }
 .err { margin: 6px 0 0; color: var(--warn); font-size: 12px; user-select: text; }
-.err:empty { display: none; }
 .err::before { content: "! " / ""; font-weight: 700; }
 .hint { color: var(--muted); font-size: 11.5px; }
 .nm { text-transform: uppercase; }
@@ -250,6 +250,7 @@ label.lbl { display: block; }
 .btn.danger { background: var(--warn); color: var(--bg); }
 .btn.danger:hover { background: #ffa78a; }
 .btn.warn-text { color: var(--warn); }
+.btn.warn-text:hover { color: #ffa78a; }   /* the plain warn colour is 3.9:1 on the ghost hover */
 .linkish {
   padding: 0; background: none; border: 0; cursor: pointer;
   color: var(--soft); font-size: inherit; text-decoration: underline dotted; text-underline-offset: 3px;
@@ -321,7 +322,6 @@ label.lbl { display: block; }
 .head-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .head-row { display: flex; align-items: center; gap: 12px; }
 .head-msg { margin: 0; color: var(--gold); font-size: 11.5px; }
-.head-msg:empty { display: none; }
 .cat-cols { display: grid; grid-template-columns: minmax(296px, 1fr) minmax(0, 1.45fr); gap: 22px; align-items: start; }
 .sub-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 9px; }
 .sub { margin: 0; color: var(--soft); font-size: 11.5px; letter-spacing: .1em; }
@@ -336,7 +336,7 @@ label.lbl { display: block; }
 }
 .tile img { display: block; width: 100%; height: 52px; object-fit: contain; }
 .tile.loop { border-color: var(--gold); }
-.tile.borrowed { border-style: dashed; border-color: var(--dim); color: var(--dim); }
+.tile.borrowed { border-style: dashed; border-color: var(--dim); color: var(--muted); }   /* --dim text is only for the page, panel and well (3.2:1 on --ghost) */
 .tile.borrowed img { opacity: .35; }
 .tile.broken img { visibility: hidden; }
 .tile .uses { display: block; font-size: 9.5px; white-space: nowrap; }
@@ -417,9 +417,7 @@ label.lbl { display: block; }
 }
 .prompt.waiting { color: var(--dim); border-color: var(--ghost-hi); user-select: none; }
 .copy-msg { margin-top: 6px; }
-.copy-msg:empty { display: none; }
 .news { margin: 9px 0 0; color: var(--soft); user-select: text; }
-.news:empty { display: none; }
 .news.new, .news.photos, .news.updated { color: var(--gold); }
 .news.problem { color: var(--warn); }
 .news a { color: inherit; font-weight: 700; letter-spacing: .06em; }
@@ -440,7 +438,6 @@ label.lbl { display: block; }
   position: fixed; left: 50%; bottom: 20px; translate: -50% 0; z-index: 10; padding: 8px 14px;
   background: var(--well); border: 2px solid var(--gold); box-shadow: 3px 3px 0 var(--edge); color: var(--soft);
 }
-#toast:empty { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .cat-card, .switch.nope { transition: none; animation: none; }
@@ -455,3 +452,81 @@ label.lbl { display: block; }
 .settings-page .energy { margin: 12px 0 0; }
 .settings-page .energy + .field { margin-top: 20px; }
 .help-box #reset-q + .row { margin-top: 10px; }
+
+/* coat presets (Add page, pixel tab) */
+.preview-col.with-presets .actions { margin-top: 8px; }
+.lbl-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 3px; height: 16px; }
+.lbl-row .lbl { margin: 0; }
+.lbl-row .undo { font-size: 11px; line-height: 1; letter-spacing: .08em; }
+.presets-box { margin-top: 6px; }
+.presets { display: flex; flex-wrap: wrap; gap: 4px; }
+.preset {
+  display: block; padding: 0; cursor: pointer; line-height: 0;
+  background: var(--well); border: 2px solid var(--edge);
+}
+.preset canvas { display: block; width: 38px; height: 35px; image-rendering: pixelated; }
+.preset:hover { background: var(--ghost-hi); }
+.preset[aria-pressed="true"] { border-color: var(--gold); outline: 1px solid var(--gold); }
+.preset:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.preset.surprise { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 42px; height: 39px; color: var(--gold); font: inherit; line-height: 1; gap: 2px; }
+.preset.surprise span { font-size: 18px; font-weight: 700; }
+.preset.surprise small { font-size: 7px; letter-spacing: .04em; }
+
+/* ---------- accessibility ---------- */
+/* The live regions (toast, errors, "six cats is the most", copy and news lines) stay rendered when
+   empty, only squeezed to nothing: a region that goes from display:none to showing text is often not
+   announced, one that was already there is. */
+.block-msg:empty, .head-msg:empty, .err:empty, .copy-msg:empty, .news:empty, #toast:empty {
+  position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; box-shadow: none; overflow: hidden; clip-path: inset(50%);
+}
+
+/* Windows high-contrast themes repaint every background in the system colours, which would turn all
+   the colour chips into the same box: the chip's colour is the information, so keep it. */
+@media (forced-colors: active) {
+  .chip, .pick { forced-color-adjust: none; border-color: CanvasText; }
+  .sw input:checked + .chip, .pick.on { outline-color: Highlight; }
+  .sw input:focus-visible + .chip { outline-color: Highlight; }
+  /* the chosen option and the current page are shown by a gold fill, which would vanish too */
+  .seg input:checked + span, .tab[aria-selected="true"], .topbar nav a[aria-current="page"], .switch:checked {
+    forced-color-adjust: none; background: Highlight; color: HighlightText;
+  }
+  .tab[aria-selected="true"] small { color: HighlightText; }
+  /* a switch that is on: its "ON" text and thumb are drawn in the page colour (--bg), which would be
+     unreadable on the Highlight fill */
+  .switch:checked::after { color: HighlightText; }
+  .switch:checked::before { background: HighlightText; }
+}
+
+/* ---------- Add page: adopt a ready-made cat ---------- */
+.adopt-intro { margin: 0; color: var(--soft); }
+.adopt-row { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.adopt-card { display: flex; flex-direction: column; background: var(--well); border: 3px solid var(--edge); box-shadow: 3px 3px 0 var(--edge); min-width: 0; }
+.adopt-card .stage { border-bottom-width: 3px; }
+.adopt-info { display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+.adopt-blurb { margin: 0; min-height: 3.2em; color: var(--muted); font-size: 11.5px; }
+.adopt-info .in { width: 100%; min-width: 0; box-sizing: border-box; }
+.adopt-info .err { margin: 0; }
+.adopt-info .adopt-said { margin: 0; font-size: 11.5px; color: var(--text); }
+
+/* ---------- Photo page ---------- */
+.photo-grid { display: grid; grid-template-columns: 1fr 250px; gap: 22px; align-items: start; }
+.photo-stage { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 250px; background: var(--well); }
+.photo-view {
+  max-width: 100%; max-height: calc(100vh - 230px); height: auto; border: 3px solid var(--edge);
+  box-shadow: 4px 4px 0 var(--edge); image-rendering: auto;
+}
+.photo-view[hidden], .photo-empty[hidden] { display: none; }
+.photo-view.clear { background: repeating-conic-gradient(#3b3762 0 25%, #2b2847 0 50%) 0 0 / 20px 20px; }   /* shows the PNG is see-through */
+.photo-empty { margin: 0; color: var(--muted); font-size: 15px; letter-spacing: .08em; }
+.photo-note { margin-top: 12px; text-align: center; }
+.photo-note:empty { display: none; }
+.photo-controls .seg { flex-wrap: wrap; }
+.photo-actions { display: flex; gap: 12px; margin-top: 18px; }
+.photo-msg { min-height: 1.4em; color: var(--text); }
+
+/* ---------- Cat page: her size ---------- */
+.size-field .size-val { color: var(--text); font-size: 13px; letter-spacing: .06em; }
+.size-line { display: flex; align-items: center; gap: 10px; }
+.size-end { color: var(--muted); font-size: 11px; }
+.size-range { flex: 1; min-width: 0; margin: 0; accent-color: var(--gold); }
+.size-range:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }

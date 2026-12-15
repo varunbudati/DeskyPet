@@ -24,13 +24,21 @@ function subtract(a, b, cuts) {
 
 const floorOf = d => ({ id: d.id, y: d.work.y + d.work.height, x0: d.work.x, x1: d.work.x + d.work.width });
 
+export const COVER_REACH = 30;  // a window whose bottom edge is this close to a floor (or below it) hides the snow drift there
+
 export function computeWorld(windows, displays) {
   const floors = displays.map(floorOf);
-  const ledges = [], sides = [], wins = new Map();
+  const ledges = [], sides = [], wins = new Map(), covers = [];
 
   windows.forEach((w, i) => {
     wins.set(w.id, w);
     if (w.right - w.left < MIN_WIDTH) return;
+    // The stretches of floor this window reaches down to (a maximized one, or one dragged to the bottom): the winter drift is kept off them.
+    for (const f of floors) {
+      if (w.top >= f.y || w.bottom < f.y - COVER_REACH) continue;
+      const a = Math.max(w.left, f.x0), b = Math.min(w.right, f.x1);
+      if (b > a) covers.push({ floor: f.id, x0: a, x1: b });
+    }
     const above = windows.slice(0, i);
 
     // The display(s) whose work area holds this window's top edge.
@@ -60,7 +68,7 @@ export function computeWorld(windows, displays) {
     }
   });
 
-  return { floors, ledges, sides, wins };
+  return { floors, ledges, sides, wins, covers };
 }
 
 export const floorById = (world, id) => world.floors.find(f => f.id === id);

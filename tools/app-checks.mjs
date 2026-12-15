@@ -110,6 +110,57 @@ const CHECKS = {
     return 'starter edit/photos and unknown ids refused, no updateCat/buildPrompt; a user cat still gets a prompt';
   },
 
+  // Coat presets: a button per coat, each named; one click sets the pickers and
+  // the saved design; collar and fur length survive; UNDO takes the coat back;
+  // SURPRISE gives a valid cat; a saved cat's edit page has no strip.
+  async presets() {
+    await go('#/add');
+    type($('#cat-name'), 'Preset');
+    const btns = $$('.preset').filter(b => !b.classList.contains('surprise'));
+    expect(btns.length === 11, `${btns.length} preset buttons, not 11`);
+    expect(btns.every(b => /coat$/.test(b.getAttribute('aria-label')) && b.querySelector('canvas')), 'a preset has no name or thumbnail');
+    const named = n => btns.find(b => b.getAttribute('aria-label') === `${n} coat`);
+    const undo = $('.presets-box .undo');
+    expect(undo && getComputedStyle(undo).visibility === 'hidden', 'UNDO shows before any coat was chosen');
+    radio('collar', '#cc2a30').click();
+    radio('fur', 'short').click();
+    named('Siamese').click();
+    expect(radio('pattern', 'pointed').checked, 'pattern did not become pointed');
+    expect(radio('eyes', '#4f8fd6').checked, 'eyes did not become blue');
+    expect(radio('fur', 'short').checked, 'Siamese changed the fur length');
+    expect(named('Siamese').getAttribute('aria-pressed') === 'true', 'the chosen preset is not marked');
+    expect($('.presets-box [role=status]').textContent.includes('Siamese'), 'no announcement');
+    named('Calico').click();
+    expect(radio('pattern', 'calico').checked && radio('white', 'chestSocks').checked, 'calico did not set pattern and white');
+    expect(named('Siamese').getAttribute('aria-pressed') === 'false', 'the old preset is still marked');
+    expect(radio('collar', '#cc2a30').checked && radio('fur', 'short').checked, 'the collar or fur was changed by a preset');
+    expect(getComputedStyle(undo).visibility === 'visible', 'no UNDO after a coat');
+    undo.click();
+    expect(radio('pattern', 'pointed').checked && named('Siamese').getAttribute('aria-pressed') === 'true', 'UNDO did not bring back the Siamese coat');
+    // A hand edit after a coat: UNDO is gone (it would throw the edit away too).
+    named('Tuxedo').click();
+    radio('eyes', '#4f8fd6').click();
+    expect(getComputedStyle(undo).visibility === 'hidden', 'UNDO still shows after a hand edit');
+    named('Calico').click();
+    undo.focus();
+    undo.click();
+    expect(document.activeElement && document.activeElement.closest('.presets'), 'focus was lost when UNDO hid itself');
+    expect(radio('pattern', 'tuxedo').checked && radio('eyes', '#4f8fd6').checked, 'UNDO did not restore the design before Calico');
+    named('Siamese').click();
+    $('.preset.surprise').click();
+    await wait(20);
+    expect($$('.designer input:checked').length >= 5, 'the pickers lost their choice after SURPRISE');
+    expect(radio('collar', '#cc2a30').checked && radio('fur', 'short').checked, 'SURPRISE changed the collar or fur');
+    named('Tuxedo').click();
+    button('ADD Preset').click();
+    await wait(200);
+    const saved = window.calls.saveCat.at(-1)[0].pixel;
+    expect(saved.pattern === 'tuxedo' && saved.white === 'chestSocks' && saved.collar === '#cc2a30' && saved.fur === 'short', `saved ${JSON.stringify(saved)}`);
+    await go('#/add?edit=b-tom-jerry-b');
+    expect($('#panel-pixel') && !$('.preset'), 'the edit page of a saved cat shows the coat strip (or no designer)');
+    return 'eleven named presets set pattern, colours, white and eyes; collar and fur stay; undo works; surprise works; no strip when editing';
+  },
+
   // Clicking ADD again (or double-clicking) while the first save is out makes one cat, not two.
   async 'double-add'() {
     await go('#/add');
@@ -272,6 +323,85 @@ const CHECKS = {
     return `no scroll for any pattern (overflow/white-row px: ${text}) or after MAKE (${said.join(', ')})`;
   },
 
+  // The Photo page: the picture is made from the cats' own state (stubbed here, as main sends it), follows the
+  // backdrop, shape and corner mark; Save/Copy send real PNG bytes (Copy is opaque, Save keeps the transparency);
+  // a gone cat is left out; with nobody out it says so and sends nothing; leaving the page frees the decoded pictures.
+  async photo() {
+    const alphaOf = async (bytes, x, y) => {
+      const im = new Image();
+      im.src = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+      await new Promise((res, rej) => { im.onload = res; im.onerror = () => rej(new Error('the saved bytes are not a picture')); });
+      const c = Object.assign(document.createElement('canvas'), { width: im.naturalWidth, height: im.naturalHeight }).getContext('2d');
+      c.drawImage(im, 0, 0);
+      return [...c.getImageData(x, y, 1, 1).data];
+    };
+    const view = () => $('.photo-view');
+    const ready = async () => { for (let i = 0; i < 80 && view()?.hidden !== false; i++) await wait(50); };
+    const all = () => [...view().getContext('2d').getImageData(0, 0, view().width, view().height).data].join();
+    stub().tray({ look: 'photo' });
+    await go('#/photo');
+    await ready();
+    expect(view() && !view().hidden, 'no picture shown');
+    expect(view().width === 1200 && view().height === 630, `picture is ${view().width}x${view().height}, not 1200x630`);
+    expect(count('photoState') === 1, `photoState was asked ${count('photoState')} times`);
+    const px = (x = 10, y = 10) => [...view().getContext('2d').getImageData(x, y, 1, 1).data];
+    const studio = px();
+    const corner = () => [...view().getContext('2d').getImageData(view().width - 240, view().height - 60, 230, 50).data].join();
+    const markOn = corner();
+    const sw = $$('input[type=checkbox]').find(i => i.closest('.switch-row')?.textContent.includes('mark'));
+    expect(sw && sw.checked, 'the DesktopPet mark is not on by default');
+    sw.click(); await wait(30);
+    expect(corner() !== markOn, 'the mark switch changed nothing');
+    sw.click(); await wait(30);
+    radio('photo-backdrop', 'clear').click(); await wait(30);
+    expect(px()[3] === 0, 'the transparent backdrop is not see-through');
+    button('SAVE…').click();
+    for (let i = 0; i < 400 && !window.saved; i++) await wait(50);
+    expect(window.saved?.png && window.saved.size > 500, `save: ${JSON.stringify(window.saved)}`);
+    expect((await alphaOf(window.savedBytes, 10, 10))[3] === 0, 'SAVE lost the transparency');
+    button('COPY').click();
+    for (let i = 0; i < 400 && !window.copiedPhoto; i++) await wait(50);
+    expect(window.copiedPhoto?.png && window.copiedPhoto.size > 500, `copy: ${JSON.stringify(window.copiedPhoto)}`);
+    const flat = await alphaOf(window.copiedBytes, 10, 10);
+    expect(flat[3] === 255 && flat[0] === 255 && flat[1] === 255 && flat[2] === 255, `COPY is not opaque white where the backdrop is clear: ${flat}`);
+    radio('photo-backdrop', 'pixel').click(); await wait(30);
+    expect(px()[3] === 255 && px().join() !== studio.join(), 'the pixel room did not replace the studio');
+    radio('photo-shape', 'square').click(); await wait(30);
+    expect(view().width === 1080 && view().height === 1080, `square is ${view().width}x${view().height}`);
+    expect(count('photoState') === 1, 'changing the backdrop or shape took a new photo');
+    expect(count('savePhoto') === 1 && count('copyPhoto') === 1, 'Save or Copy was sent more than once');
+    // 3D: drawn as 3D, or as pixel with a note when this browser has no WebGL
+    stub().tray({ look: '3d' });
+    button('TAKE A NEW PHOTO').click();
+    for (let i = 0; i < 60 && count('photoState') < 2; i++) await wait(50);
+    await wait(600);
+    const note = $('.photo-note').textContent;
+    expect(!view().hidden && (note === '' || note.includes("3D isn't available")), `3D photo: hidden=${view().hidden}, note "${note}"`);
+    // A cat that left the desktop (gone) is not in the picture: the same picture as without her.
+    stub().tray({ look: 'pixel' });
+    stub().photoMode = 'pair';
+    button('TAKE A NEW PHOTO').click(); await wait(300);
+    const two = all();
+    stub().photoMode = 'gone';
+    button('TAKE A NEW PHOTO').click(); await wait(300);
+    expect(all() === two, 'a cat that is gone is in the picture');
+    // Nobody out: the empty state, and nothing can be saved.
+    stub().photoMode = 'none';
+    button('TAKE A NEW PHOTO').click(); await wait(150);
+    expect(view().hidden && $('.photo-empty').textContent === 'No cats are out' && !$('.photo-empty').hidden, 'no empty message');
+    expect(button('SAVE…').disabled && button('COPY').disabled, 'Save or Copy is on with no photo');
+    // Leaving the page lets go of the decoded pictures.
+    stub().photoMode = 'pair';
+    stub().tray({ look: 'photo' });
+    button('TAKE A NEW PHOTO').click(); await wait(500);
+    const booth = await import('../src/renderer/app/booth.mjs');
+    expect(booth.imageCount() > 0, 'a photo-look picture decoded nothing');
+    await go('#/cats');
+    expect(booth.imageCount() === 0, `${booth.imageCount()} decoded pictures kept after leaving the page`);
+    expect($$('a.btn').some(a => a.getAttribute('href') === '#/photo' && a.textContent === 'TAKE A PHOTO'), 'no TAKE A PHOTO button on the Cats page');
+    return 'draws 1200x630 and 1080x1080, three backdrops, mark switch, Save keeps alpha and Copy is opaque, gone cat left out, empty state, images freed';
+  },
+
   // The Look control has a 3D option, and choosing it saves '3d'.
   async 'settings-3d'() {
     await go('#/settings');
@@ -318,20 +448,26 @@ const CHECKS = {
   // The cat page's Hat picker and the Settings "Seasonal hats" switch (the page's clock is pinned to Dec 24).
   async hat() {
     await go('#/cat/molly');
-    const note = () => $$('.pixel-box .note').map(n => n.textContent).find(t => t.includes('Photo-look cats wear nothing'));
+    const note = () => $$('.pixel-box .note').map(n => n.textContent).find(t => t.includes('A cat drawn from photos wears nothing'));
     const picks = $$('input[name="accessory"]');
-    expect(picks.map(i => i.getAttribute('aria-label')).join('|') === 'Automatic: a Santa hat Dec 20-26|No hat|Santa hat', `picker options: ${picks.map(i => i.getAttribute('aria-label'))}`);
+    expect(picks.map(i => i.getAttribute('aria-label')).join('|') === 'Automatic: a Santa hat Dec 20-26 and a party hat on Dec 31|No accessory|Santa hat|Party hat|Bow|Bandana|Glasses', `picker options: ${picks.map(i => i.getAttribute('aria-label'))}`);
     expect(radio('accessory', '').checked, 'Auto is not the default');
-    expect(note() === 'Auto: wearing the Santa hat for the season. Shown in the Pixel and 3D looks; Photo-look cats wear nothing.', `auto note: "${note()}"`);
+    expect(note() === 'Auto: wearing the Santa hat for the season. Shown in the Pixel and 3D looks. A cat drawn from photos wears nothing; with no photos she is pixel art in the Photo look and wears it.', `auto note: "${note()}"`);
     radio('accessory', 'none').click();
     await wait(30);
     expect(stub().settings.cats.molly?.accessory === 'none' && radio('accessory', 'none').checked, 'None did not save');
-    expect(note().startsWith('No hat.'), `none note: "${note()}"`);
+    expect(note().startsWith('No accessory.'), `none note: "${note()}"`);
     radio('accessory', 'santa').click();
     await wait(30);
     expect(stub().settings.cats.molly?.accessory === 'santa' && radio('accessory', 'santa').checked, 'Santa hat did not save');
     expect(note().startsWith('Santa hat on.'), `santa note: "${note()}"`);
     expect(count('setSettings') === 2, `settings changes so far: ${count('setSettings')}`);
+    for (const [v, name] of [['party', 'Party hat'], ['bow', 'Bow'], ['bandana', 'Bandana'], ['glasses', 'Glasses']]) {
+      radio('accessory', v).click();
+      await wait(30);
+      expect(stub().settings.cats.molly?.accessory === v && radio('accessory', v).checked, `${name} did not save`);
+      expect(note().startsWith(`${name} on.`), `${v} note: "${note()}"`);
+    }
     radio('accessory', '').click();
     await wait(30);
     expect(!('accessory' in (stub().settings.cats.molly || {})), 'Auto did not clear the pick');
@@ -344,6 +480,51 @@ const CHECKS = {
     await go('#/cat/molly');
     expect(note().startsWith('Auto is off'), `off note: "${note()}"`);
     return 'hat picker saves auto/none/santa with its note; Seasonal hats switch saves';
+  },
+
+  // New Year's Eve (the page's clock is pinned to Dec 31): Auto says party hat.
+  async 'hat-party'() {
+    await go('#/cat/molly');
+    const note = $$('.pixel-box .note').map(n => n.textContent).find(t => t.includes('A cat drawn from photos wears nothing'));
+    expect(note === 'Auto: wearing the party hat for the season. Shown in the Pixel and 3D looks. A cat drawn from photos wears nothing; with no photos she is pixel art in the Photo look and wears it.', `Dec 31 auto note: "${note}"`);
+    return 'Auto on Dec 31 names the party hat';
+  },
+
+  // HER SIZE on a cat's page: a slider 70-130% in steps of 5; dragging only moves the number, letting go saves her factor
+  // through the settings change; 100% is not stored; a change from the tray shows; the row adds little to a cat page that already scrolls (the Add page's one-screen guard is add-fits).
+  async 'cat-size'() {
+    const over = [];
+    for (const id of ['molly', 'pumpkin']) {
+      await go(`#/cat/${id}`);
+      await wait(30);
+      const r = $('#cat-size'), out = $('.size-val');
+      expect(r && r.offsetParent, `${id}: the size slider is missing`);
+      expect(r.min === '0.7' && r.max === '1.3' && r.step === '0.05' && r.value === '1', `${id}: range ${r.min}-${r.max} step ${r.step} value ${r.value}`);
+      expect(out.textContent === '100%', `${id}: reads "${out.textContent}"`);
+      expect(r.getAttribute('aria-labelledby') === 'size-h' && $('#size-h').textContent === 'HER SIZE', `${id}: the slider has no name`);
+      expect(r.list && r.list.options.length === 5, `${id}: ticks`);
+      const before = count('setSettings');
+      r.value = '1.15';
+      r.dispatchEvent(new Event('input', { bubbles: true }));
+      expect(out.textContent === '115%' && count('setSettings') === before, `${id}: dragging saved or did not move the number`);
+      r.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(30);
+      expect(count('setSettings') === before + 1 && stub().settings.cats[id]?.size === 1.15, `${id}: 115% did not save (${JSON.stringify(stub().settings.cats[id])})`);
+      expect(r.value === '1.15' && out.textContent === '115%', `${id}: shows ${r.value} / ${out.textContent} after saving`);
+      stub().tray({ cats: { [id]: { ...stub().settings.cats[id], size: 0.7 } } });
+      await wait(30);
+      expect(r.value === '0.7' && out.textContent === '70%', `${id}: the tray's change shows ${r.value} / ${out.textContent}`);
+      r.value = '1';
+      r.dispatchEvent(new Event('change', { bubbles: true }));
+      await wait(30);
+      expect(!('size' in (stub().settings.cats[id] || {})), `${id}: 100% was stored`);
+      const pg = $('#page'), field = $('.size-field');
+      const withRow = pg.scrollHeight - pg.clientHeight;
+      field.hidden = true; const without = pg.scrollHeight - pg.clientHeight; field.hidden = false;
+      expect(withRow - Math.max(without, 0) <= 90, `${id}: the row adds ${withRow - Math.max(without, 0)} px (page scrolls ${withRow} px, ${without} without it)`);
+      over.push(`${id} ${withRow}/${Math.max(without, 0)}`);
+    }
+    return `slider 70-130% saves on release, 100% clears it, follows the tray; the row adds at most 90 px to a page that scrolls anyway (scroll with/without: ${over.join(', ')})`;
   },
 
   // Two quick changes: main's answer to the first doesn't flip the page back
@@ -532,7 +713,7 @@ const CHECKS = {
     const ban = () => $$('.banner').filter(b => !b.hidden).map(b => [...b.children].map(c => c.textContent.trim()).join(' '));
     await wait(30);
     expect(ban().length === 0, `a banner showed with nothing wrong: ${ban()}`);
-    expect($$('.banner[role=status]').length === 2, 'the away banners are not live regions');
+    expect($$('.away-banner, .present-banner').length === 2 && $$('.banner[role]').length === 0 && $('#announce'), 'the away banners must not be live regions themselves (the shared #announce region says them once)');
     stub().away({ reasons: { hide: true }, backLabel: 'back in 14 min', hideUntil: Date.now() + 14 * 60e3 });
     expect(ban().join('|') === 'OUT OF THE WAY - back in 14 min BRING THEM BACK', `hidden banner: ${ban()}`);
     stub().away({ backLabel: 'back in 13 min' });
@@ -583,6 +764,44 @@ const CHECKS = {
     return 'reduce motion saves and follows the tray; Hide in presentations only when supported; energy note and Pause hint';
   },
 
+  // Settings: Shadows is a switch, on by default, that saves and follows the tray; Snow in winter is a switch too (on = Auto, off = Off).
+  async 'settings-shadows'() {
+    await go('#/settings');
+    await wait(30);
+    const sw = $('input[role="switch"][aria-label="Shadows"]');
+    expect(sw && sw.offsetParent, 'the Shadows switch is missing');
+    expect(sw.checked && stub().settings.shadows !== false, 'Shadows is not on by default');
+    sw.click();
+    await wait(30);
+    expect(stub().settings.shadows === false && !sw.checked, 'turning Shadows off did not save');
+    stub().tray({ shadows: true });
+    await wait(30);
+    expect(sw.checked, 'a change from the tray did not show');
+    sw.click();
+    await wait(30);
+    expect(stub().settings.shadows === false, 'Shadows did not save a second time');
+    expect($$('.switch-row small').some(s => /shadow under each cat/.test(s.textContent)), 'the Shadows hint is missing');
+    return 'Shadows: on by default, saves off, follows the tray, has a hint';
+  },
+  async 'settings-snow'() {
+    await go('#/settings');
+    await wait(30);
+    const sw = $('input[role="switch"][aria-label="Snow in winter"]');
+    expect(sw && sw.offsetParent, 'the Snow in winter switch is missing');
+    expect(sw.checked && (stub().settings.snow ?? 'auto') === 'auto', 'Snow is not Auto by default');
+    sw.click();
+    await wait(30);
+    expect(stub().settings.snow === 'off' && !sw.checked, 'Off did not save snow: off');
+    sw.click();
+    await wait(30);
+    expect(stub().settings.snow === 'auto' && sw.checked, 'On did not save snow: auto');
+    stub().tray({ snow: 'off' });
+    await wait(30);
+    expect(!sw.checked, 'a saved Off did not show');
+    expect($$('.switch-row small').some(s => /December to February/.test(s.textContent)), 'the snow hint is missing');
+    return 'Snow in winter: Auto by default, Off and Auto save, a stored Off shows';
+  },
+
   // help.js answers failures as { status: 'error' }: the Help box must say so, never "[object Object]", "Copied." or "back to defaults".
   async 'help-errors'() {
     await go('#/settings');
@@ -604,6 +823,139 @@ const CHECKS = {
     expect(said()[2] === "Couldn't reset the settings." && stub().settings.look === '3d', `failed reset said: "${said()[2]}"`);
     expect(document.activeElement === button('RESET SETTINGS'), 'focus was lost after answering the reset question');
     return 'failed diagnostics, copy and reset each say so; focus returns to RESET SETTINGS';
+  },
+
+  // Keyboard and screen-reader basics on every page: each control has a name, a page change puts focus on
+  // a page area named after the page's CURRENT heading (also after the page re-renders in place), the live
+  // regions (toast, errors, messages) are rendered even when empty, because a region that appears together
+  // with its text is often not announced, the away banners are also said in an always-rendered region,
+  // and every page has exactly one h1.
+  async a11y() {
+    const nameOf = el => {
+      const labelled = el.getAttribute('aria-labelledby');
+      if (labelled) return labelled.split(/\s+/).map(i => document.getElementById(i)?.textContent ?? '').join(' ').trim();
+      return (el.getAttribute('aria-label') || [...(el.labels || [])].map(l => l.textContent).join(' ') || el.getAttribute('title') || el.textContent || '').trim();
+    };
+    // the page area's accessible name, the way a screen reader computes it
+    const pageName = () => nameOf($('#page'));
+    const h1Text = () => $('#page h1')?.textContent.trim();
+    const pages = ['#/cats', '#/cat/pumpkin', '#/cat/b-tom-jerry-b', '#/add', '#/add?photos=pumpkin', '#/add?edit=pumpkin', '#/settings', '#/add?edit=nobody'];
+    let controls = 0, regions = 0;
+    for (const hash of pages) {
+      await go(hash === '#/settings' ? '#/cats' : '#/settings'); await go(hash); await wait(60);
+      expect(document.activeElement === $('#page'), `${hash}: focus is on ${document.activeElement?.tagName}, not the page area`);
+      expect($$('#page h1').length === 1, `${hash}: ${$$('#page h1').length} h1 on the page`);
+      expect(h1Text() && pageName() === h1Text(), `${hash}: page area is named "${pageName()}", heading says "${h1Text()}"`);
+      for (const el of $$('a[href], button, input, select, textarea, [role="img"], canvas:not([aria-hidden])')) {
+        if (el.closest('[hidden]') || !el.getClientRects().length) continue;
+        controls++;
+        expect(nameOf(el), `${hash}: <${el.tagName.toLowerCase()}${el.type ? ' ' + el.type : ''} class="${el.className}"> has no accessible name`);
+      }
+      for (const el of $$('[role="status"], [role="alert"], [aria-live]')) {
+        if (el.closest('[hidden]')) continue;   // the tab that isn't open; the away banners (announced below)
+        regions++;
+        expect(el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden',
+          `${hash}: live region <${el.tagName.toLowerCase()} class="${el.className}"> is not rendered while empty`);
+      }
+    }
+    // Settings: one h1 (the page has no visible title) and its status lines (updates, backup, reset, diagnostics) are rendered.
+    await go('#/settings'); await wait(40);
+    expect(h1Text() === 'SETTINGS', `settings h1: ${$$('#page h1').map(x => x.textContent)}`);
+    const settingsRegions = $$('#page [role="status"]');
+    expect(settingsRegions.length >= 4 && settingsRegions.every(r => r.getClientRects().length > 0), `settings has ${settingsRegions.length} status lines, some not rendered`);
+
+    // The name follows the heading when the page is rebuilt in place.
+    await go('#/cat/pumpkin'); await wait(40);
+    const before = h1Text();
+    reread('pumpkin', { name: 'Gourd' });
+    stub().changed(); await wait(40);
+    expect(h1Text() !== before, `the heading did not change after a rename: "${h1Text()}"`);
+    expect(pageName() === h1Text(), `after a rename the page is named "${pageName()}", heading says "${h1Text()}"`);
+    stub().cats.splice(stub().cats.findIndex(c => c.id === 'pumpkin'), 1);
+    stub().changed(); await wait(40);
+    expect(h1Text() === 'NOT HERE' && pageName() === 'NOT HERE', `cat page, cat gone: named "${pageName()}", heading "${h1Text()}"`);
+    await go('#/add?photos=b-tom-jerry-b'); await wait(40);
+    expect(pageName() === h1Text(), `edit page named "${pageName()}", heading "${h1Text()}"`);
+    stub().cats.splice(stub().cats.findIndex(c => c.id === 'b-tom-jerry-b'), 1);
+    stub().changed(); await wait(40);
+    expect(h1Text() === 'NOT HERE' && pageName() === 'NOT HERE', `add page, cat gone: named "${pageName()}", heading "${h1Text()}"`);
+
+    // The away banners come and go with `hidden`, which a screen reader may miss: their words are also put in an
+    // always-rendered polite region.
+    await go('#/cats'); await wait(40);
+    const say = $('#announce');
+    expect(say && say.getAttribute('role') === 'status' && say.getAttribute('aria-live') === 'polite' && say.getClientRects().length > 0, 'no rendered polite region for the away banners');
+    expect(say.textContent === '', `the announcer says "${say.textContent}" with no banner`);
+    stub().away({ reasons: { hide: true }, backLabel: 'back in 14 min', hideUntil: Date.now() + 14 * 60e3 });
+    await wait(40);
+    expect(say.textContent.includes('OUT OF THE WAY') && say.textContent.includes('back in 14 min'), `the hide banner was announced as "${say.textContent}"`);
+    stub().away({ backLabel: 'back in 13 min' });
+    await wait(40);
+    expect(say.textContent.includes('back in 14 min'), `a countdown tick re-announced the banner: "${say.textContent}"`);
+    stub().away({ reasons: { hide: false }, hideUntil: null, backLabel: null });
+    stub().away({ reasons: { presenting: true } });
+    await wait(40);
+    expect(say.textContent.includes('STEPPED OUT'), `stepped out was announced as "${say.textContent}"`);
+
+    await go('#/settings'); await wait(40);
+    expect(say.textContent === '', `the announcer still says "${say.textContent}" after leaving the Cats page`);
+    await go('#/cats'); await wait(40);
+
+    // The toast: a failed reload says so, in a rendered polite live region.
+    api().reloadCats = () => Promise.reject(ipcError('cats:reload', 'no answer'));
+    button('RELOAD CATS').click();
+    await wait(60);
+    const toast = $('#toast');
+    expect(toast.textContent === "Couldn't reload the cats.", `toast says "${toast.textContent}"`);
+    expect(toast.getAttribute('role') === 'status' && toast.getAttribute('aria-live') === 'polite', 'the toast is not a polite status region');
+    expect(toast.getBoundingClientRect().width > 50, 'the toast with text has no size');
+    return `${controls} controls named, ${regions} live regions rendered, a page area named from its current h1 on ${pages.length} pages and after re-renders, one h1 each, banners announced, toast announced`;
+  },
+  // The Add page offers ready-made cats: an empty name is refused before main hears of it, a typed name is
+  // passed on, the new cat lands on her own page as an ordinary user cat, and editing a cat shows no section.
+  async adopt() {
+    await go('#/add');
+    expect(innerWidth === 920 && innerHeight === 640, `window is ${innerWidth}x${innerHeight}, not 920x640`);
+    $('#tab-adopt').click();
+    for (let i = 0; i < 50 && $$('.adopt-card').length < 4; i++) await wait(50);
+    expect($$('.adopt-card').length === 4, `${$$('.adopt-card').length} ready-made cats shown`);
+    const main = $('#page');
+    expect(main.scrollHeight - main.clientHeight <= 0, `the Add page scrolls by ${main.scrollHeight - main.clientHeight} px on the ready-made tab`);
+    expect(!stub().cats.some(c => c.id === 'marmalade'), 'a ready-made cat is already among the user cats');
+    const card = $('.adopt-card[data-stock="marmalade"]');
+    const input = card.querySelector('input'), adopt = button('ADOPT', card);
+    expect(input.value === 'Marmalade', `name field reads "${input.value}"`);
+    type(input, '   ');
+    adopt.click();
+    await wait(30);
+    expect(count('adoptCat') === 0, 'adoptCat was called with an empty name');
+    expect(card.querySelector('.err').textContent !== '', 'no message for the empty name');
+    type(input, 'Pip');
+    adopt.click();
+    for (let i = 0; i < 50 && location.hash !== '#/cat/pip'; i++) await wait(20);
+    expect(count('adoptCat') === 1 && window.calls.adoptCat[0][0] === 'marmalade' && window.calls.adoptCat[0][1] === 'Pip', 'adoptCat did not get the stock id and the typed name');
+    expect(location.hash === '#/cat/pip', `went to ${location.hash}`);
+    const pip = stub().cats.find(c => c.id === 'pip');
+    expect(pip && pip.source === 'user' && pip.name === 'Pip' && pip.pixel.coat === '#d9893a', 'Pip is not a user cat with the stock design');
+    expect($('.cat-name')?.textContent === 'Pip', 'her page does not show her');
+    await go('#/add?edit=pip');
+    expect(!$('.adopt-box') && !$('#tab-adopt'), 'the tab shows while editing a cat');
+    return 'four cats, fits 920x640, empty name refused, adopted as Pip, no section when editing';
+  },
+
+  // Six cats are out (?full): adopting still works, but she starts hidden, so the card says so and offers her page.
+  async 'adopt-full'() {
+    await go('#/add');
+    $('#tab-adopt').click();
+    for (let i = 0; i < 50 && $$('.adopt-card').length < 4; i++) await wait(50);
+    const card = $('.adopt-card[data-stock="midnight"]');
+    button('ADOPT', card).click();
+    for (let i = 0; i < 50 && !card.querySelector('.adopt-said').textContent; i++) await wait(20);
+    const said = card.querySelector('.adopt-said');
+    expect(/Six cats are already out.*Hide one/.test(said.textContent), `message: "${said.textContent}"`);
+    expect(said.querySelector('a')?.getAttribute('href') === '#/cat/midnight', 'no link to her page');
+    expect(location.hash === '#/add', `left the Add page for ${location.hash}`);
+    return 'adopted with six out: the card says she starts hidden and links to her page';
   },
 };
 
@@ -688,6 +1040,19 @@ const SHOTS = {
     type($('#cat-name'), 'Domino');
     $('#cat-desc').value = 'black and white tuxedo, green eyes';
     button('MAKE').click();
+  },
+  // ?preset=<name> clicks that coat preset; ?preset=surprise presses SURPRISE ME.
+  async 'add-preset'() {
+    await go('#/add');
+    type($('#cat-name'), 'Domino');
+    const id = new URLSearchParams(location.search).get('preset');
+    if (id === 'surprise') $('.preset.surprise').click();
+    else if (id) $$('.preset').find(b => b.getAttribute('aria-label') === `${id} coat`).click();
+  },
+  async adopt() {
+    await go('#/add');
+    $('#tab-adopt').click();
+    for (let i = 0; i < 50 && $$('.adopt-card').length < 4; i++) await wait(50);
   },
   async 'add-ai'() {
     await go('#/add');

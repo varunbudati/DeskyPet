@@ -79,12 +79,38 @@ test('tray: top-level order and labels', () => {
   assert.equal(pause.type, 'checkbox');
   assert.equal(pause.checked, true);
   assert.equal(find(tpl({}), 'Pause (hide cats)').checked, false);
-  assert.deepEqual(find(tpl(), 'Play').submenu.map(i => i.label).filter(Boolean), ['Pin a perch…', 'Steer a cat']);
+  assert.deepEqual(find(tpl(), 'Play').submenu.map(i => i.label).filter(Boolean), ['Pin a perch…', 'Steer a cat', 'Take a photo of the cats']);
   assert.deepEqual(find(tpl({}, { presentingSupported: true }), 'Quiet && away').submenu.map(i => i.label), ['Hide for 15 minutes', 'Hide for 1 hour', 'Hide until tomorrow', 'Hide until I bring them back', undefined, 'Hide in presentations']);
   assert.deepEqual(find(tpl(), 'More').submenu.map(i => i.label), ['Screens', 'React to cursor', 'Start with Windows']);
   const lf = find(tpl(), 'Look && feel').submenu;
-  assert.deepEqual(lf.map(i => i.type === 'separator' ? '--' : i.label), ['Look', 'Pixel art', 'Real photos', '3D', '--', 'Size', 'Small', 'Medium', 'Large', '--', 'Activity', 'Calm', 'Normal', 'Playful']);
+  assert.deepEqual(lf.map(i => i.type === 'separator' ? '--' : i.label), ['Look', 'Pixel art', 'Real photos', '3D', '--', 'Size', 'Small', 'Medium', 'Large', '--', 'Activity', 'Calm', 'Normal', 'Playful', '--', 'Shadows']);
   assert.ok(['Look', 'Size', 'Activity'].every(h => lf.find(i => i.label === h).enabled === false));
+});
+
+test('tray: Take a photo of the cats sits in Play, is on only with a cat out and not away, and calls takePhoto', () => {
+  let n = 0;
+  const photo = (acts, s = {}) => find(tpl(s, { takePhoto: () => { n++; }, ...acts }), 'Play').submenu.find(i => i.label === 'Take a photo of the cats');
+  assert.equal(photo({}).enabled, false, 'nobody out');
+  const out = { steerables: [{ id: 'm', name: 'Molly' }] };
+  assert.equal(photo(out).enabled, true);
+  photo(out).click();
+  assert.equal(n, 1);
+  assert.equal(photo(out, { paused: true }).enabled, false, 'paused');
+  assert.equal(photo({ ...out, away: snap({ reasons: { hide: true } }) }).enabled, false, 'hidden');
+  assert.equal(labels(tpl({}, out, [{ id: 'm', name: 'Molly' }])).length, 10, 'top-level count unchanged');
+});
+
+test('tray: Shadows is a checkbox in Look && feel after Activity; it saves { shadows } and is on by default', () => {
+  const sent = [];
+  const t = menuTemplate({ cats: {} }, [], 1, p => sent.push(p), actions, [], 6);
+  const lf = find(t, 'Look && feel').submenu;
+  const sh = lf.find(i => i.label === 'Shadows');
+  assert.equal(sh.type, 'checkbox');
+  assert.equal(sh.checked, true);
+  assert.ok(lf.indexOf(sh) > lf.findIndex(i => i.label === 'Playful'));
+  sh.click({ checked: false });
+  assert.deepEqual(sent, [{ shadows: false }]);
+  assert.equal(find(menuTemplate({ cats: {}, shadows: false }, [], 1, () => {}, actions, [], 6), 'Look && feel').submenu.find(i => i.label === 'Shadows').checked, false);
 });
 
 test('tray: ampersand in a cat name and in group labels doubled', () => {
@@ -198,10 +224,10 @@ test('tray: Hide choices call hideFor; Hide in presentations only when presentin
 });
 
 test('tray: nothing from later releases appears', () => {
-  const t = tpl({}, { toggleLaser() {}, giveTreat() {}, startFocus() {}, toggleBed() {}, takePhoto() {}, dnd: true }, mk(2));
+  const t = tpl({}, { toggleLaser() {}, giveTreat() {}, startFocus() {}, toggleBed() {}, dnd: true }, mk(2));
   const all = [];
   (function walk(items) { for (const i of items) { all.push(i.label || ''); if (i.submenu) walk(i.submenu); } })(t);
-  assert.ok(!all.some(l => /Laser|Focus|\bBed\b|Take a photo|Treat|Do Not Disturb|Busy/i.test(l)), all.join('|'));
+  assert.ok(!all.some(l => /Laser|Focus|\bBed\b|Treat|Do Not Disturb|Busy/i.test(l)), all.join('|'));
 });
 
 test('tray: every old action is still reachable and enabled as before', () => {

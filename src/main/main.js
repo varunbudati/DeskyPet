@@ -18,6 +18,8 @@ const updater = require('./updater');
 const { ensureKit, appFile, overlayCat, listCat } = require('./cats');
 const { createWiring, IDLE_PAUSED_MS, IDLE_HIDDEN_MS } = require('./wiring');
 const { registerHelp } = require('./help');
+const { registerBooth } = require('./booth');
+const { appOnly } = require('./guard');
 const { createLog, tee } = require('./applog');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -44,6 +46,8 @@ let kitErrors = [];
 const overlays = new Map();   // display id -> { win, display, ready, covered, cursorKey }
 let lastWorld = '';
 let activityKey = '';
+let lastFrame = null;          // the brain's latest frame (a reference, for the photo booth); null while nothing is drawn
+let booth = null;              // the photo booth's handlers (the tray asks it to open the page)
 let composited = true;         // false on X11 while no compositing manager runs
 let compositorNoted = false;
 let noCompositorSince = 0;
@@ -191,19 +195,25 @@ function updateVisibility(o) {
 // the loops registry (wiring.js), so it stops while the screen is locked or the PC sleeps.
 function brainStep() {
   if (wiring.idle()) {   // paused, presenting, or hidden with every cat gone: nothing to draw
+    lastFrame = null;   // no stale picture for the booth
     wiring.syncIdle(false);
     return wiring.away.snapshot().paused ? IDLE_PAUSED_MS : IDLE_HIDDEN_MS;
   }
   const frame = brain.tick();
+  lastFrame = frame;
   const a = brain.activities, key = `${a.placing}|${a.pinned}|${a.quiet}|${brain.steering}|${[...brain.cats.keys()].join(',')}`;   // what the tray shows
   if (key !== activityKey) { activityKey = key; rebuildTray(); }
   // Only screens with something on them get frames, plus one last frame
   // for a screen something just left (so it clears). While a perch is
   // being placed every screen needs frames: they all catch the click.
+  // A frame that carries the snow surfaces (or their end: null) goes to every visible screen, with or without a cat on it:
+  // it is sent on each change and every few seconds, so a screen that was covered or just created catches up, and the
+  // overlay's own revision check makes a repeat free.
+  const snowNews = frame.snow !== undefined;
   for (const o of overlays.values()) {
     if (!o.ready || !live(o.win) || !o.win.isVisible()) { o.hadContent = true; continue; }
     const touches = frameTouches(frame, o.display.bounds);
-    if (touches || o.hadContent || frame.placing) o.win.webContents.send('frame', frame);
+    if (touches || o.hadContent || frame.placing || snowNews) o.win.webContents.send('frame', frame);
     o.hadContent = touches || !!frame.placing;
   }
   wiring.syncIdle(false);   // the last cat just left: the windows go
@@ -341,7 +351,7 @@ function broadcast() {
 function rebuildTray() {
   if (!tray) return;
   const template = menuTemplate(settings, screen.getAllDisplays(), screen.getPrimaryDisplay().id, change, {
-    openApp: () => openApp(), quit: () => app.quit(), ...brain.activities, tossToy: () => brain.tossToy(), loginLabel: LOGIN_LABEL,
+    openApp: () => openApp(), takePhoto: () => { openApp(); if (booth) booth.openQueue.request('#/photo', live(appWin) ? appWin : null); }, quit: () => app.quit(), ...brain.activities, tossToy: () => brain.tossToy(), loginLabel: LOGIN_LABEL,
     beginPin: () => brain.beginPin(),
     removePin: () => brain.removePin(), toggleQuiet: () => brain.toggleQuiet(),
     steerSupported: !(tracker.kind === 'none' && !tracker.cursorKnown),
@@ -405,6 +415,9 @@ function sendStatus() {
 }
 
 function start() {
+  // Help, backup, the away:* channels and every channel below answer the app window only.
+  const fromApp = e => live(appWin) && e.sender === appWin.webContents;
+  const appIpc = appOnly(ipcMain, fromApp);
   ipcMain.on('pet:ready', e => {
     const o = overlayOf(e.sender);
     if (!o) return;
@@ -423,9 +436,9 @@ function start() {
     const num = v => (Number.isFinite(v) ? v : undefined);
     brain.input({ type: ev.type, id: typeof ev.id === 'string' ? ev.id : undefined, x: num(ev.x), y: num(ev.y) });
   }));
-  ipcMain.handle('settings:get', () => settings);
-  ipcMain.handle('settings:set', async (_e, patch) => { await change(patch || {}); return settings; });
-  ipcMain.handle('settings:displays', () => {
+  appIpc.handle('settings:get', () => settings);
+  appIpc.handle('settings:set', async (_e, patch) => { await change(patch || {}); return settings; });
+  appIpc.handle('settings:displays', () => {
     const pid = screen.getPrimaryDisplay().id;
     return screen.getAllDisplays().map(d => ({ id: d.id, label: displayLabel(d, pid) }));
   });
@@ -433,8 +446,8 @@ function start() {
   // Updates: one GET to GitHub, only when the user clicks the button; the
   // download only when they click Download and install. Main never opens any
   // other URL for this.
-  ipcMain.handle('app:version', () => app.getVersion());
-  ipcMain.handle('updates:check', async () => {
+  appIpc.handle('app:version', () => app.getVersion());
+  appIpc.handle('updates:check', async () => {
     const feed = updates.updateFeed(process.env.DP_UPDATE_FEED);
     let why = 'no answer';
     const fetch = async (url, opts) => {
@@ -450,7 +463,7 @@ function start() {
     if (!installing) pendingUpdate = result.asset || null;   // an install under way keeps its file
     return { status: result.status, current: result.current, latest: result.latest, canInstall: !!pendingUpdate, how: updater.howFor(UPDATE_KIND) };
   });
-  ipcMain.handle('updates:install', async e => {
+  appIpc.handle('updates:install', async e => {
     if (!live(appWin) || e.sender !== appWin.webContents) return { status: 'error', reason: 'install' };   // the app window only
     if (installing) return { status: 'error', reason: 'busy' };
     const asset = pendingUpdate;
@@ -486,22 +499,22 @@ function start() {
       if (!restarting) installing = false;
     }
   });
-  ipcMain.handle('updates:openPage', async () => { await shell.openExternal(updates.DOWNLOAD_PAGE); });
+  appIpc.handle('updates:openPage', async () => { await shell.openExternal(updates.DOWNLOAD_PAGE); });
 
-  ipcMain.handle('cats:list', () => ({ cats: catList.cats.map(listCat), problems: catList.problems }));
-  ipcMain.handle('cats:reload', () => reloadCats());
-  ipcMain.handle('cats:saveUser', async (_e, def) => {
+  appIpc.handle('cats:list', () => ({ cats: catList.cats.map(listCat), problems: catList.problems }));
+  appIpc.handle('cats:reload', () => reloadCats());
+  appIpc.handle('cats:saveUser', async (_e, def) => {
     const { id } = catstore.saveUserCat(userRoot, def || {}, catList.cats.map(c => c.id));
     await reloadCats();
     return { id };
   });
-  ipcMain.handle('cats:updateUser', (_e, id, patch) => { catstore.updateUserCat(userRoot, id, patch); return reloadCats(); });
-  ipcMain.handle('cats:removeUser', async (_e, id) => {
+  appIpc.handle('cats:updateUser', (_e, id, patch) => { catstore.updateUserCat(userRoot, id, patch); return reloadCats(); });
+  appIpc.handle('cats:removeUser', async (_e, id) => {
     catstore.removeUserCat(userRoot, id);
     if (settings.cats && id in settings.cats) { const { [id]: _drop, ...rest } = settings.cats; settings = { ...settings, cats: rest }; await change({}); }
     return reloadCats();
   });
-  ipcMain.handle('cats:openFolder', async (_e, id) => {
+  appIpc.handle('cats:openFolder', async (_e, id) => {
     const cat = catList.cats.find(c => c.id === id);
     if (!cat) throw new Error(`no such cat: ${id}`);
     const err = await shell.openPath(cat.dir);
@@ -509,7 +522,7 @@ function start() {
   });
   // With `id` (a loaded user cat) the prompt adds photos to that cat's folder;
   // without, it names a new folder for the cat.
-  ipcMain.handle('cats:prompt', (_e, { name, photosDir, id } = {}) => {
+  appIpc.handle('cats:prompt', (_e, { name, photosDir, id } = {}) => {
     if (typeof name !== 'string' || typeof photosDir !== 'string' || !name.trim() || !photosDir.trim()) throw new Error('a name and a photo folder are needed');
     if (id != null && typeof id !== 'string') throw new Error('bad cat id');
     const catDir = catstore.promptCatDir(userRoot, { name, id }, catList.cats);
@@ -518,13 +531,12 @@ function start() {
     if (kitErrors.length) out.warning = `Some kit files could not be copied (${kitErrors.join('; ')}), so your assistant may see old or missing files in ${dir}.`;
     return out;
   });
-  ipcMain.handle('cats:pickFolder', async () => {
+  appIpc.handle('cats:pickFolder', async () => {
     const r = await dialog.showOpenDialog({ properties: ['openDirectory'] });
     return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
   });
 
   // Help, backup and the away:* channels. Every one of them answers the app window only.
-  const fromApp = e => live(appWin) && e.sender === appWin.webContents;
   const osPrefersReducedMotion = () => { try { return !!systemPreferences.getAnimationSettings().prefersReducedMotion; } catch { return false; } };
   const facts = () => ({
     version: app.getVersion(), platform: process.platform, osVersion: typeof os.version === 'function' ? os.version() : os.release(), arch: process.arch,
@@ -599,6 +611,17 @@ function start() {
       ipcMain, fromApp, dialog, clipboard, fsApi: fs, parentWindow: () => (live(appWin) ? appWin : undefined),
       getSettings: () => settings, replaceSettings, reloadCats, getCatIds: () => catList.cats.map(c => c.id), facts,
       userRoot, userData: app.getPath('userData'), appVersion: app.getVersion(), appLog, away: wiring.away, loginLabel: LOGIN_LABEL,
+    });
+    // More cats: the ready-made cats the Add page adopts. The module is ESM, so it is imported here like catstore.
+    const stockcats = await import(pathToFileURL(path.join(ROOT, 'src', 'main', 'stockcats.mjs')).href);
+    stockcats.registerStock({
+      ipcMain, fromApp, stockRoot: path.join(ROOT, 'assets', 'stock-cats'), userRoot,
+      getCatIds: () => catList.cats.map(c => c.id), reloadCats,
+    });
+    // The photo booth: the cats' own picture. Every channel (and app:getOpen) answers the app window only.
+    booth = registerBooth({
+      ipcMain, fromApp, dialog, clipboard, nativeImage, app, fsApi: fs, parentWindow: () => (live(appWin) ? appWin : undefined),
+      getFrame: () => lastFrame, getState: () => ({ cats: catsPayload().cats, pairs: catList.pairs, settings }),
     });
     wiring.registerHotkey();   // Ctrl+Alt+H; the tray names it only when it registered
     await hideNewCatsPastMax([]);   // none known yet: the first six shown stay out, the ones the brain picks

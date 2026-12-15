@@ -65,6 +65,8 @@ function menuTemplate(settings, displays, primaryId, change, actions, cats = [],
     { label: actions.placing ? 'Cancel perch placement' : 'Pin a perch…', enabled: !away, click: actions.beginPin },
     ...(actions.pinned ? [{ label: 'Remove perch', click: actions.removePin }] : []),
     steerItem,
+    // The picture needs cats on the desktop: off while they are away or none is out.
+    { label: 'Take a photo of the cats', enabled: !away && steerables.length > 0, click: actions.takePhoto },
   ];
 
   const hide = (label, choice) => ({ label, enabled: !paused, click: () => actions.hideFor?.(choice) });
@@ -82,6 +84,8 @@ function menuTemplate(settings, displays, primaryId, change, actions, cats = [],
     heading('Size'), radio('Small', 'size', 'S'), radio('Medium', 'size', 'M'), radio('Large', 'size', 'L'),
     { type: 'separator' },
     heading('Activity'), radio('Calm', 'activity', 'calm'), radio('Normal', 'activity', 'normal'), radio('Playful', 'activity', 'playful'),
+    { type: 'separator' },
+    { label: 'Shadows', type: 'checkbox', checked: settings.shadows !== false, click: item => change({ shadows: item.checked }) },
   ];
 
   const more = [

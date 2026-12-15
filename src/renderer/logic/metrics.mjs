@@ -1,6 +1,6 @@
 // Sprite sizes and anchor points, shared by the looks (which draw) and the
 // brain (which needs heights and anchors without a DOM).
-import { SIZE } from './settings.mjs';
+import { SIZE, catScale } from './settings.mjs';
 
 // Pixel look: where (in logical px of the 64x48 frame) the cat's position
 // sits in each pose: feet centre, the wall contact when climbing, the scruff when held.
@@ -32,13 +32,15 @@ export function resolvePose(photos, state, pick = 0) {
 
 // { height, anchorY } in DIPs for a cat in a pose, in the given look and size.
 // A cat without photos is drawn from its pixel design in every look.
-export function metrics(look, cat, pose, size, pick = 0) {
+// `factor` is the cat's own size on top of the global one (1 when unset).
+export function metrics(look, cat, pose, size, pick = 0, factor = 1) {
   const s = SIZE[size] || SIZE.M;
   if (look === 'photo' && cat?.photos) {
-    const h = resolvePose(cat.photos, pose, pick).h * s.photo;
+    const h = resolvePose(cat.photos, pose, pick).h * s.photo * factor;
     return { height: h, anchorY: pose === 'held' ? h * 0.12 : h };
   }
-  return { height: PIXEL_HEIGHT * s.scale, anchorY: pixelAnchor(pose)[1] * s.scale };
+  const sc = catScale(size, factor);
+  return { height: PIXEL_HEIGHT * sc, anchorY: pixelAnchor(pose)[1] * sc };
 }
 
 // The URL of one of a cat's pictures: `file` resolved against her folder,

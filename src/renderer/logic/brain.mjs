@@ -4,10 +4,11 @@
 import { computeWorld, surfaceUnder, clampToFloor, floorById, floorAt } from './surfaces.mjs';
 import { chooseAction, wantsCuddle, spanOf, ledgesAbove, ledgeAboveAt, surfaceBelowAt, climbOption, planRoam, floorBeside, HOP_DX, HOP_DY } from './behavior.mjs';
 import { attachTo, followAttachment, walkStep } from './attach.mjs';
-import { normalizeSettings, isShown, SIZE } from './settings.mjs';
+import { normalizeSettings, isShown, catSize, catScale } from './settings.mjs';
 import { MAX_SHOWN, DEFAULT_TRAITS } from './catdef.mjs';
 import { metrics, resolvePose, poseList } from './metrics.mjs';
 import { findPairs } from './pairing.mjs';
+import { winterActive, surfacesEqual } from './snow.mjs';
 import { cushionPosition, cushionSpot, rollMouse, TOY } from './props.mjs';
 
 const GRAVITY = 2400;          // px/s²
@@ -28,7 +29,7 @@ const EXIT_GAP = 0.7;          // s between one cat leaving (or returning) and t
 
 // `now` is the brain's own clock (main freezes it while the PC is locked or asleep); `wall` is the clock for
 // things that must end on time anyway (Settle down), by default the same as `now`.
-export function createBrain({ now = () => performance.now() / 1000, wall = now, random = Math.random, pickRandom = Math.random, cats: defs = [] } = {}) {
+export function createBrain({ now = () => performance.now() / 1000, wall = now, random = Math.random, pickRandom = Math.random, cats: defs = [], today = () => new Date() } = {}) {
   let catDefs = defs;
   let settings = normalizeSettings(undefined);
   let gov = { restMs: 250, movingMs: 50, cap3d: 60 };   // the energy governor's limits (main sets them; never saved)
@@ -51,10 +52,22 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
   const pairPool = [];           // this tick's pairs, reused
 
   const rand = (a, b) => a + random() * (b - a);
-  const size = () => SIZE[settings.size];
-  const halfWidth = () => 18 * size().scale;
+  // Is it snow season? Asked of the calendar (`today`, injectable) once a minute, not every tick.
+  // The snow surfaces go into a frame only when they change (a revision number), and again every SNOW_RESEND seconds
+  // so an overlay that opened late catches up; the frame is structured-cloned to every overlay, so this is worth it.
+  let snowSent, snowRev = 0, snowSentAt = -1e9;   // snowSent: what the last revision said (undefined: nothing sent yet; null: no snow)
+  const SNOW_RESEND = 5;
+  let winterAt = -1e9, winter = false;
+  const snowSeason = t => {
+    if (settings.snow === 'off') return false;
+    if (t - winterAt > 60) { winterAt = t; winter = winterActive(today(), settings.snow); }
+    return winter;
+  };
+  const sizeOf = c => catSize(settings, c?.id);   // the cat's own size factor on top of the global one
+  // c: a cat or her definition (both carry the id); none = the usual size (props such as the cushion do not scale per cat).
+  const halfWidth = c => 18 * catScale(settings.size, sizeOf(c));
   const cushionHalf = () => halfWidth() * 2;
-  const metricsOf = (c, pose) => metrics(settings.look, c.def, pose, settings.size, c.pick);
+  const metricsOf = (c, pose) => metrics(settings.look, c.def, pose, settings.size, c.pick, sizeOf(c));
   // Sniffing shows the stand photos (and so their heights).
   const poseOf = state => state === 'sniff' ? 'stand' : state;
   // Which of a state's photos she shows this time: random, but never the one she showed
@@ -97,11 +110,11 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
   /* ---------- cats ---------- */
 
   // Start x for spawn slot i of n: evenly spread across the first open floor.
-  function spawnX(i, n) {
+  function spawnX(i, n, def) {
     const open = world.floors.filter(f => !world.blocked.has(f.id));
     const f = open[0] || world.floors[0];
     const x = f.x0 + (f.x1 - f.x0) * (i + 1) / (n + 1) + rand(-80, 80);
-    return { floor: f, x: clampToFloor(f, x, halfWidth()) };
+    return { floor: f, x: clampToFloor(f, x, halfWidth(def)) };
   }
 
   // The cats that should be out: shown ones in definition order, at most MAX_SHOWN.
@@ -119,7 +132,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     wanted.forEach((def, i) => {
       const live = cats.get(def.id);
       if (live) { live.def = def; return; }
-      const { floor, x } = spawnX(i, wanted.length);
+      const { floor, x } = spawnX(i, wanted.length, def);
       cats.set(def.id, {
         id: def.id, def, x, y: floor.y, surface: { type: 'floor', id: floor.id }, facing: random() < 0.5 ? 1 : -1,
         state: 'stand', t0: now(), dur: 0.5, data: {}, seed: rand(0, 10), nextZ: 0, gone: awayWanted,   // created while away is wanted (a presentation at launch): never seen
@@ -140,7 +153,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     return best;
   }
   const view = c => ({
-    id: c.id, traits: traitsOf(c), x: c.x, y: c.y, halfWidth: halfWidth(),
+    id: c.id, traits: traitsOf(c), x: c.x, y: c.y, halfWidth: halfWidth(c),
     surface: c.surface.type === 'ledge' ? { type: 'ledge', id: c.surface.id, y: c.y }
       : { type: 'floor', id: c.surface.id, y: (floorById(world, c.surface.id) || {}).y ?? c.y },
   });
@@ -154,7 +167,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
   function land(c, x, y, surface) {
     if (surface.type === 'floor') {
       const f = floorById(world, surface.id) || floorAt(world, x, y);
-      c.x = clampToFloor(f, x, halfWidth()); c.y = f.y;
+      c.x = clampToFloor(f, x, halfWidth(c)); c.y = f.y;
       c.surface = { type: 'floor', id: f.id };
     } else {
       c.x = x; c.y = y;
@@ -173,13 +186,13 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     const o = otherCat(c);
     if (!o || o.state === 'held' || o.surface.type === 'air') return tx;
     const os = view(o).surface;
-    const gap = halfWidth() * 1.2;
+    const gap = Math.max(halfWidth(c), halfWidth(o)) * 1.2;   // the photo look sizes the combined cuddle picture by the larger of the two (overlay.mjs): one rule
     if (os.type !== surface.type || os.id !== surface.id || Math.abs(tx - o.x) >= gap) return tx;
     return tx + (tx < o.x ? -gap : gap);
   }
 
   function walkTo(c, tx, next = null) {
-    const span = spanOf(view(c), world), hw = halfWidth();
+    const span = spanOf(view(c), world), hw = halfWidth(c);
     tx = Math.min(Math.max(tx, span.x0 + hw), span.x1 - hw);
     if (Math.abs(tx - c.x) < 2) return arrive(c, next);
     c.facing = tx > c.x ? 1 : -1;
@@ -223,7 +236,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
 
   function startCuddle(c, partnerId) {
     const o = cats.get(partnerId);
-    const near = o && !o.gone && !o.exit && !o.enter && o.id !== steered && CALM.has(o.state) && Math.abs(o.x - c.x) < halfWidth() * 3 && Math.abs(o.y - c.y) < 4;
+    const near = o && !o.gone && !o.exit && !o.enter && o.id !== steered && CALM.has(o.state) && Math.abs(o.x - c.x) < Math.max(halfWidth(c), halfWidth(o)) * 3 && Math.abs(o.y - c.y) < 4;
     if (!near) return decide(c);
     const dur = rand(10, 20);
     c.facing = o.x > c.x ? 1 : -1;
@@ -238,7 +251,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       const spot = cushionPosition(world, pin, cushionHalf());
       if (spot) {
         const side = shownOrder.indexOf(c.id) % 2 === 0 ? 1 : -1;   // cats alternate sides of the cushion, by place in the live order
-        const tx = spot.x + side * halfWidth() * 0.65;
+        const tx = spot.x + side * halfWidth(c) * 0.65;
         if (c.surface.type !== 'ledge' || c.surface.id !== pin.id || Math.abs(c.x - tx) > 3)
           return jumpTo(c, tx, spot.y, spot.surface, 'hop');
         c.facing = -side;
@@ -246,9 +259,9 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
         return set(c, 'sleep', quietUntil ? Infinity : rand(9, 16), { onCushion: true });
       }
       if (quietUntil) {
-        const ledge = world.ledges.find(l => l.display === displayOf(c) && l.x1-l.x0 >= 2 * halfWidth());
+        const ledge = world.ledges.find(l => l.display === displayOf(c) && l.x1-l.x0 >= 2 * halfWidth(c));
         if (c.surface.type === 'floor' && ledge) {
-          const x = clampToFloor(ledge, c.x, halfWidth());
+          const x = clampToFloor(ledge, c.x, halfWidth(c));
           return jumpTo(c, x, ledge.y, { type: 'ledge', id: ledge.id, y: ledge.y }, 'hop');
         }
         return set(c, 'sleep', Infinity);
@@ -257,7 +270,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     const o = otherCat(c);
     if (o && o.id !== steered && CALM.has(o.state) && random() < 0.3 && wantsCuddle(view(c), view(o), random)) {
       const side = c.x < o.x ? -1 : 1;
-      return walkTo(c, o.x + side * halfWidth() * 1.6, { then: 'cuddle', partner: o.id });
+      return walkTo(c, o.x + side * Math.max(halfWidth(c), halfWidth(o)) * 1.6, { then: 'cuddle', partner: o.id });
     }
     const a = chooseAction(view(c), world, random, reduced ? 'reduced' : settings.activity);
     if (a.type === 'inspectEdge') return walkTo(c, a.tx, { then: 'sniff', facing: a.facing });
@@ -290,7 +303,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
 
   // Walk without arriving: at the target she just stands (arrive() would decide again, and steering decides every tick).
   function steerWalk(c, tx, run = false) {
-    const span = spanOf(view(c), world), hw = halfWidth();
+    const span = spanOf(view(c), world), hw = halfWidth(c);
     tx = Math.min(Math.max(tx, span.x0 + hw), span.x1 - hw);
     if (Math.abs(tx - c.x) < 2) { if (c.state === 'walk') set(c, 'stand', 0); return; }
     const w = c.surface.type === 'ledge' ? world.wins.get(c.surface.id) : null;
@@ -302,7 +315,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
 
   // Up: climb when beside a window side, else jump onto the ledge over x (or the given one), else a hop in place.
   function steerUp(c, x, only = null) {
-    const v = view(c), hw = halfWidth();
+    const v = view(c), hw = halfWidth(c);
     for (const l of ledgesAbove(v, world)) {
       if (only && l.id !== only.id) continue;
       const o = climbOption(v, world, l);
@@ -317,7 +330,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
 
   function steerPress(c, key) {
     if (!steerFree(c)) return;
-    const hw = halfWidth();
+    const hw = halfWidth(c);
     if (key === 'up') steerUp(c, c.x);
     else if (key === 'down') {
       const d = surfaceBelowAt(view(c), world, c.x);
@@ -338,7 +351,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       const b = s.buf; s.buf = null;
       if (t - b.t <= STEER_BUFFER) { steerPress(c, b.key); if (!steerFree(c)) return; }
     }
-    const v = view(c), hw = halfWidth();
+    const v = view(c), hw = halfWidth(c);
     if (s.mode === 'key') {
       const dir = (s.down.has('right') ? 1 : 0) - (s.down.has('left') ? 1 : 0);
       if (dir) {
@@ -398,7 +411,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     // The cat hung from her scruff at the cursor; she falls from where her feet are.
     // The fall photo is chosen first: her feet sit at its anchor, which depends on which one it is.
     const pick = choosePick(c, 'fall');
-    c.y += metrics(settings.look, c.def, 'fall', settings.size, pick).anchorY - metricsOf(c, 'held').anchorY;
+    c.y += metrics(settings.look, c.def, 'fall', settings.size, pick, sizeOf(c)).anchorY - metricsOf(c, 'held').anchorY;
     startFall(c, 0, pick);
   }
 
@@ -433,7 +446,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
   function beginExit(c) {
     const f = awayFloor(c);
     if (!f || world.blocked.has(f.id)) { c.gone = true; return; }
-    c.surface = { type: 'floor', id: f.id }; c.y = f.y; c.x = clampToFloor(f, c.x, halfWidth());
+    c.surface = { type: 'floor', id: f.id }; c.y = f.y; c.x = clampToFloor(f, c.x, halfWidth(c));
     set(c, 'stand', 0, {}, 0);
     c.exit = { t: now() + 0.15 + slot() * EXIT_GAP, dir: exitDir(c, f), floor: f.id, go: false };
   }
@@ -445,9 +458,9 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       if (t < x.t) return;
       x.go = true; c.facing = x.dir; set(c, 'walk', 0, {});
     }
-    c.x += x.dir * WALK_SPEED * size().scale * SCAMPER * dt; c.y = f.y;
+    c.x += x.dir * WALK_SPEED * catScale(settings.size, sizeOf(c)) * SCAMPER * dt; c.y = f.y;
     const e = screenEdges(f);
-    if (x.dir < 0 ? c.x < e.x0 - halfWidth() * 1.6 : c.x > e.x1 + halfWidth() * 1.6) {
+    if (x.dir < 0 ? c.x < e.x0 - halfWidth(c) * 1.6 : c.x > e.x1 + halfWidth(c) * 1.6) {
       c.gone = true; c.exitDir = x.dir; c.exitFloor = x.floor; delete c.exit; set(c, 'stand', 0, {}, 0);
     }
   }
@@ -458,8 +471,8 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     if (!f || world.blocked.has(f.id)) f = world.floors.find(g => !world.blocked.has(g.id)) || world.floors[0];
     const side = c.exitDir ?? (random() < 0.5 ? -1 : 1);
     let n = 0; for (const o of cats.values()) if (o.enter) n++;
-    const room = (f.x1 - f.x0) * 0.5 - halfWidth() * 2;
-    const tx = clampToFloor(f, side < 0 ? f.x0 + halfWidth() * 3 + rand(0, room * 0.4) : f.x1 - halfWidth() * 3 - rand(0, room * 0.4), halfWidth());
+    const room = (f.x1 - f.x0) * 0.5 - halfWidth(c) * 2;
+    const tx = clampToFloor(f, side < 0 ? f.x0 + halfWidth(c) * 3 + rand(0, room * 0.4) : f.x1 - halfWidth(c) * 3 - rand(0, room * 0.4), halfWidth(c));
     c.gone = true; delete c.exit;
     c.enter = { t: now() + 0.2 + n * EXIT_GAP, side, floor: f.id, tx };
   }
@@ -471,10 +484,10 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       if (t < e.t) return;
       c.gone = false; c.surface = { type: 'floor', id: f.id }; c.y = f.y; c.facing = -e.side;
       const edge = screenEdges(f);
-      c.x = e.side < 0 ? edge.x0 - halfWidth() * 1.6 : edge.x1 + halfWidth() * 1.6;
+      c.x = e.side < 0 ? edge.x0 - halfWidth(c) * 1.6 : edge.x1 + halfWidth(c) * 1.6;
       set(c, 'walk', 0, {});
     }
-    const step = WALK_SPEED * size().scale * STROLL * dt, dir = Math.sign(e.tx - c.x) || 1;
+    const step = WALK_SPEED * catScale(settings.size, sizeOf(c)) * STROLL * dt, dir = Math.sign(e.tx - c.x) || 1;
     c.facing = dir; c.x += dir * Math.min(step, Math.abs(e.tx - c.x)); c.y = f.y;
     if (Math.abs(e.tx - c.x) < 0.5) { delete c.enter; set(c, 'stand', 0.7); }
   }
@@ -490,7 +503,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       if (c.surface.type === 'ledge') {   // up on a window: hop down to her screen's floor first (the exit is along the floor)
         const f = floorById(world, displayOf(c)) || world.floors.find(g => !world.blocked.has(g.id)) || world.floors[0];
         if (!f) { c.gone = true; return true; }
-        jumpTo(c, clampToFloor(f, c.x, halfWidth()), f.y, { type: 'floor', id: f.id }, 'hop');
+        jumpTo(c, clampToFloor(f, c.x, halfWidth(c)), f.y, { type: 'floor', id: f.id }, 'hop');
         return true;
       }
       beginExit(c);
@@ -501,7 +514,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
         const x = c.exit, f = floorById(world, x.floor);
         delete c.exit;
         if (!f) { set(c, 'stand', 0.3, {}, 0); return true; }
-        c.enter = { t: 0, side: x.dir, floor: f.id, tx: clampToFloor(f, c.x - x.dir * halfWidth() * 3, halfWidth()) };
+        c.enter = { t: 0, side: x.dir, floor: f.id, tx: clampToFloor(f, c.x - x.dir * halfWidth(c) * 3, halfWidth(c)) };
         return true;
       }
       delete c.exit; set(c, 'stand', 0.3, {}, 0); return true;   // changed her mind before setting off
@@ -515,7 +528,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     if (awayUpdate(c, t, dt)) return;
     switch (c.state) {
       case 'walk': {
-        const r = walkStep({ ...c, halfWidth: halfWidth() }, world, c.data.target, WALK_SPEED * size().scale * dt * (c.data.run ? 2 : 1));
+        const r = walkStep({ ...c, halfWidth: halfWidth(c) }, world, c.data.target, WALK_SPEED * catScale(settings.size, sizeOf(c)) * dt * (c.data.run ? 2 : 1));
         if (r.fall) { startFall(c); break; }
         if (Math.abs(r.x - c.x) > 0.01) c.facing = r.x > c.x ? 1 : -1;
         c.x = r.x; c.y = r.y;
@@ -564,7 +577,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       default: {
         // Resting cats are re-checked every tick: a window can stop moving
         // with nothing left under her, or her screen can go away.
-        const r = followAttachment({ ...c, halfWidth: halfWidth() }, world);
+        const r = followAttachment({ ...c, halfWidth: halfWidth(c) }, world);
         if (r.fall) { startFall(c); break; }
         c.x = r.x; c.y = r.y;
         if (el >= c.dur) {
@@ -580,7 +593,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
   function followAll() {
     for (const c of cats.values()) {
       if (AIRBORNE.has(c.state) || c.gone || c.exit || c.enter) continue;
-      const r = followAttachment({ ...c, halfWidth: halfWidth() }, world);
+      const r = followAttachment({ ...c, halfWidth: halfWidth(c) }, world);
       if (r.fall) startFall(c);
       else { c.x = r.x; c.y = r.y; }
     }
@@ -625,14 +638,14 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     candidates.sort((a,b) => Math.hypot(a.x-toy.x,a.y-toy.y) - Math.hypot(b.x-toy.x,b.y-toy.y));
     const c = candidates[0];
     if (!c) return;
-    const tx = clampToFloor(floor, toy.x, halfWidth());
+    const tx = clampToFloor(floor, toy.x, halfWidth(c));
     if (c.surface.type !== 'floor') {
       jumpTo(c, tx, floor.y, { type: 'floor', id: floor.id }, 'hop');
-    } else if (Math.abs(c.x-tx) > halfWidth()) {
+    } else if (Math.abs(c.x-tx) > halfWidth(c)) {
       walkTo(c, tx, { then: 'toy' });
-    } else if (toy.y >= floor.y - halfWidth()) {
+    } else if (toy.y >= floor.y - halfWidth(c)) {
       const other = otherCat(c);
-      c.facing = other && Math.abs(other.x-c.x)>halfWidth() ? Math.sign(other.x-c.x) : c.facing;
+      c.facing = other && Math.abs(other.x-c.x)>halfWidth(c) ? Math.sign(other.x-c.x) : c.facing;
       set(c, 'bat', 0.45);
       batted.add(c.id);
       toy.vx = c.facing * 820;
@@ -755,10 +768,10 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
         const dx = x - c.x, height = metricsOf(c, poseOf(c.state)).height;
         if (Math.abs(dx) > 220 || y < c.y - height - 40 || y > c.y + 8) continue;
         const span = spanOf(view(c), world);
-        if (x < span.x0 || x > span.x1 || span.x1 - span.x0 < 2 * halfWidth()) continue;
+        if (x < span.x0 || x > span.x1 || span.x1 - span.x0 < 2 * halfWidth(c)) continue;
         c.nextCursorPlay = t + 8;
         c.facing = dx >= 0 ? 1 : -1;
-        const gap = halfWidth() * 1.8;
+        const gap = halfWidth(c) * 1.8;
         if (Math.abs(dx) > gap + 8) walkTo(c, x - c.facing * gap, { then: 'watch' });
       }
     },
@@ -838,14 +851,35 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       }
       for (let i = floaties.length - 1; i >= 0; i--) if ((t - floaties[i].t0) / FLOAT_LIFE >= 1) floaties.splice(i, 1);
 
+      // The y of the surface a cat's shadow falls on (null: no shadow). Standing cats: her own feet. A jump: the
+      // ground slides from where she left to where she lands, so her height above it is the arc. A fall: the
+      // surface under her. Held, climbing and returning cats: none (a cat waiting to leave or walking out keeps hers until she is gone) (a gone cat is not in the frame at all).
+      const groundOf = c => {
+        if (c.state === 'held' || c.state === 'climb' || c.enter || !world) return null;
+        if (c.state === 'fall') return surfaceUnder(world, c.x, c.y)?.y ?? null;
+        if (c.state === 'jump') {
+          const d = c.data, u = c.dur > 0 ? Math.max(0, Math.min(1, (t - c.t0) / c.dur)) : 1;   // dur 0 would be NaN
+          let ty = d.ty;
+          if (d.surface.type === 'ledge') { const w = world.wins.get(d.surface.id); if (w) ty = w.top; }
+          const gy = d.y0 + (ty - d.y0) * u;
+          return Number.isFinite(gy) ? gy : null;
+        }
+        return c.y;
+      };
       const frameCats = [...cats.values()].filter(c => !c.gone).map(c => {
         const tt = t + c.seed;
         const face = ['pet','bellyroll'].includes(c.state) ? 'happy' : c.state === 'fall' ? 'wide' : (tt % 4.1) < 0.14 ? 'blink' : 'open';
         return {
-          id: c.id, name: c.def.name, hasPhotos: !!c.def.photos, x: c.x, y: c.y, state: c.state, pose: poseOf(c.state), pick: c.pick, face, t: tt, since: c.t0 + c.seed,
-          facing: c.facing, partner: c.data.partner ?? null, onCushion: !!c.data.onCushion, twitch: (tt % 6.7) < 0.2,
+          id: c.id, name: c.def.name, hasPhotos: !!c.def.photos, x: c.x, y: c.y, gy: groundOf(c), state: c.state, pose: poseOf(c.state), pick: c.pick, face, t: tt, since: c.t0 + c.seed,
+          leaving: !!(c.exit || c.enter), facing: c.facing, partner: c.data.partner ?? null, onCushion: !!c.data.onCushion, twitch: (tt % 6.7) < 0.2,
         };
       });
+      // Winter only, and only while a cat is out: the floors and window tops the overlay lays snow on.
+      const snowWanted = !!(world && frameCats.length && snowSeason(t));
+      let snowField;
+      if (snowSent === undefined || (snowWanted ? !surfacesEqual(snowSent, world) : snowSent !== null)) {
+        snowRev++; snowSent = snowWanted ? { floors: world.floors, ledges: world.ledges, covers: world.covers } : null; snowField = snowSent; snowSentAt = t;
+      } else if (t - snowSentAt > SNOW_RESEND) { snowField = snowSent; snowSentAt = t; }
       // One cuddle picture per pair, chosen here so every display draws the same one: a new one,
       // never the last, each time a pair starts cuddling, kept while it stays together.
       const cushion = world && cushionPosition(world, placing ? this.previewPin() : pin, cushionHalf());
@@ -879,6 +913,9 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
         floaties: floaties.map(f => ({ key: f.key, ch: f.ch, color: f.color, x: f.x, y: f.y, u: (t - f.t0) / FLOAT_LIFE })),
         held,
         steered,
+        // The snow surfaces: an object or null when they change (and every few seconds), otherwise undefined: keep the last one.
+        snow: snowField,
+        snowRev,
         // With look '3d' the brain runs at the 3D rate even while the overlay still shows pixel (model loading, no WebGL); accepted.
         rate: Math.min(held ? 16 : moving ? Math.min(settings.look === '3d' ? Math.round(1000 / Math.min(settings.fps3d || 30, gov.cap3d)) : gov.movingMs, steered ? 33 : Infinity) : gov.restMs, loopRate()),
       };

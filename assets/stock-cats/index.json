@@ -1,0 +1,18 @@
+[
+  {
+    "id": "marmalade",
+    "blurb": "Orange tabby with a white chest and green eyes."
+  },
+  {
+    "id": "midnight",
+    "blurb": "All-black cat with amber eyes."
+  },
+  {
+    "id": "snowball",
+    "blurb": "Fluffy white cat with blue eyes."
+  },
+  {
+    "id": "domino",
+    "blurb": "Grey-and-white tuxedo with yellow eyes."
+  }
+]

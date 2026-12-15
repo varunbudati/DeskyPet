@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "name": "Snowball",
+  "pixel": {
+    "pattern": "solid",
+    "stripes": false,
+    "coat": "#efede6",
+    "stripe": "#c9c6bd",
+    "light": "#ffffff",
+    "patches": null,
+    "white": "none",
+    "eyes": "#5aa0d8",
+    "collar": "#d96aa0",
+    "tag": "#ecc94a",
+    "nose": "#e8a8a8",
+    "earIn": "#f0b8b4",
+    "fur": "fluffy"
+  },
+  "traits": {
+    "likesHeights": false,
+    "inspectsEdges": false,
+    "rollChance": 0.5,
+    "rollSeconds": 2.6
+  }
+}
