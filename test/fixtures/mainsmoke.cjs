@@ -9,6 +9,11 @@ const path = require('node:path');
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'dp-smoke-'));
 const seen = { handles: [], appOn: [], logs: [], shortcuts: [] };
 const handlers = {};
+// SMOKE_STEER=1: the shortcut registry behaves like Electron's (a second register of a held accelerator returns false, one unregister
+// frees it) and the tray menus are kept, so the test can click the tray items main builds.
+const STEER = !!process.env.SMOKE_STEER;
+const held = new Map();
+let lastTemplate = null;
 let ready, quits = 0, exitCode = null;
 
 // A stand-in that accepts any call, property or construction and hands back another stand-in (never a thenable).
@@ -38,15 +43,20 @@ const electron = {
     commandLine: { appendSwitch() {} },
   }),
   ipcMain: { handle: ch => { seen.handles.push(ch); }, on() {}, removeHandler() {} },
-  globalShortcut: { register: k => { seen.shortcuts.push(k); return true; }, unregister() {}, unregisterAll() {}, isRegistered: () => false },
-  screen: { getAllDisplays: () => [display], getPrimaryDisplay: () => display, getCursorScreenPoint: () => ({ x: 10, y: 10 }), on() {} },
+  globalShortcut: STEER
+    ? {
+      register: (k, cb) => { const ok = !held.has(k); if (ok) held.set(k, cb); seen.shortcuts.push(k); (seen.registerLog ||= []).push([k, ok]); return ok; },
+      unregister: k => { held.delete(k); (seen.registerLog ||= []).push([k, 'un']); }, unregisterAll() {}, isRegistered: k => held.has(k),
+    }
+    : { register: k => { seen.shortcuts.push(k); return true; }, unregister() {}, unregisterAll() {}, isRegistered: () => false },
+  screen: { dipToScreenRect: (w, r) => r, screenToDipRect: (w, r) => r, getAllDisplays: () => [display], getPrimaryDisplay: () => display, getCursorScreenPoint: () => ({ x: 10, y: 10 }), on() {} },
   powerMonitor: { on() {}, getSystemIdleTime: () => 0 },
   Notification: class { constructor() {} show() {} on() {} static isSupported() { return true; } },
   protocol: { registerSchemesAsPrivileged() {}, handle() {} },
   systemPreferences: { on() {}, getAnimationSettings: () => ({ prefersReducedMotion: false }) },
   nativeImage: { createFromPath: () => stub('image') },
   Tray: class { setToolTip() {} on() {} setContextMenu() {} popUpContextMenu() {} },
-  Menu: { buildFromTemplate: t => ({ items: t }), setApplicationMenu() {} },
+  Menu: { buildFromTemplate: t => { lastTemplate = t; return { items: t }; }, setApplicationMenu() {} },
   BrowserWindow: class {
     constructor() { this.webContents = stub('webContents'); }
     isDestroyed() { return false; } isVisible() { return false; } once() {} on() {} loadURL() {}
@@ -69,6 +79,26 @@ for (const lvl of ['error', 'warn']) console[lvl] = (...a) => { seen.logs.push(a
     require('../../src/main/main.js');
     if (!ready) throw new Error('app.whenReady was never used');
     await ready();
+    // SMOKE_STEER=1: arm the bed placement from the tray, let the brain loop hold Escape for it, then start steering from the tray
+    // (the same steering object main built) and report what Escape did.
+    if (STEER) {
+      const wait = async (cond, ms = 5000) => { for (const t0 = Date.now(); !cond() && Date.now() - t0 < ms;) await new Promise(r => setTimeout(r, 20)); return cond(); };
+      const find = (items, label) => { for (const i of items || []) { if (!i) continue; if (i.label === label) return i; const sub = i.submenu && find(i.submenu, label); if (sub) return sub; } return null; };
+      const st = seen.steer = {};
+      await wait(() => find(lastTemplate, 'Steer a cat') && find(lastTemplate, 'Place the cat bed...'));
+      const place = find(lastTemplate, 'Place the cat bed...');
+      st.placeFound = !!place;
+      if (place) place.click();
+      st.escHeldWhilePlacing = await wait(() => held.has('Escape'));
+      const bedEsc = held.get('Escape');
+      const radios = (find(lastTemplate, 'Steer a cat') || {}).submenu || [];
+      const radio = radios.find(i => i.type === 'radio');
+      st.radioFound = !!radio;
+      if (radio) radio.click();
+      st.steerEscRegisterFailed = (seen.registerLog || []).some(([k, ok]) => k === 'Escape' && ok === false);
+      st.steeringHoldsEscape = held.has('Escape') && held.get('Escape') !== bedEsc;
+      st.shortcutsHeld = held.size;
+    }
     // SMOKE_QUIT=1: quit the way a SIGTERM does on Linux, where the held quit closes the windows but will-quit never comes.
     if (process.env.SMOKE_QUIT) {
       const emit = ev => { let prevented = false; for (const fn of handlers[ev] || []) fn({ preventDefault() { prevented = true; } }); return prevented; };

@@ -24,9 +24,9 @@ for (const [acc, names] of Object.entries(BASE)) SHORTCUTS['Shift+' + acc] = [..
 
 // `forceRepeat` always uses the auto-repeat rule, for a platform where a key
 // registered as a shortcut stops showing as down in the tracker's key state.
-// `hotkey` is { accelerator, onPress }; `warn` logs a failure. Nothing here throws out of a timer or a callback.
+// `hotkey` is { accelerator, onPress }; `warn` logs a failure; `beforeStart` runs at the top of start(). Nothing here throws out of a timer or a callback.
 function createSteering({ globalShortcut, tracker, brain, now = () => performance.now(), setInterval: setTimer = setInterval, clearInterval: clearTimer = clearInterval,
-  hotkey = null, forceRepeat = false, env = process.env, warn = () => {} }) {
+  hotkey = null, forceRepeat = false, env = process.env, warn = () => {}, beforeStart = () => {} }) {
   let timer = null;
   let registered = [];        // exactly the steering accelerators that registered
   let hotkeyOn = false, warned = false, failWarned = false;
@@ -106,6 +106,10 @@ function createSteering({ globalShortcut, tracker, brain, now = () => performanc
   const onKey = names => () => { try { pressed(names); } catch (err) { fail('key', err); stop(); } };
 
   function start(id) {
+    // First, before the brain steers and before any key is registered: whatever else holds a steering key (the bed placement holds
+    // Escape) lets go, since a second register of a held key fails. A throw here is logged and steering starts anyway.
+    // Intended: this runs before the brain is asked to steer, so a steer the brain then refuses still ends a bed placement.
+    try { beforeStart(); } catch (err) { fail('beforeStart', err); }
     try {
       brain.steer(id);
       if (brain.steering == null) return stop();

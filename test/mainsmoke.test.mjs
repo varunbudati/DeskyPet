@@ -33,3 +33,16 @@ test('a held quit that never reaches will-quit (a SIGTERM on Linux) still exits 
   assert.equal(q.exitAtOnce, null, 'it does not exit at once: a normal quit finishes by itself');
   assert.equal(q.exitCode, 0, 'it exits when will-quit never came');
 });
+
+// Starting steering from the tray while the bed is being placed: the placement holds Escape, a second register of a held key fails in
+// Electron, and the placement then ends and frees Escape, so Esc would stop nothing. main.js passes steering a hook that ends the placement first.
+test('steering started during bed placement still gets Escape (main wires beforeStart; the registry fails a second register like Electron)', () => {
+  const out = run({ SMOKE_STEER: '1' });
+  assert.equal(out.error, null, String(out.error));
+  const s = out.steer;
+  assert.ok(s.placeFound && s.radioFound, 'the tray items were not found');
+  assert.equal(s.escHeldWhilePlacing, true, 'placing the bed holds Escape');
+  assert.equal(s.steerEscRegisterFailed, false, 'steering registering Escape must not fail');
+  assert.equal(s.steeringHoldsEscape, true, 'steering holds Escape itself');
+  assert.equal(s.shortcutsHeld, 20, 'the start hotkey, Ctrl+Alt+H and the 18 steering keys');
+});

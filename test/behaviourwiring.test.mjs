@@ -299,3 +299,31 @@ test('wiring: the 500 ms bed-save loop exists only while the bed is on or being 
   r.b.step();
   assert.equal(r.loops.has('bedsave'), false);
 });
+
+test('endPlacing: ends a bed placement and frees Escape at once, with no brain tick in between', () => {
+  const r = rig();
+  r.brain.parts.bed.cancelPlace = () => { r.brain.calls.push('cancelPlace'); r.brain.activities.bed = false; };
+  r.brain.activities.bed = true;
+  r.b.activityChanged();
+  assert.equal(r.shortcuts.has('Escape'), true);
+  r.brain.calls.length = 0;
+  r.b.endPlacing();
+  assert.deepEqual(r.brain.calls, ['cancelPlace']);
+  assert.equal(r.shortcuts.has('Escape'), false, 'Escape is free synchronously');
+  r.b.activityChanged();   // the next tray sync finds nothing to undo
+  assert.equal(r.shortcuts.has('Escape'), false);
+});
+
+test('endPlacing: does nothing when no bed is being placed, and never throws', () => {
+  const r = rig();
+  const log = [];
+  const reg = r.shortcuts.set.bind(r.shortcuts);
+  r.shortcuts.set = (...a) => { log.push('set'); return reg(...a); };
+  r.shortcuts.delete = () => { log.push('delete'); return true; };
+  r.b.endPlacing();
+  assert.deepEqual(log, []);
+  assert.deepEqual(r.brain.calls, []);
+  r.brain.activities.bed = true;
+  r.brain.parts.bed.cancelPlace = () => { throw new Error('x'); };
+  assert.doesNotThrow(() => r.b.endPlacing());
+});
