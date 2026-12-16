@@ -127,6 +127,15 @@ export function attachBehaviours(d) {
     },
     // When the tray's activity key changes.
     activityChanged() { syncPlacing(); syncBedLoop(); },
+    // Steering is about to register Escape: end a bed placement now and release Escape at once (a second register of a held key fails).
+    // Nothing is being placed: does nothing. Never throws.
+    endPlacing() {
+      try {
+        if (!brain.activities?.bed) return;
+        part('bed')?.cancelPlace?.();
+        syncPlacing();
+      } catch (err) { log(err); }
+    },
     // The tray tooltip: "Focus: 12 min left" while focusing, else the app's name. Called on every tray rebuild.
     tooltip: () => focusTooltip(brain.activities?.focus) || BASE_TOOLTIP,
     // A backup restore or a reset replaces the settings: friendships still waiting to be saved must not overwrite the restored ones.

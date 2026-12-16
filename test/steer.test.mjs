@@ -318,3 +318,61 @@ test('uses performance.now by default (monotonic)', async () => {
   assert.match(src, /perf_hooks/);
   assert.doesNotMatch(src, /now = Date\.now/);
 });
+
+// An Electron-like registry: a second register of an accelerator this app already holds returns false, one unregister frees it.
+function electronRig({ beforeStart } = {}) {
+  const held = new Map(), ticks = [], brain = { steering: null, steer(id) { this.steering = id; }, steerInput(o) { if (o.pressed.includes('esc')) this.steering = null; } };
+  const g = {
+    register: (acc, cb) => { if (held.has(acc)) return false; held.set(acc, cb); return true; },
+    unregister: acc => { held.delete(acc); },
+    unregisterAll: () => assert.fail('must never unregisterAll'),
+  };
+  const errors = [];
+  const s = createSteering({ globalShortcut: g, tracker: { keysDown: () => new Set() }, brain, setInterval: fn => { ticks.push(fn); return 1; }, clearInterval: () => {}, warn: m => errors.push(m), beforeStart });
+  return { s, held, brain, errors, ticks };
+}
+
+test('beforeStart frees an Escape another part holds, so steering owns Escape and Esc stops steering', () => {
+  const ownerCb = () => assert.fail('the other holder must not get the key');
+  let r;
+  r = electronRig({ beforeStart: () => { r.held.delete('Escape'); } });
+  r.held.set('Escape', ownerCb);   // the bed placement holds Escape
+  r.s.start('molly');
+  assert.equal(r.brain.steering, 'molly');
+  assert.ok(r.held.has('Escape') && r.held.get('Escape') !== ownerCb, 'steering registered Escape itself');
+  assert.equal(r.held.size, 18);
+  assert.equal(r.s.active, true);
+  r.held.get('Escape')();   // press Esc: steering's own callback records the press
+  r.ticks[0]();             // the next poll hands it to the brain, which ends steering on esc as the real brain does
+  assert.equal(r.brain.steering, null);
+  assert.equal(r.s.active, false, 'Esc stops steering');
+  assert.equal(r.held.size, 0, 'every steering key, Escape included, is unregistered');
+});
+
+test('beforeStart runs before the brain steers and before any key registers', () => {
+  const order = [];
+  const r = electronRig({ beforeStart: () => order.push('before') });
+  const steer = r.brain.steer.bind(r.brain); r.brain.steer = id => { order.push('steer'); steer(id); };
+  const reg = r.held.set.bind(r.held); r.held.set = (k, v) => { if (!order.includes('reg')) order.push('reg'); return reg(k, v); };
+  r.s.start('molly');
+  assert.deepEqual(order, ['before', 'steer', 'reg']);
+});
+
+test('a beforeStart that throws is reported and steering still starts with all its keys', () => {
+  const r = electronRig({ beforeStart: () => { throw new Error('boom'); } });
+  r.s.start('molly');
+  assert.equal(r.brain.steering, 'molly');
+  assert.equal(r.s.active, true);
+  assert.equal(r.held.size, 18);
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /beforeStart failed: boom/);
+});
+
+test('without beforeStart, an Escape held elsewhere is not taken (the bug this hook fixes)', () => {
+  const r = electronRig();
+  r.held.set('Escape', () => {});
+  r.s.start('molly');
+  assert.equal(r.held.size, 18);
+  r.s.stop();
+  assert.equal(r.held.has('Escape'), true, 'steering never held Escape, so stop leaves the other holder alone');
+});

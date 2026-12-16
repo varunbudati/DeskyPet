@@ -95,7 +95,7 @@ test('perch preview snaps to an exposed ledge, carries both cats and disappears 
 
 test('the quiet timer suppresses play, expires at 25 minutes and wakes with a stretch', () => {
   let time = 0;
-  const brain = createBrain({ now: () => time, cats: starters });
+  const brain = createBrain({ now: () => time, random: seeded(3), partRandom: seeded(503), cats: starters });
   brain.setWorld({ displays: [A], windows: [] });
   brain.toggleQuiet();
   brain.tossToy();
@@ -282,9 +282,10 @@ test('a resting cat playing a filmed loop keeps the frame rate up to the loop sp
 // ---- cats as data ----
 const pixel = starters[0].pixel;
 const mk = (id, traits = {}, photos = null) => ({ id, name: id.toUpperCase(), pixel, traits: { likesHeights: false, inspectsEdges: false, rollChance: 0.3, rollSeconds: 2.4, ...traits }, photos });
-const manyRig = (cats, settings = {}) => {
+// Every random source is seeded (the parts' too), so no test here depends on Math.random. `extra` adds createBrain options.
+const manyRig = (cats, settings = {}, extra = {}) => {
   let clock = 100;
-  const brain = createBrain({ now: () => clock, random: seeded(3), cats });
+  const brain = createBrain({ now: () => clock, random: seeded(3), partRandom: seeded(503), cats, ...extra });
   brain.setSettings({ activity: 'playful', ...settings });
   brain.setWorld({ windows: [], displays: [A] });
   return { brain, run: s => { for (let t = 0; t < s; t += 0.05) { clock += 0.05; brain.tick(); } }, cat: id => brain.cats.get(id) };
@@ -411,7 +412,8 @@ test('a settings change without cats keeps the per-cat entries', () => {
 
 test('the nearest other cat prefers one on the same surface, then the nearest overall (3 cats cuddle past a closer cat on a ledge)', () => {
   const w = { id: 55, left: 160, top: 370, right: 980, bottom: 740 };
-  const { brain, run, cat } = manyRig([mk('a'), mk('b'), mk('c')], { activity: 'calm' });
+  // The core only (no parts), like brainregress: the friends part may legitimately walk a to nap beside b on the ledge, and this pins the core rule.
+  const { brain, run, cat } = manyRig([mk('a'), mk('b'), mk('c')], { activity: 'calm' }, { partFactories: [] });
   brain.setWorld({ displays: [A], windows: [w] });
   const ledge = { type: 'ledge', id: 55 };
   const floor = { ...cat('c').surface };
@@ -473,7 +475,7 @@ const variety = (states, extra = {}) => {
 };
 function pickRig(cats, { pickRandom, settings = {} } = {}) {
   let clock = 100;
-  const brain = createBrain({ now: () => clock, random: seeded(3), pickRandom, cats });
+  const brain = createBrain({ now: () => clock, random: seeded(3), partRandom: seeded(503), pickRandom, cats });
   brain.setSettings({ activity: 'playful', look: 'photo', ...settings });
   brain.setWorld({ windows: [], displays: [A] });
   return { brain, step: dt => { clock += dt; return brain.tick(); }, cat: id => brain.cats.get(id) };
@@ -1167,7 +1169,7 @@ test("brain: every part's cursor hook sees a move even when an earlier part clai
   const seen = [];
   const mk = (name, claim) => () => ({ cursor: (x, y, moved) => { seen.push([name, moved]); return claim; } });
   let clock = 1;
-  const brain = createBrain({ now: () => clock, cats, partFactories: [mk('a', true), mk('b', false)] });
+  const brain = createBrain({ now: () => clock, random: seeded(3), partRandom: seeded(503), cats, partFactories: [mk('a', true), mk('b', false)] });
   brain.setSettings({});
   brain.setWorld({ windows: [], displays: [{ id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, work: { x: 0, y: 0, width: 1920, height: 1040 } }] });
   brain.setCursor(10, 10); brain.setCursor(20, 10);

@@ -627,6 +627,7 @@ function start() {
         steering.toggleNearest(p, [...brain.cats.values()].map(c => ({ id: c.id, x: c.x, y: c.y })));
         rebuildTray();
       } },
+      beforeStart: () => behaviours?.endPlacing?.(),   // a bed placement holds Escape, which steering needs; read lazily, behaviours attach later
       warn: msg => console.error('[DesktopPet]', msg),
     });
     app.on('will-quit', () => steering.setPaused(true));
