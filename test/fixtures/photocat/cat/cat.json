@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "name": "Pumpkin",
+  "pixel": {
+    "pattern": "tabby",
+    "coat": "#8a6a45"
+  },
+  "photos": {
+    "poses": {
+      "sit": {
+        "file": "photos/sit.png",
+        "h": 120,
+        "facing": 0
+      }
+    },
+    "states": {
+      "sit": "sit"
+    }
+  }
+}

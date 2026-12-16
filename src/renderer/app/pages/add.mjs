@@ -8,6 +8,7 @@ import { h, gonePanel } from '../ui.mjs';
 import { pixelTab } from './add-pixel.mjs';
 import { aiTab } from './add-ai.mjs';
 import { adoptSection } from './add-adopt.mjs';
+import { importFile } from '../importpack.mjs';
 
 export function mount(root, app, route) {
   const { state } = app;
@@ -66,8 +67,29 @@ export function mount(root, app, route) {
   const title = target
     ? h('h1', { class: 'lbl' }, h('span', { class: 'nm', text: target.name }))
     : h('h1', { class: 'lbl', text: 'ADD A CAT' });
+  // IMPORT A CAT FILE...: a .deskycat from someone else (or exported on another PC). Only for a new cat; a file can also
+  // be dropped anywhere on the window (app.mjs). The file's bytes go to main, never its path.
+  let importBox = null;
+  if (!target) {
+    const picker = h('input', { type: 'file', accept: '.deskycat', hidden: true, id: 'pack-file', tabindex: '-1' });
+    const msg = h('p', { class: 'err', id: 'pack-err', role: 'alert' });
+    const button = h('button', { type: 'button', class: 'btn ghost small', id: 'pack-btn', text: 'IMPORT A CAT FILE…', 'aria-describedby': 'pack-err',
+      title: 'Add a cat from a .deskycat file (or drop one on this window). It is checked before anything is added.' });
+    button.addEventListener('click', () => picker.click());
+    picker.addEventListener('change', async () => {
+      const file = picker.files[0];
+      picker.value = '';
+      if (!file) return;
+      msg.textContent = '';
+      button.disabled = true;
+      const r = await importFile(app, file);
+      button.disabled = false;
+      if (!r.ok) msg.textContent = `Couldn't add that cat: ${r.message}`;
+    });
+    importBox = [button, picker, msg];
+  }
   root.append(h('section', { class: 'page add-page' },
-    h('div', { class: 'add-head' }, title, tablist),
+    h('div', { class: 'add-head' }, importBox ? h('div', { class: 'add-title' }, title, ...importBox) : title, tablist),
     pixel.el, ai.el, adopt?.el));
 
   name.changed();

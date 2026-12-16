@@ -6,7 +6,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'dp-smoke-'));
+// SMOKE_USERDATA=<dir>: use that profile folder as it is (and leave it), so a test can start the app twice on the same one.
+const userData = process.env.SMOKE_USERDATA || fs.mkdtempSync(path.join(os.tmpdir(), 'dp-smoke-'));
+const windows = [], ipcHandlers = {};
 const seen = { handles: [], appOn: [], logs: [], shortcuts: [] };
 const handlers = {};
 // SMOKE_STEER=1: the shortcut registry behaves like Electron's (a second register of a held accelerator returns false, one unregister
@@ -42,7 +44,7 @@ const electron = {
     quit: () => { quits++; }, exit: code => { exitCode = code; },
     commandLine: { appendSwitch() {} },
   }),
-  ipcMain: { handle: ch => { seen.handles.push(ch); }, on() {}, removeHandler() {} },
+  ipcMain: { handle: (ch, fn) => { seen.handles.push(ch); ipcHandlers[ch] = fn; }, on() {}, removeHandler() {} },
   globalShortcut: STEER
     ? {
       register: (k, cb) => { const ok = !held.has(k); if (ok) held.set(k, cb); seen.shortcuts.push(k); (seen.registerLog ||= []).push([k, ok]); return ok; },
@@ -58,8 +60,8 @@ const electron = {
   Tray: class { setToolTip() {} on() {} setContextMenu() {} popUpContextMenu() {} },
   Menu: { buildFromTemplate: t => { lastTemplate = t; return { items: t }; }, setApplicationMenu() {} },
   BrowserWindow: class {
-    constructor() { this.webContents = stub('webContents'); }
-    isDestroyed() { return false; } isVisible() { return false; } once() {} on() {} loadURL() {}
+    constructor() { this.webContents = stub('webContents'); windows.push(this); }
+    isDestroyed() { return false; } isVisible() { return false; } once() {} on() {} loadURL(u) { this.url = u; }
     setAlwaysOnTop() {} setIgnoreMouseEvents() {} setBounds() {} showInactive() {} hide() {} destroy() {}
     getBounds() { return display.bounds; } setVisibleOnAllWorkspaces() {}
   },
@@ -99,6 +101,13 @@ for (const lvl of ['error', 'warn']) console[lvl] = (...a) => { seen.logs.push(a
       st.steeringHoldsEscape = held.has('Escape') && held.get('Escape') !== bedEsc;
       st.shortcutsHeld = held.size;
     }
+    // SMOKE_FIRSTRUN=1: report whether start-up asked the app window to open the welcome (the page pulls it with app:getOpen).
+    if (process.env.SMOKE_FIRSTRUN) {
+      const apps = windows.filter(w => /\/app\/index\.html/.test(w.url || ''));
+      const win = apps[0];
+      seen.appWindows = apps.length;
+      seen.open = win ? await ipcHandlers['app:getOpen']({ sender: win.webContents }) : null;
+    }
     // SMOKE_QUIT=1: quit the way a SIGTERM does on Linux, where the held quit closes the windows but will-quit never comes.
     if (process.env.SMOKE_QUIT) {
       const emit = ev => { let prevented = false; for (const fn of handlers[ev] || []) fn({ preventDefault() { prevented = true; } }); return prevented; };
@@ -112,6 +121,6 @@ for (const lvl of ['error', 'warn']) console[lvl] = (...a) => { seen.logs.push(a
     }
   } catch (err) { error = String((err && err.stack) || err); }
   process.stdout.write('SMOKE ' + JSON.stringify({ error, ...seen }) + '\n');
-  fs.rmSync(userData, { recursive: true, force: true });
+  if (!process.env.SMOKE_USERDATA) fs.rmSync(userData, { recursive: true, force: true });
   process.exit(0);
 })();

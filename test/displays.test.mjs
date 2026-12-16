@@ -192,6 +192,10 @@ test('displays: frameTouches includes bird, laser dot and bed', () => {
   const dot = (x, y) => frameWith({ laser: { x, y, display: 2 } });
   assert.equal(frameTouches(dot(2500, 400), screenB), true, 'the dot on screen B (no cat anywhere)');
   assert.equal(frameTouches(dot(2500, 400), screenA), false);
+  const treat = (x, y) => frameWith({ treat: { x, y, display: 2, bite: 0 } });
+  assert.equal(frameTouches(treat(2500, 1000), screenB), true, 'the treat on screen B (no cat anywhere)');
+  assert.equal(frameTouches(treat(2500, 1000), screenA), false);
+  assert.equal(frameTouches(frameWith({ treat: null }), screenA), false, 'no treat: nothing');
   // the bed alone keeps a cat-less display's overlay alive and drawn
   const bed = frameWith({ bed: { x: 3000, y: 1400, surface: { type: 'floor' }, pos: { x: 3000, y: 1400, width: 140, onWindow: false }, reachable: true }, cats: [{ id: 'molly', x: 300, y: 1060 }] });
   assert.equal(frameTouches(bed, screenB), true);

@@ -64,7 +64,7 @@
   };
   let diaryData = diarySeed(q.get('diary')), diaryWasOn = true;
   /* end T6 diary */
-  const subs = { settings: [], cats: [], status: [], progress: [], away: [] };
+  const subs = { settings: [], cats: [], status: [], progress: [], away: [], welcome: [] };
   const kitDir = 'C:\\Users\\you\\AppData\\Roaming\\DesktopPet\\kit';
   const list = () => structuredClone({ cats, problems });   // fresh copies, as over IPC
   // Like main: cats:changed goes out before the call answers (unless stub.quiet pretends it got lost).
@@ -95,6 +95,8 @@
   if (q.get('away') === 'presenting') awaySnap = { ...awaySnap, reasons: { ...reasons0, presenting: true }, presenting: true };
   window.stub = {
     away: setAway,
+    // what the cats did, as main passes it on to the welcome ('pet' | 'drop' | 'treat'), and why the next treat is refused (null = it comes)
+    welcome(type) { subs.welcome.forEach(f => f({ type })); }, treatWhy: null,
     cats, problems, changed, user, quiet: false,
     get settings() { return settings; },
     // A settings change made outside the window (the tray): main saves it and tells everyone.
@@ -232,6 +234,10 @@
     onAway: f => subs.away.push(f),
     comeBack: async () => setAway({ reasons: { pause: false, hide: false }, hideUntil: null, backLabel: null }),
     showAnyway: async () => setAway({ override: awaySnap.presenting }),
+    // ?touch=no pretends the pointer can't be seen (Wayland); window.stub.welcome('pet'|'drop'|'treat') plays what the cats do.
+    giveTreat: async () => (window.stub.treatWhy ? { ok: false, why: window.stub.treatWhy } : { ok: true }),
+    welcomeInfo: async () => ({ canTouch: q.get('touch') !== 'no', platform: q.get('platform') || 'win32' }),
+    onWelcomeEvent: f => { subs.welcome.push(f); return () => { subs.welcome = subs.welcome.filter(x => x !== f); }; },
     // The photo booth. ?photo=pair|cuddle|three|gone|none (or stub.photoMode) picks who is out and what they do; nothing is
     // captured from a screen. The stub frame has the fields of the brain's frame that the booth reads ('gone' puts a cat
     // that left the desktop in the frame: it must stay out of the picture).
@@ -250,11 +256,45 @@
       return structuredClone({ frame: { cats: list, cushion: null, placing: false, pairPicks: { 'ciggy+molly': Number(q.get('pick')) || 0 } }, cats: cats.map(c => ({ id: c.id, name: c.name, pixel: c.pixel, photos: c.photos, baseUrl: c.baseUrl })), pairs, settings });
     },
     savePhoto: async bytes => { window.saved = { size: bytes.length, png: bytes[1] === 0x50 }; window.savedBytes = bytes; return { status: 'saved' }; },
+    // Cat files. A page cannot run main's reader, so the stub looks a file up by its SHA-256 in test/fixtures/packs/results.json,
+    // which tools/make-pack-fixtures.mjs wrote from the REAL readPack. Like main, a new cat past the sixth is added hidden.
+    exportPack: async id => {
+      const c = cats.find(x => x.id === id);
+      if (!c || c.source !== 'user') return { status: 'error', why: "The starter cats can't be exported." };
+      return { status: 'saved', file: `${c.name}.deskycat` };
+    },
+    importPack: async bytes => {
+      const hex = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join('');
+      const r = (await (await fetch('../test/fixtures/packs/results.json')).json())[hex];
+      if (!r) return { status: 'refused', why: "This isn't a DesktopPet cat file." };
+      if (!r.ok) return { status: 'refused', why: r.why };
+      const id = freeId(r.name);
+      const out = cats.filter(c => isShown(settings, c.id)).length < 6;
+      cats.push(user(id, r.name, r.pixel, r.traits));
+      if (!out) window.stub.tray({ cats: { [id]: { shown: false } } });   // main hides a new cat past the sixth, then tells everyone
+      changed();
+      return { status: 'added', id, out };
+    },
     copyPhoto: async bytes => { window.copiedPhoto = { size: bytes.length, png: bytes[1] === 0x50 }; window.copiedBytes = bytes; return { status: 'copied' }; },
     onOpen: () => {},
     onChange: f => subs.settings.push(f),
     onCats: f => subs.cats.push(f),
     onStatus: f => subs.status.push(f),
+    // Like main's cats:addPhotoPose: the same request checks (addpose.mjs), then the pose joins her photos and the cat list goes out.
+    // The picture is kept in window.stub.poseFiles (name -> bytes); nothing is written anywhere. Answers { ok, pose } | { ok: false, why }.
+    addPhotoPose: async (id, req = {}) => {
+      const { checkPoseRequest, appendPose } = await import('../src/renderer/logic/addpose.mjs');
+      const i = cats.findIndex(c => c.id === id && c.source === 'user');
+      if (i < 0) return { ok: false, why: `not a user cat: ${id}` };
+      const c = cats[i], chk = checkPoseRequest(req, c.photos?.poses);
+      if (!chk.ok) return { ok: false, why: chk.error };
+      if (!(req.png instanceof Uint8Array) || req.png[1] !== 0x50 || req.png[2] !== 0x4e) return { ok: false, why: 'no picture' };
+      (window.stub.poseFiles ||= {})[chk.value.name] = req.png;
+      const r = normalizeCat({ name: c.name, pixel: c.pixel, traits: c.traits, photos: appendPose(c.photos, chk.value) }, { id, source: 'user' });
+      cats[i] = { ...r.cat, baseUrl: c.baseUrl, dir: c.dir };
+      changed();
+      return { ok: true, pose: { name: chk.value.name, file: `photos/${chk.value.name}.png`, h: chk.value.h, facing: chk.value.facing } };
+    },
   };
   // Note every call (a check can then tell that something was NOT asked of main).
   window.calls = {};

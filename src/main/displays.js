@@ -93,6 +93,7 @@ function frameTouches(frame, b, margin = FRAME_MARGIN) {
     // display; a focus ring sits just above its sleepers (its display is the one its x and y are on).
     (!!frame.bird && near(frame.bird.x, frame.bird.y)) ||
     (!!frame.laser && near(frame.laser.x, frame.laser.y)) ||
+    (!!frame.treat && near(frame.treat.x, frame.treat.y)) ||   // 1.10.0: the biscuit counts where it lies
     (!!frame.bed && near(frame.bed.x, frame.bed.y)) ||
     (Array.isArray(frame.focus?.rings) && frame.focus.rings.some(g => near(g.x, g.y))) ||
     frame.floaties.some(f => near(f.x, f.y));

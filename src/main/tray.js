@@ -68,7 +68,7 @@ function menuTemplate(settings, displays, primaryId, change, actions, cats = [],
   // stays enabled, so it can always be switched off. Not while away, calm (quiet time or focus), steering, or without a pointer.
   const laserOn = !!actions.laser;
   const laserWhy = actions.laserWhy || null;
-  const laserOk = !away && !actions.quiet && actions.steering == null && actions.laserAvailable !== false && laserWhy === null && typeof actions.toggleLaser === 'function';
+  const laserOk = !away && !actions.quiet && actions.steering == null && actions.laserAvailable !== false && laserWhy === null && !actions.treat && typeof actions.toggleLaser === 'function';   // not while a treat is out: the two never run together
   const laserItem = {
     label: laserWhy === 'pointer' ? 'Laser pointer (needs the pointer)' : 'Laser pointer', type: 'checkbox', checked: laserOn,
     enabled: laserOn || laserOk, click: () => actions.toggleLaser?.(),
@@ -79,6 +79,8 @@ function menuTemplate(settings, displays, primaryId, change, actions, cats = [],
     ...(actions.pinned ? [{ label: 'Remove perch', click: actions.removePin }] : []),
     steerItem,
     laserItem,
+    // A biscuit for the cats: not while away, calm, a laser session or another treat is on, nor with nobody out (actions.treat: one is out).
+    { label: 'Give them a treat', enabled: !away && !actions.quiet && !actions.laser && !actions.treat && steerables.length > 0 && typeof actions.giveTreat === 'function', click: () => actions.giveTreat?.() },
     // The picture needs cats on the desktop: off while they are away or none is out.
     { label: 'Take a photo of the cats', enabled: !away && steerables.length > 0, click: actions.takePhoto },
   ];

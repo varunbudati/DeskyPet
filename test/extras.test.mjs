@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 const tick = () => new Promise(r => setTimeout(r, 0));
 
 test('extras: the bird, the bed, the focus ring and the laser dot are installed, and there is no hit hook at all', () => {
-  assert.deepEqual([...EXTRA_NAMES], ['bird', 'bed', 'ring', 'laser']);   // a feature task appends its name when it adds its extras/<name>.mjs
+  assert.deepEqual([...EXTRA_NAMES], ['bird', 'bed', 'ring', 'laser', 'treat']);   // a feature task appends its name when it adds its extras/<name>.mjs
   const x = createExtras({}, []);
   x.draw({}, {}); x.dispose();
   const src = readFileSync(new URL('../src/renderer/extras/index.mjs', import.meta.url), 'utf8');
@@ -33,10 +33,10 @@ test('extras: loads a named module, draws after cats, drops one that throws, dis
   assert.ok(log.includes('good-dispose'));
 });
 
-test('parts: the registry names nine parts; the stubs are absent, installed parts are real', () => {
-  assert.deepEqual([...PART_NAMES], ['friends', 'personality', 'presence', 'windowplay', 'bed', 'diary', 'laser', 'focus', 'bird']);
-  assert.equal(PART_FACTORIES.length, 9);
-  const installed = new Set(['presence', 'friends', 'personality', 'bird', 'diary', 'windowplay', 'bed', 'focus', 'laser']);   // a feature task adds its part's name here when it replaces its stub
+test('parts: the registry names ten parts; the stubs are absent, installed parts are real', () => {
+  assert.deepEqual([...PART_NAMES], ['friends', 'personality', 'presence', 'windowplay', 'bed', 'diary', 'laser', 'focus', 'bird', 'treat']);
+  assert.equal(PART_FACTORIES.length, 10);
+  const installed = new Set(['presence', 'friends', 'personality', 'bird', 'diary', 'windowplay', 'bed', 'focus', 'laser', 'treat']);   // a feature task adds its part's name here when it replaces its stub
   PART_FACTORIES.forEach((f, i) => {
     if (PART_NAMES[i] === 'personality') assert.deepEqual(Object.keys(f({ random: () => () => 0.5 })).sort(), ['cursor', 'decide', 'mods', 'tick']);
     else if (!installed.has(PART_NAMES[i])) assert.equal(f({}), null, PART_NAMES[i]);

@@ -58,10 +58,23 @@ contextBridge.exposeInMainWorld('petApp', {
   getAway: () => invoke('away:get'),
   comeBack: () => invoke('away:comeBack'),
   showAnyway: () => invoke('away:showAnyway'),
+  giveTreat: () => invoke('treat:give'),
   // Photo booth: the cats now, saving and copying the picture, and the page main asks the window to open.
   photoState: () => invoke('photo:state'),
+  // { canTouch, platform }: canTouch is false where the pointer can't be seen (Wayland), so cats can't be petted or picked up.
+  welcomeInfo: () => invoke('welcome:info'),
+  // What the cats did while the app window is open: { type: 'pet' | 'drop' | 'treat' }. Returns the unsubscribe function.
+  onWelcomeEvent: cb => {
+    const f = (_e, ev) => cb(ev);
+    ipcRenderer.on('welcome:event', f);
+    return () => ipcRenderer.removeListener('welcome:event', f);
+  },
   savePhoto: bytes => invoke('photo:save', bytes),
   copyPhoto: bytes => invoke('photo:copy', bytes),
+  // Cat files (.deskycat). exportPack opens main's save dialog: { status: 'saved', file } | { status: 'cancelled' } | { status: 'error', why }.
+  // importPack takes the BYTES of a file (never a path): { status: 'added', id, out } | { status: 'refused', why }.
+  exportPack: id => invoke('packs:export', id),
+  importPack: bytes => invoke('packs:import', bytes),
   onOpen: cb => {
     ipcRenderer.on('app:open', (_e, hash) => cb(hash));
     invoke('app:getOpen').then(h => { if (h) cb(h); }).catch(() => {});
@@ -72,6 +85,8 @@ contextBridge.exposeInMainWorld('petApp', {
   // The cat list again after any reload (from this window or elsewhere).
   onCats: cb => ipcRenderer.on('cats:changed', (_e, list) => cb(list)),
   // The cat diary (counts kept on this PC): { enabled, today, days }. Main answers the app window only.
+  // Adds a cut-out photo pose ({ name, png: Uint8Array, height, facing, states }) to a user cat; resolves { ok: true, pose } or { ok: false, why }.
+  addPhotoPose: (id, req) => invoke('cats:addPhotoPose', id, req),
   getDiary: () => invoke('diary:get'),
   // About once a second while the window is open: { [id]: { state, screen } }.
   onStatus: cb => ipcRenderer.on('cats:status', (_e, s) => cb(s)),

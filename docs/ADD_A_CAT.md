@@ -4,6 +4,11 @@ This guide is for an AI coding assistant (Claude Code, Codex, Cursor and similar
 
 The result is a folder with a `cat.json` and some transparent PNG cut-outs. DesktopPet reads that folder and shows the cat on the desktop, in three looks: a pixel look and a 3D look (both drawn from the `pixel` design) and a photo look (the cut-out photos). A cat without photos is shown in the pixel and 3D looks, and as pixel art in the photo look.
 
+**Two other ways, for people.** This guide is the route that uses an AI assistant.
+
+- **No AI assistant: the cut-out in the app.** Make the cat first (the Add a cat page, Pixel cat), open her page and press **CUT OUT A PHOTO HERE**. Choose a photo (JPG, PNG or WebP; save a HEIC photo as JPG first), paint over the cat with the soft brush, press **MAGIC EDGES** to snap the paint to the colour edges, and check the cut-out on the checkerboard. Then choose what the pose is for (sit, sleep, loaf, walk, stretch, bat, pet, fall, climb, held or bellyroll), which way she faces and her height on screen, and press **SAVE POSE**. It adds one pose at a time to her `photos` folder and `cat.json`, so you can come back for more. It needs no assistant, no model and no network, and nothing leaves your PC. It is rough on whiskers and fluff: the steps below cut out better.
+- **Moving or sharing a cat: cat files.** **EXPORT CAT FILE** on a cat's page saves her design and the photos she uses as one `<name>.deskycat` file (the starter cats can't be exported). On another PC, or after a fresh install, press **IMPORT A CAT FILE...** on the Add a cat page (or drop the file on the app window) to add her again. The file is checked before she is added, and the photo details are stripped from her pictures when it is saved and again when it is read. It is the way to share a cat you made with this guide; to move everything at once, use **BACK UP** and **RESTORE** in Settings.
+
 ## Where things are
 
 - **The kit folder** is the folder that contains this guide. It also holds `make_cutout.py`, `make_walk.py`, `requirements.txt`, `validate_cat.mjs` and `catdef.mjs`. Work from it: `cd` into it first. (In the source repository the same files live in `tools/` and `docs/`; the commands below work there too.)

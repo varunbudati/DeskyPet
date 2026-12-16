@@ -78,6 +78,9 @@ function catView(root, app, first, startLeaving, stopLeaving) {
     blocked.textContent = '';
     app.setSettings(catPatch(s, cat.id, { shown: on }));
   });
+  // Just imported from a cat file but kept hidden (six already out): say why, until she is shown.
+  const notice = state.packNotice?.id === cat.id ? state.packNotice : null;
+  if (notice && !isShown(state.settings, cat.id)) blocked.textContent = notice.text;
   const head = h('header', { class: 'cat-head' },
     h('div', { class: 'mini' }, mini),
     h('div', { class: 'who' }, nameEl, summary),
@@ -126,7 +129,9 @@ function catView(root, app, first, startLeaving, stopLeaving) {
   /* ---------- photo version ---------- */
   const photoBox = h('section', { class: 'box photo-box', 'aria-labelledby': 'photo-h' });
   const photosLink = (more) => h('div', { class: 'actions' },
-    h('a', { class: more ? 'btn ghost' : 'btn', href: `#/add?photos=${cat.id}`, text: more ? 'ADD MORE PHOTOS WITH AI' : 'ADD PHOTOS WITH AI' }));
+    h('a', { class: more ? 'btn ghost' : 'btn', href: `#/add?photos=${cat.id}`, text: more ? 'ADD MORE PHOTOS WITH AI' : 'ADD PHOTOS WITH AI' }),
+    // CUT OUT A PHOTO HERE sits next to ADD PHOTOS WITH AI (user cats only: photosLink is not shown for starter cats)
+    h('a', { class: 'btn ghost', href: `#/cutout?cat=${cat.id}`, text: 'CUT OUT A PHOTO HERE' }));
   let photosKey = null;   // what the photo box shows now
   function fillPhotos() {
     const key = JSON.stringify([cat.photos, cat.rev, cat.baseUrl]);
@@ -146,7 +151,7 @@ function catView(root, app, first, startLeaving, stopLeaving) {
         h('h2', { class: 'lbl', id: 'photo-h', text: 'PHOTO VERSION' }),
         h('p', { class: 'empty', text: 'No photos yet: this cat stays pixel art in the Photo look.' }));
       if (user) {
-        photoBox.append(h('p', { class: 'note', text: 'An AI assistant can cut your photos out and set the poses up.' }), photosLink(false));
+        photoBox.append(h('p', { class: 'note', text: 'An AI assistant can cut your photos out and set the poses up, or you can cut one out yourself, here in the app.' }), photosLink(false));
       }
     }
     if (focused) photoBox.querySelector('a')?.focus();
@@ -158,8 +163,20 @@ function catView(root, app, first, startLeaving, stopLeaving) {
     const open = h('button', { type: 'button', class: 'btn ghost small', text: 'OPEN FOLDER' });
     open.addEventListener('click', () => api.openFolder(cat.id).catch(err => { console.error(err); app.say("Couldn't open that folder."); }));
     const ask = h('button', { type: 'button', class: 'btn ghost small warn-text', text: 'REMOVE' });
+    const share = h('button', { type: 'button', class: 'btn ghost small', text: 'EXPORT CAT FILE',
+      title: 'Save her as a .deskycat file to share: her design and the photos she uses, nothing else.' });
+    share.addEventListener('click', async () => {
+      share.disabled = true;
+      try {
+        const r = await api.exportPack(cat.id);
+        if (r?.status === 'saved') app.say(`Saved ${r.file || 'the cat file'}.`);
+        else if (r?.status === 'error') app.say(`Couldn't export ${cat.name}: ${r.why}`, 8000);
+      } catch (e) { console.error(e); app.say(`Couldn't export ${cat.name}: ${errorText(e)}`, 8000); }
+      share.disabled = false;
+    });
     path = h('code', { class: 'path' });
-    const bar = h('div', { class: 'cat-foot' }, open, path, ask);
+    const bar = h('div', {}, h('div', { class: 'cat-foot' }, open, share, path, ask),
+      h('p', { class: 'note share-note', text: 'A .deskycat file holds her design and the photos she uses: no settings, no folder paths, no photo details.' }));
 
     const err = h('p', { class: 'err', role: 'alert' });
     const yes = h('button', { type: 'button', class: 'btn danger small', text: 'REMOVE' });
@@ -214,6 +231,7 @@ function catView(root, app, first, startLeaving, stopLeaving) {
   function refresh() {
     const s = state.settings;
     const shown = isShown(s, cat.id);
+    if (notice && shown && blocked.textContent === notice.text) blocked.textContent = '';
     vis.textContent = shown ? 'HIDE' : 'SHOW';
     vis.className = shown ? 'btn ghost small' : 'btn small';
     vis.setAttribute('aria-label', shown ? `Hide ${cat.name} from the desktop` : `Show ${cat.name} on the desktop`);

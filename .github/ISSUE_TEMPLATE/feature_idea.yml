@@ -1,0 +1,19 @@
+name: Feature idea
+description: Suggest something for the cats, or submit a cat
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to see?
+      description: To submit a cat, give her name, say that the photos are of your own pet and may be published, and zip her .deskycat file and attach the .zip (GitHub does not accept the bare .deskycat file).
+    validations: { required: true }
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would it be nice?
+  - type: markdown
+    attributes:
+      value: >-
+        DesktopPet stays quiet (no sounds), light on the CPU, and off the network unless you click.
+        Ideas that fit those are much easier to take on.

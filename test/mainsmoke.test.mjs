@@ -4,6 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 function run(env = {}) {
   const r = spawnSync(process.execPath, [fileURLToPath(new URL('./fixtures/mainsmoke.cjs', import.meta.url))], { encoding: 'utf8', timeout: 60000, env: { ...process.env, ...env } });
@@ -45,4 +48,30 @@ test('steering started during bed placement still gets Escape (main wires before
   assert.equal(s.steerEscRegisterFailed, false, 'steering registering Escape must not fail');
   assert.equal(s.steeringHoldsEscape, true, 'steering holds Escape itself');
   assert.equal(s.shortcutsHeld, 20, 'the start hotkey, Ctrl+Alt+H and the 18 steering keys');
+});
+
+// the welcome opens by itself on a brand-new profile, once; an upgrade (a cats folder, no settings.json) never sees it.
+test('SMOKE_FIRSTRUN: a fresh profile opens the welcome once; the next start does not', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dp-firstrun-'));
+  try {
+    const first = run({ SMOKE_FIRSTRUN: '1', SMOKE_USERDATA: dir });
+    assert.equal(first.error, null, String(first.error));
+    assert.equal(first.open, '#/welcome', 'the first start did not ask for the welcome');
+    assert.ok(fs.existsSync(path.join(dir, 'cats')), 'start-up creates the cats folder, which is what ends the first run');
+    const second = run({ SMOKE_FIRSTRUN: '1', SMOKE_USERDATA: dir });
+    assert.equal(second.error, null, String(second.error));
+    assert.equal(second.open, null, 'the second start opened the welcome again');
+    assert.equal(second.appWindows, 0, 'the second start opened an app window by itself');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('SMOKE_FIRSTRUN: an upgrade from 1.9.1 that never changed a setting (a cats folder, no settings.json) never sees the welcome', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dp-upgrade-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'cats'));
+    const out = run({ SMOKE_FIRSTRUN: '1', SMOKE_USERDATA: dir });
+    assert.equal(out.error, null, String(out.error));
+    assert.equal(out.open, null);
+    assert.equal(out.appWindows, 0);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

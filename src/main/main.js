@@ -19,7 +19,9 @@ const { ensureKit, appFile, overlayCat, listCat } = require('./cats');
 const { createWiring, IDLE_PAUSED_MS, IDLE_HIDDEN_MS } = require('./wiring');
 const { registerHelp } = require('./help');
 const { registerBooth } = require('./booth');
+const { registerPhotoPose } = require('./photopose');
 const { appOnly } = require('./guard');
+const { isFirstRun } = require('./firstrun');
 const { createLog, tee } = require('./applog');
 const { activityKey: keyOf, finishBrain } = require('./brainseams');
 
@@ -43,7 +45,7 @@ let bw = null;                  // the behaviourwiring.mjs module (null when it 
 let behaviours = null;          // the 1.9.0 Behaviours wiring (behaviourwiring.mjs), attached once the brain exists
 const QUIT_EXIT_MS = 2000;     // after the flushed quit: exit if the quit has not finished by then (see before-quit)
 let quitFlushed = false, quitFlushing = false;        // the before-quit flush has run (the parts, friendships, diary and bed are written)
-let catstore, catdef, settingsLogic, updates, backup;   // ES modules, loaded at start
+let catstore, catdef, settingsLogic, updates, backup, catpack;   // ES modules, loaded at start
 let catList = { cats: [], problems: [], pairs: {} };
 let userRoot;                  // <userData>/cats
 let kitReady = false;
@@ -56,6 +58,7 @@ let booth = null;              // the photo booth's handlers (the tray asks it t
 let composited = true;         // false on X11 while no compositing manager runs
 let compositorNoted = false;
 let noCompositorSince = 0;
+let firstRun = false;           // a brand-new profile (no settings.json, no cats folder): the welcome opens once
 let openWhenStarted = false;   // a second launch arrived before start-up finished
 let started = false;           // true once everything below is running
 let pendingUpdate = null;      // the checked release file from the last check (the window never sees its address)
@@ -322,7 +325,7 @@ function pollCursor() {
   if (wiring.idle()) return;
   const p = tracker.cursorKnown ? screen.getCursorScreenPoint() : null;
   if (p) brain.setCursor(p.x, p.y);
-  if (brain.held && tracker.primaryButtonDown() === false) brain.input({ type: 'release' });
+  if (brain.held && tracker.primaryButtonDown() === false) { brain.input({ type: 'release' }); tellWelcome('drop'); }
   if (!p) return;
   for (const o of overlays.values()) {
     if (!o.ready || !live(o.win) || !o.win.isVisible()) continue;
@@ -369,6 +372,11 @@ function broadcast() {
   if (live(appWin)) appWin.webContents.send('settings', settings);
 }
 
+// What the cats did (petted, put down, ate the treat) goes to the app window while it is open, for the welcome page. Not gated on a setting.
+function tellWelcome(type) {
+  if (live(appWin)) appWin.webContents.send('welcome:event', { type });
+}
+
 function rebuildTray() {
   if (!tray) return;
   const template = menuTemplate(settings, screen.getAllDisplays(), screen.getPrimaryDisplay().id, change, {
@@ -376,6 +384,7 @@ function rebuildTray() {
     beginPin: () => brain.beginPin(),
     removePin: () => brain.removePin(), toggleQuiet: () => brain.toggleQuiet(),
     ...(behaviours ? behaviours.trayActions() : {}),   // the laser, focus, bed and perch commands of 1.9.0
+    giveTreat: () => { try { brain.giveTreat(); } catch (err) { console.error('[DesktopPet] the treat failed', err); } rebuildTray(); },
     steerSupported: !(tracker.kind === 'none' && !tracker.cursorKnown),
     steerables: catList.cats.filter(c => brain.cats.has(c.id)).map(({ id, name }) => ({ id, name })), steering: brain.steering,
     steer: id => { steering.start(id); rebuildTray(); }, stopSteer: () => { steering.stop(); rebuildTray(); },
@@ -457,7 +466,9 @@ function start() {
   ipcMain.on('pet:input', guarded((_e, ev) => {
     if (!ev || !['pet', 'grab', 'release', 'pin', 'cancelPin'].includes(ev.type)) return;
     const num = v => (Number.isFinite(v) ? v : undefined);
+    const wasHeld = !!brain.held;
     brain.input({ type: ev.type, id: typeof ev.id === 'string' ? ev.id : undefined, x: num(ev.x), y: num(ev.y) });
+    if (ev.type === 'pet') tellWelcome('pet'); else if (ev.type === 'release' && wasHeld) tellWelcome('drop');
   }));
   appIpc.handle('settings:get', () => settings);
   appIpc.handle('settings:set', async (_e, patch) => { await change(patch || {}); return settings; });
@@ -470,6 +481,8 @@ function start() {
   // download only when they click Download and install. Main never opens any
   // other URL for this.
   appIpc.handle('app:version', () => app.getVersion());
+  // The welcome page asks whether cats can be touched here (not where the pointer is unknown: Wayland) and which system this is.
+  appIpc.handle('welcome:info', () => ({ canTouch: tracker.cursorKnown !== false, platform: process.platform }));
   appIpc.handle('updates:check', async () => {
     const feed = updates.updateFeed(process.env.DP_UPDATE_FEED);
     let why = 'no answer';
@@ -590,14 +603,17 @@ function start() {
     settingsLogic = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'settings.mjs')).href);
     updates = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'updates.mjs')).href);
     backup = await import(pathToFileURL(path.join(ROOT, 'src', 'main', 'backup.mjs')).href);
+    catpack = await import(pathToFileURL(path.join(ROOT, 'src', 'main', 'catpack.mjs')).href);
     // A small local log of warnings and errors (never sent anywhere): it feeds "Copy diagnostics".
     appLog = createLog({ dir: path.join(app.getPath('userData'), 'logs') });
     tee(appLog);
     updater.cleanDownloads(path.join(app.getPath('userData'), 'updates'));
     userRoot = path.join(app.getPath('userData'), 'cats');
+    firstRun = isFirstRun(app.getPath('userData'));
     fs.mkdirSync(userRoot, { recursive: true });
     // A restore that was cut off part-way is put right before any cat is read.
     try { backup.recoverRestore(app.getPath('userData'), userRoot, fs); backup.cleanStaging(app.getPath('userData'), fs); } catch (err) { console.error('[DesktopPet] restore recovery failed', err); }
+    try { catpack.cleanImports(app.getPath('userData'), fs); } catch (err) { console.error('[DesktopPet] import cleanup failed', err); }
     catList = catstore.loadCats(catRoots());
     setLogWords();
     if (process.env.DP_DEBUG) {
@@ -643,11 +659,20 @@ function start() {
       ipcMain, fromApp, stockRoot: path.join(ROOT, 'assets', 'stock-cats'), userRoot,
       getCatIds: () => catList.cats.map(c => c.id), reloadCats,
     });
+    // Cat files (.deskycat): export a user cat through a save dialog, or add one from the bytes of a file. `out` is read
+    // after reloadCats(), which is where hideNewCatsPastMax hides a new cat past the sixth.
+    catpack.registerPacks({
+      ipcMain, fromApp, dialog, parentWindow: () => (live(appWin) ? appWin : undefined),
+      userRoot, userData: app.getPath('userData'), appVersion: app.getVersion(),
+      getCatIds: () => catList.cats.map(c => c.id), reloadCats, isShown: id => settingsLogic.isShown(settings, id),
+    });
     // The photo booth: the cats' own picture. Every channel (and app:getOpen) answers the app window only.
     booth = registerBooth({
       ipcMain, fromApp, dialog, clipboard, nativeImage, app, fsApi: fs, parentWindow: () => (live(appWin) ? appWin : undefined),
       getFrame: () => lastFrame, getState: () => ({ cats: catsPayload().cats, pairs: catList.pairs, settings }),
     });
+    // Cut out a photo pose in the app: the PNG arrives as bytes and main validates it (catstore.addPhotoPose).
+    registerPhotoPose({ ipcMain, fromApp, userRoot, reloadCats, addPhotoPose: catstore.addPhotoPose });
     // The 1.9.0 Behaviours: friendships, presence, diary, bed, laser, focus. It is an ES module like the other main-side .mjs files.
     // If it cannot be attached, the app runs without the 1.9.0 wiring (logged) instead of not starting at all.
     try {
@@ -663,6 +688,8 @@ function start() {
       });
       behaviours.start();
     } catch (err) { behaviours = null; bw = null; console.error('[DesktopPet] the Behaviours could not start; running without them', err); }
+    // "Give them a treat" from the app window (the welcome's button): { ok, why } with why one of paused / away / calm / laser / nocats / held / out.
+    appIpc.handle('treat:give', () => { let res; try { res = brain.giveTreat(); } catch (err) { console.error('[DesktopPet] the treat failed', err); res = { ok: false, why: 'out' }; } rebuildTray(); return res; });
     wiring.registerHotkey();   // Ctrl+Alt+H; the tray names it only when it registered
     await hideNewCatsPastMax([]);   // none known yet: the first six shown stay out, the ones the brain picks
     serveApp();
@@ -709,6 +736,9 @@ function start() {
     });
     app.on('will-quit', () => { if (!quitFlushed) finishBrain(brain, m => console.warn(m)); wiring.shutdown(); });   // a failed flush still lets the parts finish
     started = true;
+    // The treat's end tells the welcome (only 'eaten' counts); the page ignores it unless it is open. Rare and tiny, so not gated on a setting.
+    try { const treat = brain.part('treat'); if (treat) treat.listen(ev => { if (ev && ev.type === 'eaten') tellWelcome('treat'); }); } catch (err) { console.error('[DesktopPet] the welcome cannot hear the treat', err); }
+    if (firstRun) { firstRun = false; openApp(); if (booth) booth.openQueue.request('#/welcome', live(appWin) ? appWin : null); }
     if (openWhenStarted) { openWhenStarted = false; openApp(); }
   });
 }

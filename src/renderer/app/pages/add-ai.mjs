@@ -39,7 +39,9 @@ export function aiTab(app, { target, name }) {
           ? h('p', {}, "When the assistant says it's done, press RELOAD CATS and the photos show up on ", h('span', { text: target.name }), "'s page.")
           : h('p', {}, "When the assistant says it's done, press RELOAD CATS and ", name.span('your cat'), ' shows up under YOUR CATS.'),
         h('div', { class: 'row' }, reload), news)),
-      PRIVACY.map(t => h('p', { class: 'note privacy', text: t }))));
+      PRIVACY.map(t => h('p', { class: 'note privacy', text: t })),
+      // for a cat that exists, the no-AI way (the cut-out page)
+      target ? h('p', { class: 'note no-ai' }, 'No AI assistant? ', h('a', { href: `#/cutout?cat=${target.id}`, text: 'CUT OUT A PHOTO HERE' })) : null));
 
   pick.addEventListener('click', async () => {
     pick.disabled = true;

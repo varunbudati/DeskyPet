@@ -3,7 +3,7 @@
 // EXTRA_NAMES. They draw after the cats, from the brain's frame keys (frame.bird, frame.laser, frame.bed, frame.focus).
 // There is NO hit hook: an extra never takes a click. Nothing but a cat sprite (and the toy) is ever hit-tested, which is
 // the structural guarantee that the bed, bird and laser dot cannot catch clicks.
-export const EXTRA_NAMES = Object.freeze(['bird', 'bed', 'ring', 'laser']);   // each feature task appends its own (T9: bird, T5: bed, T8: the focus ring, T7: laser)
+export const EXTRA_NAMES = Object.freeze(['bird', 'bed', 'ring', 'laser', 'treat']);   // each feature task appends its own (T9: bird, T5: bed, T8: the focus ring, T7: laser)
 
 // Loads every listed extra once and returns { draw(frame, view), dispose() }. `load(name)` is injectable for tests.
 // A module that fails to load or throws while drawing is dropped (the cats keep working).

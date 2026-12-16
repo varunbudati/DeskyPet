@@ -834,6 +834,8 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     pollFocus() { ownerOf.get('focus')?.poll(); },   // the app calls it while the cats are away and tick() is not running
     onFocus(fn) { ownerOf.get('focus')?.listen(fn); },
     get focus() { return ownerOf.get('focus')?.info() ?? { state: 'idle', paused: false, remaining: 0, total: 0, minutesLeft: 0, presets: [25, 50], custom: settings.focusMinutes, activity: null }; },
+    // Put a treat out for the cats (parts/treat.mjs): { ok: true } or { ok: false, why } (see the part). No treat part: refused as 'out'.
+    giveTreat() { return ownerOf.get('treat')?.give() ?? { ok: false, why: 'out' }; },
     tossToy() {
       if (!world || quietUntil || held || awayWanted) return;
       const near = [...cats.values()].filter(c => !c.gone && !c.enter && !c.exit && !['sleep','cuddle','held'].includes(c.state) &&

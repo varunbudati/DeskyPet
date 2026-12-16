@@ -6,6 +6,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Platform: Windows | macOS | Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D4)
 
+![Two cats in the 3D look: one hops onto a window and strolls along its top, the other walks along the taskbar and climbs the side of another window; then they cuddle and one is petted](docs/images/hero.gif)
+
 Desk cats for Windows, macOS and Linux. They walk along the bottom of your screens, hop onto your windows and ride along when you drag one, nap, chase a toy and let you pet them. Two starter cats, Molly and Ciggy, come built in. Add your own cat from a few pickers, or from photos of the real one.
 
 ## About
@@ -15,11 +17,11 @@ DesktopPet is a free, open-source desktop companion built with Electron. It adds
 ### Features
 
 - Walk, climb, nap, chase toys, and interact with open windows
-- Pet and drag cats across one or more monitors
+- Pet cats and pick them up, across one or more monitors (not under Linux Wayland, which keeps the pointer private)
 - Use built-in pixel cats or add your own
 - Steer a cat like a game (Ctrl+Alt+K, or Steer a cat in the tray menu): arrows walk, Shift runs, Up jumps or climbs, Down hops down, Space pounces, S sits, L loafs, Z sleeps, Esc stops; or let her follow your mouse
 - Create a pixel cat with live coat and color pickers
-- Create a photo cat from local images with a guided AI workflow
+- Create a photo cat from local images with a guided AI workflow, or cut a photo out by hand inside the app with no AI at all (**new in 1.10.0**)
 - Switch to a 3D look, where each cat is a stylised 3D cat painted from her pixel design, at a smoothness you choose from 12 to 60 frames a second; it falls back to pixel art where 3D can't run
 - Dress a cat up: a Santa hat (Auto puts one on every cat Dec 20 to 26), a party hat (Auto on Dec 31), a bow, a bandana that matches her collar, or round glasses. Pick them on a cat's page; turn the automatic seasonal ones off with Seasonal hats in Settings. Shown on pixel and 3D cats; a cat drawn from real photos wears nothing (a cat without photos is drawn as pixel art in that look, and does wear hers)
 - A soft shadow under each cat that shrinks when she jumps (Shadows, in Settings and the tray menu), and in winter (Auto, Dec 1 to the end of February) a snow drift along the bottom of the screen, a dusting on window tops and paw prints that fade (Snow in winter, in Settings)
@@ -31,13 +33,37 @@ DesktopPet is a free, open-source desktop companion built with Electron. It adds
 - Quiet on your PC: the cats pause when the PC sleeps (and, on Windows and macOS, while the screen is locked), and they move at a lower frame rate on battery
 - Back up your cats and settings to one file, and copy a diagnostics report from Settings if something goes wrong
 - **Behaviours (new in 1.9.0):** cats who are friends play-fight and nap beside each other, each cat has a personality, they sleep at night and curl up when you leave, they lie in wait at the edge of a window, they have a cat bed, a bird visits, you can play with a laser pointer, and Focus for... puts them to sleep while you work. Each one is described under [Behaviours](#behaviours) below
+- **A welcome (new in 1.10.0):** the first time you run DesktopPet on a PC, three short steps show you how to pet a cat, pick one up and find the tray icon. Replay it any time from the Help and backup box at the bottom of Settings
+- **Give them a treat (new in 1.10.0):** a biscuit drops on the floor of the screen with the most cats, and the cats that are awake come over and sniff it until it is eaten (Play > Give them a treat in the tray, or the button in the welcome)
+- **Share a cat (new in 1.10.0):** save one of your own cats as a single `.deskycat` file and add a cat from one on this or another PC (see [Cat files](#cat-files))
 - Keep everything local: no accounts or telemetry
 
-![Cats on a desktop, pixel look](docs/images/desktop-pixel.png)
+### What they do
 
-Every cat has three looks, switched any time from the tray icon: **pixel art** (drawn in code), **real photos** (cut-outs of the actual cat) and **3D** (a stylised 3D cat painted from her pixel design; it falls back to pixel art where 3D can't run).
+<table>
+<tr>
+<td align="center" width="50%"><img src="docs/images/do-walk.gif" alt="A cat walking along the bottom of the screen" width="320"><br><b>Walk the screen</b><br>along the bottom of your screens</td>
+<td align="center" width="50%"><img src="docs/images/do-hop.gif" alt="A cat hopping onto a window and strolling along its top edge" width="320"><br><b>Hop onto windows</b><br>and stroll along their top edge</td>
+</tr>
+<tr>
+<td align="center"><img src="docs/images/do-climb.gif" alt="A cat climbing the side of a window" width="320"><br><b>Climb</b><br>up the side of a window to reach the top</td>
+<td align="center"><img src="docs/images/do-cuddle.gif" alt="Two cats cuddling, then one is petted and hearts float up" width="320"><br><b>Cuddle, and be petted</b><br>click a cat to pet her and she shows hearts</td>
+</tr>
+</table>
 
-![Cats on a desktop, photo look](docs/images/desktop-photo.png)
+They also nap, chase a toy you toss, come for a treat, and settle on a cushion you pin to a window ledge (see [Using it](#using-it)). The clips above are recorded from the built-in simulator ([tools/sim.html](tools/sim.html), re-recorded with `node tools/make-showcase.mjs`). On Linux under Wayland the cats stay along the bottom of the screen and can't be petted or picked up (see [Linux](#linux)).
+
+### Three looks
+
+Switch the look any time from the tray icon: **pixel art** (drawn in code), **real photos** (cut-outs of the actual cat) and **3D** (a stylised 3D cat painted from her pixel design; it falls back to pixel art where 3D can't run). Molly and Ciggy have all three. A cat you make with the pixel pickers has pixel and 3D, and is drawn as pixel art in the photo look until she has photos of her own.
+
+<table>
+<tr>
+<td align="center"><img src="docs/images/looks-pixel.gif" alt="Molly and Ciggy in the pixel look" width="300"><br><b>Pixel</b></td>
+<td align="center"><img src="docs/images/looks-photo.gif" alt="Molly and Ciggy in the photo look" width="300"><br><b>Photo</b></td>
+<td align="center"><img src="docs/images/looks-3d.gif" alt="Molly and Ciggy in the 3D look" width="300"><br><b>3D</b></td>
+</tr>
+</table>
 
 ## Install
 
@@ -88,11 +114,12 @@ npm run dist:mac   # build the .dmg for this Mac in dist/ (on macOS)
 
 ## Using it
 
-Everything is controlled from the tray icon (it may sit in the tray overflow). **Open DesktopPet** opens the app window: a card per cat, plus look (pixel, photo or 3D), 3D smoothness, size, activity, screens and start at login (called Start with Windows on Windows). The tray menu is grouped: **Play** (pin a perch, steer a cat, laser pointer), **Quiet & away** (Focus for..., hide the cats), **Pause**, **Look & feel** (look, size, activity, the cat bed) and **More** (screens, react to cursor, Start with Windows, or Start at login on macOS and Linux, and Behaviours).
+Everything is controlled from the tray icon (it may sit in the tray overflow). **Open DesktopPet** opens the app window: a card per cat, plus look (pixel, photo or 3D), 3D smoothness, size, activity, screens and start at login (called Start with Windows on Windows). The tray menu is grouped: **Play** (pin a perch, steer a cat, laser pointer, give them a treat, take a photo of the cats), **Quiet & away** (Focus for..., hide the cats), **Pause**, **Look & feel** (look, size, activity, the cat bed) and **More** (screens, react to cursor, Start with Windows, or Start at login on macOS and Linux, and Behaviours).
 
-- Click a cat to pet her, drag her to pick her up.
+- Click a cat to pet her, drag her to pick her up (not under Linux Wayland).
 - **3D smoothness** (Settings, shown while the look is 3D) sets how many frames a second a moving 3D cat is drawn at: 12, 20, 30 (the default) or 60. Higher is smoother and uses more CPU: with 6 large cats the app used about 11%, 15%, 49% and 104% more than the Pixel look at 12, 20, 30 and 60 (measured; see docs/ARCHITECTURE.md). Resting cats are redrawn about 4 times a second at any setting.
 - **Toss a toy** drops a felt mouse for the cats to bat.
+- **Give them a treat** (tray: **Play > Give them a treat**, or the button in the welcome) drops a biscuit on the floor of the screen with the most cats, near the middle. The cats that are awake and free come over, sniff it, and once the first has sniffed for a moment and the others have got there it is eaten and the ones who reached it are happy. A cat on a window hops down first; cats asleep or cuddling stay asleep. It does not come while the cats are paused or hidden, in quiet time or a focus session, or while the laser pointer is on, and it is not run with the laser. If nobody gets to it, it goes after about 45 seconds.
 - **Pin a perch** places a cushion on a window ledge for them to settle on.
 - **Focus for...** (in the tray under **Quiet & away**) replaced "Settle down for 25 minutes" in 1.9.0; see Behaviours below.
 - **Steer a cat** from the tray (or press Ctrl+Alt+K, Cmd+Option+K on a Mac; if another app already uses that shortcut, use the tray) to drive a cat (the hotkey picks the cat nearest the pointer; the tray picks by name); she goes back to her own life on Esc, on the hotkey again, or after a minute without input (moving the pointer counts as input, so the keys stay captured while you work with the mouse). While steering, the arrow keys, Space, S, L, Z and Esc don't reach other apps, with or without Shift. On Linux Wayland steering isn't available: Wayland keeps the pointer and other apps' keys private, so the tray entry is greyed out. It works on X11. She can cross to a neighbouring screen: hold the arrow at the edge, or move the pointer onto it.
@@ -100,7 +127,8 @@ Everything is controlled from the tray icon (it may sit in the tray overflow). *
 - **Presentations and full-screen games (Windows).** While a PowerPoint slideshow (or another app's presentation mode) or a full-screen game is running, the cats step out of the way by themselves and stroll back when it ends. The tray shows that they stepped out, with **Show them anyway** if you want them. Turn it off with **Hide in presentations** under Quiet & away, or in Settings. A maximised window or a video in a window doesn't count.
 - **Locked screen, sleep and battery.** The cats stop when the PC sleeps, and on Windows and macOS also while the screen is locked (Linux reports sleep only), and carry on when you are back. On battery they move at a lower frame rate (on Windows noticed within a minute of unplugging, on macOS at once, and on Linux where the system reports battery status), and a 3D cat is drawn at 12 frames a second at most.
 - **Reduce motion** (Settings, under Behaviour) is Auto (follows your system's reduced-motion setting), On or Off. When it applies, the cats don't roam between screens and don't chase the pointer. Your Activity choice is kept, and steering a cat yourself still works.
-- **Help and backup** (bottom of Settings) shows a diagnostics report you can copy when something goes wrong. Home folder, your user name and your cats' names are replaced. Read it before you send it. **Back up** saves your settings and every cat to one file; **Restore** reads one back, all or nothing: if anything in the file is wrong, nothing changes, and the cats it replaces are kept once in a `restore-undo` folder in DesktopPet's data folder. Restore leaves this PC's Start with Windows (Start at login on macOS and Linux) and screen choice alone. **Reset settings** puts the settings back to the defaults and keeps your cats.
+- **Help and backup** (bottom of Settings) shows a diagnostics report you can copy when something goes wrong. Home folder, your user name and your cats' names are replaced. Read it before you send it. **Back up** saves your settings and every cat to one file; **Restore** reads one back, all or nothing: if anything in the file is wrong, nothing changes, and the cats it replaces are kept once in a `restore-undo` folder in DesktopPet's data folder. Restore leaves this PC's Start with Windows (Start at login on macOS and Linux) and screen choice alone. **Reset settings** puts the settings back to the defaults and keeps your cats. **Show the welcome again** replays the three-step tour that opens by itself on a first run.
+- **The welcome** opens by itself once, on a brand-new profile (no settings and no cats folder yet). It has three steps: pet a cat, pick one up and put her down, and where the tray icon is. The first two steps finish by themselves when you do the thing, and SKIP ends the tour early. On a desktop where the cats can't be touched (Linux Wayland) it says so and you press NEXT instead; the treat button still works. An update from an earlier version never opens it.
 - Cats hide on a screen while a fullscreen app (video, game) covers it, and clicks pass straight through to your windows everywhere except on a cat.
 
 ![The Cats page](docs/images/app-cats.png)
@@ -131,9 +159,29 @@ Up to six cats can be out at once. Open the app window, choose **Add a cat**, th
 
 **Photo cat (with an AI assistant).** On the **Photo cat with AI** tab, choose the folder with your photos and copy the prompt it makes. Paste it into an AI coding assistant such as Claude Code, Codex or Cursor. The assistant follows the guide [docs/ADD_A_CAT.md](docs/ADD_A_CAT.md): it sets up Python, picks the best photo for each pose, cuts the cat out on your PC and writes the cat's folder. Press **Reload cats** and she appears. The installer ships the tools and the guide in its `resources\kit` folder, and when the Photo cat tab makes its prompt they are copied to the `kit` folder in DesktopPet's data folder, where the prompt points the assistant; your cats live in its `cats` folder. The data folder is `%APPDATA%\DesktopPet` on Windows, `~/Library/Application Support/DesktopPet` on macOS and `~/.config/DesktopPet` on Linux. You need Python 3.11 or newer; ffmpeg only if you want animated poses from videos.
 
+**Photo cat, no AI (new in 1.10.0).** Make the cat first (the pixel pickers are enough), open her page and choose **CUT OUT A PHOTO HERE**. Pick a photo (JPG, PNG or WebP; a HEIC photo from a phone must be saved as JPG first) or drop one on the page, paint over the cat with the soft brush, and press **MAGIC EDGES** to snap the paint to the colour edges around it. Watch the cut-out on a checkerboard, choose what the pose is for (sit, sleep, walk and so on), which way she faces and how tall she is on screen, and press **SAVE POSE**. It all happens on your PC with no AI model and no network, and only the finished cut-out is saved to her folder, not your photo. It is rough on whiskers and fluff: for the best cut-outs use the AI route. It works for cats you added, not for Molly and Ciggy.
+
+### Cat files
+
+A cat you added can be saved as one file and added again on this PC or another. Open her page and press **EXPORT CAT FILE** to save `<name>.deskycat` (Molly and Ciggy are not exported: they come with the app). The file holds her design and the photos she uses, and nothing else: no settings, no folder paths, and the photo details (such as camera and place tags) are stripped from the pictures. To add a cat from a file, press **IMPORT A CAT FILE...** on the Add a cat page, or drop the file on the app window. A file bigger than 25 MB is refused. The file is checked before anything is added, and a cat file never overwrites a cat: if the name is taken she gets a different folder name, and if six cats are already out she is added but starts hidden (the page tells you). Only add cat files from people you trust.
+
 ## Privacy
 
-The app never touches the network on its own: no telemetry, no accounts, and no automatic updates check. The Check for updates button in Settings sends one request to GitHub, only when you click it, to read the latest release number. If a newer version is out, **Download and install** downloads that version's file for your system from the GitHub release, checks it against the SHA-256 checksum GitHub lists for it, and installs it: on Windows, macOS and with the AppImage DesktopPet then starts again on the new version; the .deb opens in your software installer. That happens only when you click it. The app also keeps a small local log of warnings and errors in its data folder (a `logs` folder: bounded in size, with your home folder and name replaced, and never sent anywhere); it feeds the diagnostics report you copy yourself. The cat diary keeps only counts, in a file on this PC, and turning it off deletes the file (see Behaviours). The photo booth draws only the cats, from the app's own picture of them, and never captures your screen or any window; a photo is written only where you save it, or to the clipboard when you press Copy. Your settings and cats stay in DesktopPet's data folder (`%APPDATA%\DesktopPet`, `~/Library/Application Support/DesktopPet` on macOS, `~/.config/DesktopPet` on Linux). Cutting a cat out of a photo runs locally (the cut-out model is a one-time download of about 224 MB by the tools, not by the app). The one exception is the AI route: the assistant you choose reads your photos to pick poses, so they are seen by that AI service. Use only photos you are happy to share with it. Photos with people in them are best left out.
+The app never touches the network on its own: no telemetry, no accounts, and no automatic updates check. The Check for updates button in Settings sends one request to GitHub, only when you click it, to read the latest release number. If a newer version is out, **Download and install** downloads that version's file for your system from the GitHub release, checks it against the SHA-256 checksum GitHub lists for it, and installs it: on Windows, macOS and with the AppImage DesktopPet then starts again on the new version; the .deb opens in your software installer. That happens only when you click it.
+
+Everything else stays on your PC, in DesktopPet's data folder (`%APPDATA%\DesktopPet` on Windows, `~/Library/Application Support/DesktopPet` on macOS, `~/.config/DesktopPet` on Linux): your settings, your cats, and a small local log of warnings and errors in a `logs` folder (bounded in size, with your home folder and name replaced, and never sent anywhere). It feeds the diagnostics report you copy yourself. The cat diary keeps only counts, in a file on this PC, and turning it off deletes the file (see Behaviours). The photo booth draws only the cats, from the app's own picture of them, and never captures your screen or any window; a photo is written only where you save it, or to the clipboard when you press Copy. A cat file and the in-app cut-out use no network either.
+
+Cutting a cat out of a photo with the AI route runs locally (the cut-out model is a one-time download of about 224 MB by the tools, not by the app). The one exception is that route itself: the assistant you choose reads your photos to pick poses, so they are seen by that AI service. Use only photos you are happy to share with it. Photos with people in them are best left out.
+
+The full list, with what is stored and where, is in [docs/PRIVACY.md](docs/PRIVACY.md).
+
+## Help
+
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md): short answers (SmartScreen and Gatekeeper warnings, Wayland, no tray icon, CPU use, a cat that doesn't appear).
+- [docs/PRIVACY.md](docs/PRIVACY.md): what is stored on your PC and the only things sent over the network.
+- [CONTRIBUTING.md](CONTRIBUTING.md): run it from source, run the checks, submit a cat or a fix.
+- [SECURITY.md](SECURITY.md): how to report a security problem privately.
+- Found a bug or have an idea? Open an [issue](https://github.com/varunbudati/DeskyPet/issues/new/choose) and pick a form.
 
 ## Development
 
@@ -155,7 +203,7 @@ The simulator and previews are plain pages; serve the repo root with `python -m 
 - `http://127.0.0.1:8765/tools/app-preview.html#/cats` shows the app window with a stubbed backend (`?clean` hides the test-only cats)
 - `http://127.0.0.1:8765/tools/poses.html` shows every pixel pose
 
-How the code fits together is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+How the code fits together is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
