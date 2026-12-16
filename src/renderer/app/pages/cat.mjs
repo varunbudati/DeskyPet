@@ -11,6 +11,9 @@ import { photoUrl } from '../../logic/metrics.mjs';
 import { statusLine, canShow, catPatch, collarPatch, accessoryPatch } from '../status.mjs';
 import { catSummary, pixelNote, poseTiles, errorText } from '../catinfo.mjs';
 import { sizeRow } from './cat-size.mjs';
+import * as friendLine from './friend-line.mjs';
+import * as personalityBox from './personality-box.mjs';
+import * as diaryBox from './diary-box.mjs';
 import { h, swatches, segmented, posePlayer, gonePanel, fitCanvas, designOf } from '../ui.mjs';
 
 const BLOCKED = 'Six cats is the most at once — hide one first.';
@@ -185,8 +188,10 @@ function catView(root, app, first, startLeaving, stopLeaving) {
     foot = h('div', { class: 'foot-area' }, bar);
   }
 
+  // Behaviour boxes (friends line, personality, diary): each module's mount() gives null until its feature is installed.
+  const slots = [friendLine, personalityBox, diaryBox].map(m => m.mount({ app, cat, user })).filter(Boolean);
   root.append(h('section', { class: 'page cat-page' },
-    head, h('div', { class: 'cat-cols' }, pixelBox, photoBox), foot));
+    head, h('div', { class: 'cat-cols' }, pixelBox, photoBox), ...slots.map(x => x.el), foot));
 
   /* ---------- keeping it current ---------- */
   const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
@@ -236,10 +241,11 @@ function catView(root, app, first, startLeaving, stopLeaving) {
     update(what) {
       if (what === 'status' || what === 'displays') refreshStatus();
       else refresh();
+      for (const x of slots) x.update?.(what);
     },
     // The same cat, read again (her name, design or photos may differ).
-    setCat(next) { cat = next; showCat(); refresh(); },
-    destroy() { player.stop(); clearTimeout(blockTimer); clearInterval(dayTimer); },
+    setCat(next) { cat = next; showCat(); refresh(); for (const x of slots) x.setCat?.(next); },
+    destroy() { player.stop(); clearTimeout(blockTimer); clearInterval(dayTimer); for (const x of slots) x.destroy?.(); },
   };
 }
 

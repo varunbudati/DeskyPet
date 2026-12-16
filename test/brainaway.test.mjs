@@ -23,7 +23,7 @@ function seeded(seed) {
 
 function rig({ displays = [A], windows = [], settings = {}, seed = 7, withWorld = true } = {}) {
   let clock = 100, wallClock = 5000;
-  const brain = createBrain({ now: () => clock, wall: () => wallClock, random: seeded(seed), cats: starters });
+  const brain = createBrain({ now: () => clock, wall: () => wallClock, random: seeded(seed), partRandom: seeded(seed + 500), cats: starters });
   brain.setSettings({ activity: 'playful', ...settings });
   if (withWorld) brain.setWorld({ windows, displays });
   let frame = null;
@@ -348,7 +348,7 @@ test('away: setAway(true) cancels a perch being placed; the activity reads not-p
 
 test('away: frame cats carry leaving while they walk out; the frame that makes brain.away true carries snow: null', () => {
   let clock = 100;
-  const brain = createBrain({ now: () => clock, wall: () => clock, random: seeded(7), cats: starters, today: () => new Date(2026, 11, 24) });
+  const brain = createBrain({ now: () => clock, wall: () => clock, random: seeded(7), partRandom: seeded(507), cats: starters, today: () => new Date(2026, 11, 24) });
   brain.setSettings({ activity: 'playful', snow: 'auto' });
   brain.setWorld({ windows: [], displays: [A] });
   let f = brain.tick();

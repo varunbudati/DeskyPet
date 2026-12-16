@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { computeWorld } from '../src/renderer/logic/surfaces.mjs';
-import { ACTIVITY, chooseAction, planAscent, planRoam, wantsCuddle, ledgeAboveAt, surfaceBelowAt } from '../src/renderer/logic/behavior.mjs';
+import { ACTIVITY, IDENTITY, WEIGHT_KEYS, combineMods, chooseAction, planAscent, planRoam, wantsCuddle, ledgeAboveAt, surfaceBelowAt } from '../src/renderer/logic/behavior.mjs';
 
 const A = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, work: { x: 48, y: 0, width: 1872, height: 1080 } };
 const B = { id: 2, bounds: { x: 1920, y: 0, width: 2560, height: 1440 }, work: { x: 1968, y: 0, width: 2512, height: 1440 } };
@@ -238,4 +238,59 @@ test('the reduced profile (reduce motion) never roams and is the calmest walker'
   assert.ok(ACTIVITY.reduced.walk < ACTIVITY.calm.walk + 1 && ACTIVITY.reduced.sleep >= ACTIVITY.calm.sleep);
   const world = computeWorld([], [A, B]);
   for (let s = 1; s <= 300; s++) assert.notEqual(chooseAction(cat(400), world, seeded(s), 'reduced').type, 'roam');
+});
+
+// A generator that counts its draws, so "draw-for-draw identical" is checkable.
+const counted = seed => { const r = seeded(seed); const f = () => { f.n++; return r(); }; f.n = 0; return f; };
+
+test('behavior: neutral mods are draw-for-draw identical over 400 seeds', () => {
+  const world = computeWorld([win(1, 450, 880, 750, 1080), win(2, 900, 300, 1400, 850)], [A, B]);
+  const cats = [
+    { ...cat(500), traits: { likesHeights: true } },
+    { ...cat(800, { type: 'ledge', id: 2, y: 300 }), traits: { inspectsEdges: true } },
+    cat(300, { type: 'ledge', id: 1, y: 880 }),
+    cat(1200),
+  ];
+  const neutral = [undefined, IDENTITY, combineMods(), combineMods(IDENTITY, null, {}), { weights: {} }, {}];
+  for (const activity of ['calm', 'normal', 'playful', 'reduced']) {
+    for (let seed = 1; seed <= 400; seed++) {
+      const c = cats[seed % cats.length];
+      const base = counted(seed), want = chooseAction(c, world, base, activity);
+      for (const mods of neutral) {
+        const r = counted(seed);
+        assert.deepEqual(chooseAction(c, world, r, activity, mods), want, `${activity} seed ${seed}`);
+        assert.equal(r.n, base.n, `draws, ${activity} seed ${seed}`);
+      }
+    }
+  }
+  assert.deepEqual(wantsCuddle(cat(100), cat(130), () => 0.2), wantsCuddle(cat(100), cat(130), () => 0.2, 1));
+});
+
+test('behavior: mods multiply: weights, rest, reach, and combineMods ignores junk', () => {
+  const world = computeWorld([], D);
+  const c = cat(500);
+  const tally = mods => {
+    const n = {};
+    for (let s = 1; s <= 600; s++) { const a = chooseAction(c, world, seeded(s), 'normal', mods); n[a.type] = (n[a.type] || 0) + 1; }
+    return n;
+  };
+  const base = tally(IDENTITY);
+  const sleepy = tally(combineMods({ weights: { sleep: 8 } }));
+  assert.ok(sleepy.sleep > base.sleep * 1.5, 'sleep weight raises sleeps');
+  assert.equal(tally(combineMods({ weights: { walk: 0 } })).walk ?? 0, 0);
+  const slow = chooseAction(c, world, () => 0.5, 'normal', combineMods({ weights: { sit: 100 } }));
+  assert.equal(slow.type, 'sit');
+  const long = chooseAction(c, world, () => 0.5, 'normal', combineMods({ weights: { sit: 1000 }, rest: 2 }));
+  const norm = chooseAction(c, world, () => 0.5, 'normal', combineMods({ weights: { sit: 1000 } }));
+  assert.equal(long.dur, norm.dur * 2);
+  const m = combineMods({ speed: 2, weights: { walk: 3 } }, { speed: 1.5, weights: { walk: 2, bogus: 9 } }, { speed: NaN, rest: 'x' }, null);
+  assert.equal(m.speed, 3); assert.equal(m.weights.walk, 6); assert.equal(m.rest, 1); assert.equal(m.weights.bogus, undefined);
+  assert.deepEqual(Object.keys(IDENTITY.weights), [...WEIGHT_KEYS]);
+  assert.ok(Object.isFrozen(IDENTITY) && Object.isFrozen(IDENTITY.weights));
+  // reach: a ledge that a hop cannot span with reach 1 can be hopped with a longer reach
+  const w2 = computeWorld([win(1, 900, 640, 1500, 1080)], D);
+  const far = cat(500);
+  const hops = reach => { let n = 0; for (let s = 1; s <= 300; s++) if (planAscent(far, w2, seeded(s), reach)?.method === 'hop') n++; return n; };
+  assert.equal(hops(1), 0);
+  assert.ok(hops(3) > 0);
 });

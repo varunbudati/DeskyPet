@@ -71,6 +71,8 @@ contextBridge.exposeInMainWorld('petApp', {
   onChange: cb => ipcRenderer.on('settings', (_e, s) => cb(s)),
   // The cat list again after any reload (from this window or elsewhere).
   onCats: cb => ipcRenderer.on('cats:changed', (_e, list) => cb(list)),
+  // The cat diary (counts kept on this PC): { enabled, today, days }. Main answers the app window only.
+  getDiary: () => invoke('diary:get'),
   // About once a second while the window is open: { [id]: { state, screen } }.
   onStatus: cb => ipcRenderer.on('cats:status', (_e, s) => cb(s)),
 });

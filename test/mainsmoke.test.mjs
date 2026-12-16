@@ -1,0 +1,35 @@
+// main.js has to start. It is loaded in a child process against a stubbed `electron` module (test/fixtures/mainsmoke.cjs) and the
+// app-ready callback is run to the end. Source-text pins never ran the file, which is how an undefined `Notification` got through.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+function run(env = {}) {
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('./fixtures/mainsmoke.cjs', import.meta.url))], { encoding: 'utf8', timeout: 60000, env: { ...process.env, ...env } });
+  const line = (r.stdout || '').split('\n').find(l => l.startsWith('SMOKE '));
+  assert.ok(line, 'the smoke run printed no result: ' + (r.stderr || '').slice(0, 800));
+  return JSON.parse(line.slice(6));
+}
+
+test('main.js start-up runs to the end with no undefined name and attaches the Behaviours', () => {
+  const out = run();
+  assert.equal(out.error, null, String(out.error));
+  const logged = out.logs.join('\n');
+  assert.ok(!/ReferenceError|could not start/.test(logged), logged.slice(0, 800));
+  assert.ok(out.handles.includes('diary:get'), 'the Behaviours wiring was not attached (no diary channel)');
+  assert.ok(out.appOn.includes('before-quit'), 'the quit flush was not registered, so start-up stopped early');
+});
+
+// On Linux a SIGTERM (logout, shutdown, kill) quits through before-quit; once the flush held it, the second app.quit()
+// closed the windows but never reached will-quit, and the app kept running (found by the Linux CI on the 1.9.0 PR).
+test('a held quit that never reaches will-quit (a SIGTERM on Linux) still exits once everything is written', () => {
+  const out = run({ SMOKE_QUIT: '1' });
+  assert.equal(out.error, null, String(out.error));
+  const q = out.quitRun;
+  assert.equal(q.firstPrevented, true, 'the first before-quit holds the quit for the flush');
+  assert.equal(q.quitCalls, 1, 'the flush ends in app.quit()');
+  assert.equal(q.secondPrevented, false, 'the second before-quit lets the quit through');
+  assert.equal(q.exitAtOnce, null, 'it does not exit at once: a normal quit finishes by itself');
+  assert.equal(q.exitCode, 0, 'it exits when will-quit never came');
+});

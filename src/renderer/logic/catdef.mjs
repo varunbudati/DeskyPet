@@ -14,8 +14,13 @@ export const DEFAULT_PIXEL = Object.freeze({
   nose: '#d0928a', earIn: '#d9a597', fur: 'fluffy',
 });
 
+// How she carries herself (logic/personality.mjs has what each does). Listed here, not imported: the AI kit ships this file
+// and validate_cat.mjs on their own, so catdef.mjs cannot depend on another logic file.
+export const PERSONALITIES = Object.freeze(['balanced', 'lazy', 'zoomies', 'shy', 'clingy', 'curious']);
+export const DEFAULT_PERSONALITY = 'balanced';
+
 export const DEFAULT_TRAITS = Object.freeze({
-  likesHeights: false, inspectsEdges: false, rollChance: 0.3, rollSeconds: 2.4,
+  personality: DEFAULT_PERSONALITY, likesHeights: false, inspectsEdges: false, rollChance: 0.3, rollSeconds: 2.4,
 });
 
 const COLOUR_KEYS = ['coat', 'stripe', 'light', 'eyes', 'tag', 'nose', 'earIn'];
@@ -71,6 +76,7 @@ function normalizeTraits(raw) {
   const r = isObj(raw) ? raw : {};
   const d = DEFAULT_TRAITS;
   return {
+    personality: pick(r.personality, PERSONALITIES, d.personality),
     likesHeights: bool(r.likesHeights, d.likesHeights),
     inspectsEdges: bool(r.inspectsEdges, d.inspectsEdges),
     rollChance: inRange(r.rollChance, 0, 1, d.rollChance),

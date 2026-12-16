@@ -27,7 +27,7 @@ function seeded(seed) {
 }
 function rig({ displays = [A], windows = [], settings = {}, seed = 7 } = {}) {
   let clock = 100, wall = 5000;
-  const brain = createBrain({ now: () => clock, wall: () => wall, random: seeded(seed), cats: starters });
+  const brain = createBrain({ now: () => clock, wall: () => wall, random: seeded(seed), partRandom: seeded(seed + 500), cats: starters });
   brain.setSettings({ activity: 'playful', ...settings });
   brain.setWorld({ windows, displays });
   let frame = null;

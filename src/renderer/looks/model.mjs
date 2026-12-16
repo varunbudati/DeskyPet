@@ -12,6 +12,7 @@ import { clone as cloneSkinned } from '../vendor/three/SkeletonUtils.js';
 import { coatOf } from './coat.mjs';
 import { pixelAnchor, PIXEL_HEIGHT } from '../logic/metrics.mjs';
 import { LW, LH } from './pixel.mjs';
+import { BW, BH } from './bed.mjs';
 import { DEFAULT_BANDANA } from '../logic/accessories.mjs';
 
 const RAD = Math.PI / 180;
@@ -153,6 +154,7 @@ function markRestored() {
   if (!unusable) return;
   unusable = false; supportedCache = undefined;
   cacheEpoch++;                       // every cat repaints
+  resetBed();                         // the bed object is made afresh and its picture painted again
   run(restoredCbs);
 }
 // For the simulator: force a loss / restore of the shared context (WEBGL_lose_context).
@@ -196,6 +198,7 @@ export function disposeAll() {
   }
   if (model) { try { model.scene.traverse(o => { o.geometry?.dispose?.(); }); } catch { /* nothing to free */ } }
   model = null; loadPromise = null; cacheEpoch++;
+  resetBed();
 }
 function setup() {
   if (renderer) return;
@@ -424,7 +427,8 @@ export function wear(inst, acc, bandana) {
 
 /* ---------- per-cat instance ---------- */
 
-const FACE_KEY = { blink: 'blink', happy: 'happy', sleep: 'sleep', wide: 'wide' };
+// face -> the model's morph target. `chatter` (a bird watcher's quick jaw) has no target of its own: wide eyes, so it never flickers to a neutral face between wide and chatter.
+export const FACE_KEY = { blink: 'blink', happy: 'happy', sleep: 'sleep', wide: 'wide', chatter: 'wide' };
 function makeInstance(id) {
   const root = cloneSkinned(model.scene);
   const mats = {};
@@ -619,6 +623,57 @@ export function draw(sprite, { design, pose, face = 'open', t, since = 0, facing
   c.clearRect(0, 0, w, h);
   c.drawImage(renderer.domElement, 0, canvasH - h, w, h, 0, 0, w, h);
   return true;
+}
+
+/* ---------- the cat bed (the bed object only; the cats are not touched) ---------- */
+
+// A squashed torus for the rim, a dish inside it and a base disc, in the cats' own scene and light (1 unit = 1 logical pixel, origin = the
+// middle of the floor under it). Painted once per look and size by the overlay extra (extras/bed.mjs), not per frame.
+// A lost GPU context (or disposeAll) throws the object away; the next drawBed makes it again, and bedGeneration() changes so the extra repaints.
+let bedObj = null, bedGen = 0;
+export const bedGeneration = () => bedGen;
+function resetBed() {
+  if (bedObj) { try { bedObj.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.(); }); } catch { /* already gone */ } }
+  bedObj = null; bedGen++;
+}
+function makeBed() {
+  const g = new THREE.Group();
+  const cloth = new THREE.MeshLambertMaterial({ color: 0xdb8a76 });
+  const dish = new THREE.MeshLambertMaterial({ color: 0xa6615a });
+  const base = new THREE.MeshLambertMaterial({ color: 0x9d4a42 });
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(27, 7, 16, 56), cloth);
+  rim.rotation.x = Math.PI / 2; rim.scale.set(1, 1, 0.75); rim.position.y = 5.25;
+  const inner = new THREE.Mesh(new THREE.CylinderGeometry(27, 27, 2, 48), dish);
+  inner.position.y = 3;
+  const floor = new THREE.Mesh(new THREE.CylinderGeometry(30, 30, 3, 48), base);
+  floor.position.y = 1.5;
+  g.add(floor, inner, rim);
+  return g;
+}
+
+// Paint the bed into `canvas` (2D, already sized BW x BH logical pixels at scale * dpr).
+export function drawBed(canvas, scale, dpr) {
+  if (!model) throw new Error('3D look not loaded');
+  if (unusable) throw new Error('3D look unavailable: the WebGL context was lost');
+  setup();
+  if (!bedObj) bedObj = makeBed();
+  const w = BW * scale * dpr, h = BH * scale * dpr;
+  camera.left = -BW / 2; camera.right = BW / 2; camera.top = 18; camera.bottom = 18 - BH;
+  camera.updateProjectionMatrix();
+  if (w > canvasW || h > canvasH) {
+    canvasW = Math.max(canvasW, w); canvasH = Math.max(canvasH, h);
+    renderer.setSize(canvasW, canvasH, false);
+  }
+  renderer.setViewport(0, 0, w, h);
+  renderer.setScissor(0, 0, w, h);
+  renderer.clear();
+  scene.add(bedObj);
+  renderer.render(scene, camera);
+  scene.remove(bedObj);
+  const c = canvas.getContext('2d');
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, w, h);
+  c.drawImage(renderer.domElement, 0, canvasH - h, w, h, 0, 0, w, h);
 }
 
 export function dispose(sprite) {

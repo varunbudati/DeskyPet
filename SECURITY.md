@@ -6,7 +6,7 @@ Security fixes go into the latest release only. To update, use **Check for updat
 
 | Version | Supported |
 | ------- | --------- |
-| 1.8.x (latest release) | Yes |
+| 1.9.x (latest release) | Yes |
 | Anything older than the latest release | No |
 
 ## What counts
@@ -20,6 +20,8 @@ Reports are welcome about:
 - cat files and how the app loads them from `%APPDATA%\DesktopPet\cats` (on macOS `~/Library/Application Support/DesktopPet/cats`, on Linux `~/.config/DesktopPet/cats`) (for example, a cat folder that can make the app run code or read files it shouldn't);
 - the add-a-cat kit tools in `tools/` that ship with the app;
 - the update check and Download and install.
+
+The 1.9.0 behaviours add no network use and no new dependency. Two things are new on disk and on screen, and both are in scope. The **cat diary** keeps counts per cat and per day (nap time, windows landed on, pets, cuddles, plays, how far she wandered) in `diary.json` next to `settings.json`, written only by the main process (a temporary file, then a rename; a corrupt, empty or oversized file is set aside as `diary.json.bak`). It holds counts, cat ids and dates only: no times of day, no window titles, no display ids, no screenshots. It is read by the app window alone, through an app-window-only channel (`diary:get`), is never sent anywhere, and switching **Keep a diary** off deletes the file. **Day and presence** reads how long the PC has been idle from the system (`powerMonitor`, in the main process only) once a second while Day and presence is on; that number is used to decide whether the cats curl up, is never saved, logged or sent to a window, and nothing records what you typed or clicked. Focus for... shows one silent system notification, "Break time", with no buttons, no sound and no link, and only when a session ends. The cat bed, the bird, the laser dot and the focus ring are drawn in the overlays, are never hit-tested and cannot catch a click, so they cannot take input meant for another app. The only global shortcut added is Esc, and it is held only while you are placing the cat bed.
 
 The photo booth and the IPC guard are in scope too. The booth (the Photo page) draws only the cats, from the brain's last frame that main hands it; it never captures the screen, a window, the desktop or the camera, and nothing in the app calls a capture API. Its handlers (`photo:save`, `photo:copy`, `app:getOpen`) check the PNG header (signature, at most 4096 a side, a pixel cap) before decoding and again after, and Save writes only to the path the user picks in the Save dialog. Every `ipcMain.handle` channel (settings, help and backup, cats, adopt, booth, updates) answers the app window only: a message from an overlay or any other sender is refused with `null` and runs nothing, and a test fails if `main.js` has an unguarded `handle` or an extra `ipcMain.on`. A way around that guard, or a way to get the booth to include anything but the cats, is a report worth sending.
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULTS, FPS3D, SIZE, REDUCE_MOTION, normalizeSettings, isShown, hideNewPastMax, motionReduced } from '../src/renderer/logic/settings.mjs';
+import { DEFAULTS, BONDS_MAX, FPS3D, SIZE, REDUCE_MOTION, normalizeSettings, isShown, hideNewPastMax, motionReduced } from '../src/renderer/logic/settings.mjs';
 
 test('missing settings load as the defaults', () => {
   assert.deepEqual(normalizeSettings(undefined), DEFAULTS);
@@ -47,7 +47,8 @@ test('an old v0.1 settings object round-trips unchanged', () => {
     look: 'photo', display: 2779098405, size: 'L', activity: 'calm', cursorPlay: false, startWithWindows: true, paused: false,
     cats: { molly: { shown: true, collar: '#7c3fa9' }, ciggy: { shown: false, collar: '#cc2a30' } },
   };
-  assert.deepEqual(normalizeSettings(old), { ...old, fps3d: 30, seasonal: true, reduceMotion: 'auto', hideInPresentations: true, shadows: true, snow: 'auto' });
+  assert.deepEqual(normalizeSettings(old), { ...old, fps3d: 30, seasonal: true, reduceMotion: 'auto', hideInPresentations: true, shadows: true, snow: 'auto',
+    friendship: true, bonds: {}, dayPresence: true, lastMorning: '', diary: true, bed: { on: false, x: null }, birds: true, focusMinutes: 40 });   // 1.9.0 keys at their defaults
 });
 
 test('isShown defaults to true', () => {
@@ -146,4 +147,77 @@ test('shadows and snow go through normalizeSettings, so backup and restore carry
   const s = normalizeSettings({ shadows: false, snow: 'off' });
   assert.deepEqual([s.shadows, s.snow], [false, 'off']);
   assert.deepEqual(normalizeSettings(JSON.parse(JSON.stringify(s))), s);
+});
+
+test('settings: new 1.9.0 keys default, normalise bad values (bonds with unknown ids, huge maps, NaN focusMinutes -> 40, lastMorning not a date -> empty)', () => {
+  const d = normalizeSettings(undefined);
+  assert.deepEqual([d.friendship, d.dayPresence, d.diary, d.birds, d.focusMinutes, d.lastMorning, d.bed, d.bonds], [true, true, true, true, 40, '', { on: false, x: null }, {}]);
+  for (const bad of [NaN, Infinity, 'x', null, {}]) assert.equal(normalizeSettings({ focusMinutes: bad }).focusMinutes, 40, String(bad));
+  assert.equal(normalizeSettings({ focusMinutes: 0 }).focusMinutes, 1);
+  assert.equal(normalizeSettings({ focusMinutes: 9999 }).focusMinutes, 180);
+  assert.equal(normalizeSettings({ focusMinutes: 25.4 }).focusMinutes, 25);
+  for (const bad of ['', 'yesterday', '2026-13-40', '2026-02-30', 20261215, '2026-1-5', '2026-12-15T00:00']) assert.equal(normalizeSettings({ lastMorning: bad }).lastMorning, '', String(bad));
+  assert.equal(normalizeSettings({ lastMorning: '2026-12-15' }).lastMorning, '2026-12-15');
+  for (const bad of ['yes', 1, null]) { const s = normalizeSettings({ friendship: bad, dayPresence: bad, diary: bad, birds: bad }); assert.deepEqual([s.friendship, s.dayPresence, s.diary, s.birds], [true, true, true, true]); }
+  assert.deepEqual(normalizeSettings({ bed: { on: 'x', x: NaN } }).bed, { on: false, x: null });
+  assert.deepEqual(normalizeSettings({ bed: { on: true, x: 420 } }).bed, { on: true, x: 420 });
+  assert.deepEqual(normalizeSettings({ bed: 'yes' }).bed, { on: false, x: null });
+  // bonds: sorted pair keys of slug ids, 0..100, zeros dropped, junk dropped
+  const b = normalizeSettings({ bonds: { 'ciggy+molly': 42.5, 'molly+ciggy': 10, 'a+a': 5, 'Bad Id+molly': 5, 'x+y+z': 5, 'p+q': NaN, 'q+r': 'a', 'r+s': 250, 's+t': -3, 't+u': 0, 'u+v': Infinity } }).bonds;
+  assert.deepEqual(b, { 'ciggy+molly': 42.5, 'r+s': 100 });
+  assert.deepEqual(normalizeSettings({ bonds: [1, 2] }).bonds, {});
+  const huge = {};
+  for (let i = 0; i < 500; i++) huge[`cat${String(i).padStart(3, '0')}+zed`] = 1 + (i % 100) * 0.5;
+  const kept = normalizeSettings({ bonds: huge }).bonds;
+  assert.equal(Object.keys(kept).length, BONDS_MAX);
+  assert.ok(Math.min(...Object.values(kept)) >= 44, 'the strongest are kept');
+  const s = normalizeSettings({ bonds: { 'a+b': 5 } });
+  assert.equal(normalizeSettings(s).bonds['a+b'], 5, 'idempotent');
+  assert.notEqual(normalizeSettings(undefined).bed, DEFAULTS.bed, 'no shared objects with DEFAULTS');
+});
+
+test('settings: a 1.8.0 backup restores with the new keys at their defaults, a 1.9.0 backup restores them', async () => {
+  const { settingsAfterRestore } = await import('../src/main/backup.mjs');
+  const v180 = normalizeSettings({ look: 'photo', size: 'L', snow: 'off', cats: { molly: { size: 1.15 } } });   // what a 1.8.0 file holds
+  const old = { ...v180 };
+  for (const k of ['friendship', 'bonds', 'dayPresence', 'lastMorning', 'diary', 'bed', 'birds', 'focusMinutes']) delete old[k];
+  const restored = settingsAfterRestore(normalizeSettings(old), normalizeSettings({}), ['molly']);
+  assert.deepEqual([restored.friendship, restored.dayPresence, restored.diary, restored.birds, restored.focusMinutes, restored.bed, restored.bonds, restored.lastMorning],
+    [true, true, true, true, 40, { on: false, x: null }, {}, '']);
+  assert.equal(restored.look, 'photo');
+  const v190 = normalizeSettings({ friendship: false, bonds: { 'ciggy+molly': 61 }, dayPresence: false, lastMorning: '2026-12-14', diary: false, bed: { on: true, x: 900 }, birds: false, focusMinutes: 55 });
+  const back = settingsAfterRestore(normalizeSettings(JSON.parse(JSON.stringify(v190))), normalizeSettings({}), ['molly', 'ciggy']);
+  for (const k of ['friendship', 'bonds', 'dayPresence', 'lastMorning', 'diary', 'bed', 'birds', 'focusMinutes']) assert.deepEqual(back[k], v190[k], k);
+});
+
+test('settings: bonds naming an unknown cat are pruned once the cat list is known, kept when it is not', async () => {
+  const { pruneBonds } = await import('../src/renderer/logic/settings.mjs');
+  const bonds = normalizeSettings({ bonds: { 'ciggy+molly': 50, 'ciggy+gone-cat': 30, 'gone-cat+molly': 20 } }).bonds;
+  assert.equal(Object.keys(bonds).length, 3, 'normalisation alone cannot know the cats');
+  assert.deepEqual(pruneBonds(bonds, ['molly', 'ciggy']), { 'ciggy+molly': 50 });
+  assert.deepEqual(pruneBonds(bonds, new Set(['molly', 'ciggy', 'gone-cat'])), bonds);
+  assert.deepEqual(pruneBonds(bonds, []), {}, 'a known, empty list prunes all');
+  assert.deepEqual(pruneBonds(bonds, null), bonds, 'no list, no prune');
+  assert.deepEqual(pruneBonds(bonds, undefined), bonds);
+  assert.notEqual(pruneBonds(bonds, null), bonds, 'a copy');
+  assert.deepEqual(pruneBonds(undefined, ['a']), {});
+});
+
+test('settings: pruneBonds runs on a loaded cat list and leaves settings untouched when nothing changes; an empty/failed list never prunes', async () => {
+  const { bondsPrunePatch } = await import('../src/renderer/logic/settings.mjs');
+  const s = normalizeSettings({ bonds: { 'ciggy+molly': 50, 'ciggy+gone': 30 } });
+  assert.deepEqual(bondsPrunePatch(s, [{ id: 'molly' }, { id: 'ciggy' }], []), { bonds: { 'ciggy+molly': 50 } });
+  assert.equal(bondsPrunePatch(normalizeSettings({ bonds: { 'ciggy+molly': 50 } }), [{ id: 'molly' }, { id: 'ciggy' }], []), null, 'nothing to drop: no write');
+  assert.equal(bondsPrunePatch(normalizeSettings({}), [{ id: 'molly' }], []), null, 'no bonds');
+  for (const bad of [[], null, undefined, 'x', {}]) assert.equal(bondsPrunePatch(s, bad, []), null, 'never prunes with ' + JSON.stringify(bad));
+});
+
+test('settings: a cat that failed to load keeps its bonds; only a cat with no folder is pruned', async () => {
+  const { bondsPrunePatch } = await import('../src/renderer/logic/settings.mjs');
+  const s = normalizeSettings({ bonds: { 'ciggy+molly': 50, 'ciggy+half-saved': 30, 'gone+molly': 20 } });
+  const cats = [{ id: 'molly' }, { id: 'ciggy' }];
+  const problems = [{ id: 'half-saved', dir: 'x', errors: ['cannot read cat.json: EBUSY'] }];
+  assert.deepEqual(bondsPrunePatch(s, cats, problems), { bonds: { 'ciggy+molly': 50, 'ciggy+half-saved': 30 } }, 'only the cat with no folder goes');
+  assert.equal(bondsPrunePatch(s, cats, undefined), null, 'no record of failed cats: prefer not pruning');
+  assert.equal(bondsPrunePatch(s, cats, 'x'), null);
 });

@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const local = path.join(here, 'catdef.mjs');
-const { normalizeCat, slugify, isSafeRelPath, RESERVED_IDS, MAX_STATE_POSES } = await import(
+const { normalizeCat, slugify, isSafeRelPath, RESERVED_IDS, MAX_STATE_POSES, PERSONALITIES } = await import(
   pathToFileURL(fs.existsSync(local) ? local : path.join(here, '..', 'src', 'renderer', 'logic', 'catdef.mjs')).href);
 
 const BRAIN_STATES = ['walk', 'stand', 'sit', 'pet', 'loaf', 'sleep', 'jump', 'fall', 'climb', 'held', 'cuddle', 'stretch', 'bat', 'bellyroll'];
@@ -58,6 +58,10 @@ export function validateCatDir(dir) {
 
   for (const k of Object.keys(raw)) if (!KNOWN_KEYS.includes(k)) warnings.push(`unknown top-level key "${k}" is ignored`);
   if (!isObj(raw.pixel)) warnings.push('no "pixel" design: the pixel look will use the default tabby; write one to match the coat');
+
+  if (isObj(raw.traits) && raw.traits.personality !== undefined && !PERSONALITIES.includes(raw.traits.personality)) {
+    warnings.push(`traits.personality ${JSON.stringify(raw.traits.personality)} is not one of ${PERSONALITIES.join(', ')}: the cat will be balanced`);
+  }
 
   const photos = raw.photos;
   if (photos === undefined) warnings.push('no "photos": the cat will use its pixel design in the photo look too');

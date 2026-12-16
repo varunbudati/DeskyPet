@@ -150,3 +150,9 @@ test('reloadNews: the asked-for cat with the same poses but redone pictures is u
   const skipped = reloadNews({ before: [before], after: [after], problems: [{ id: 'pumpkin', errors: ['pose x: missing file x.png'] }], target: 'pumpkin' });
   assert.equal(skipped.text, 'Pumpkin is updated. Some poses were skipped: pose x: missing file x.png.');
 });
+
+test('catSummary: a personality other than balanced is named before the traits', () => {
+  const cat = personality => ({ pixel: { ...DEFAULT_PIXEL, pattern: 'tabby', coat: '#9c7c50' }, traits: { personality, likesHeights: true, inspectsEdges: false } });
+  assert.equal(catSummary(cat('curious'), '#7c3fa9'), 'brown tabby · purple collar · curious · likes high perches');
+  assert.equal(catSummary(cat('balanced'), '#7c3fa9'), 'brown tabby · purple collar · likes high perches');
+});

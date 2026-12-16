@@ -17,6 +17,60 @@ export const ACTIVITY = {
 };
 
 const REST = { sit: [3, 6], loaf: [4, 8], sleep: [8, 15] };
+
+// The mods seam: a cat's tendencies, all neutral by default. Personalities and day-and-presence each supply a
+// partial object (any field may be missing); the brain combines them with combineMods(). Neutral mods change
+// nothing: every multiplier is exactly 1, so decisions are draw-for-draw identical (test/behavior.test.mjs).
+//   weights: multipliers on the action weights; speed: walking speed; reach: how far a hop reaches;
+//   rest: how long sit/loaf/sleep last; cuddle: how often she goes to cuddle; cursor: how far away she notices the pointer;
+//   burst, follow: reserved multipliers (a personality's burst and follow chances are in logic/parts/personality.mjs).
+//   Added for 1.9.0 (personalities): play, laser, bird (multipliers on how often she joins a play fight, chases the laser,
+//   watches a bird; read by those parts as `api.modsOf(c).play ?? 1`), gap (spacing from the other cat), inspect (chance a
+//   ledge walk ends at the edge), stroll (the farthest a plain walk goes, px: the smallest wins, Infinity = whole span),
+//   cursorWait (seconds between her reactions to the cursor: the largest wins, 0 = the brain's own), and the flags
+//   flees (backs away from the cursor), perchHigh (prefers the highest ledge), inspects (inspects edges): any one true wins.
+export const WEIGHT_KEYS = Object.freeze(['sleep', 'walk', 'sit', 'loaf', 'ascend', 'descend', 'roam']);
+const neutralWeights = () => { const w = {}; for (const k of WEIGHT_KEYS) w[k] = 1; return w; };
+const SCALARS = ['speed', 'reach', 'rest', 'cuddle', 'cursor', 'burst', 'follow', 'play', 'laser', 'bird', 'gap', 'inspect'];
+const FLAGS = ['flees', 'perchHigh', 'inspects'];
+const neutralMods = () => {
+  const out = { weights: neutralWeights(), stroll: Infinity, cursorWait: 0 };
+  for (const k of SCALARS) out[k] = 1;
+  for (const k of FLAGS) out[k] = false;
+  return out;
+};
+export const IDENTITY = Object.freeze({ ...neutralMods(), weights: Object.freeze(neutralWeights()) });
+const num = v => typeof v === 'number' && Number.isFinite(v);
+const memo = new WeakMap();   // frozen partials -> their combination (a personality is a frozen constant: no allocation per tick)
+function combineNow(list) {
+  const out = neutralMods();
+  for (const m of list) {
+    if (!m) continue;
+    for (const k of SCALARS) if (num(m[k])) out[k] *= m[k];
+    for (const k of FLAGS) if (m[k] === true) out[k] = true;
+    if (num(m.stroll) && m.stroll > 0) out.stroll = Math.min(out.stroll, m.stroll);
+    if (num(m.cursorWait) && m.cursorWait > out.cursorWait) out.cursorWait = m.cursorWait;
+    if (m.weights) for (const k of WEIGHT_KEYS) if (num(m.weights[k])) out.weights[k] *= m.weights[k];
+  }
+  return out;
+}
+// Inputs that are all frozen objects are combined once (the result is frozen too and shared); anything else is computed fresh.
+// The memo walk allocates nothing (no filter, no key list); what is left per call is the rest array of the call itself.
+export function combineMods(...list) {
+  let node = memo, n = 0;
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i];
+    if (m === null || m === undefined) continue;
+    if (typeof m !== 'object' || !Object.isFrozen(m)) return combineNow(list);
+    let next = node.get(m);
+    if (!next) { next = new WeakMap(); node.set(m, next); }
+    node = next; n++;
+  }
+  if (n === 0) return combineNow(list);
+  let done = node.get(memo);
+  if (!done) { done = combineNow(list); Object.freeze(done.weights); Object.freeze(done); node.set(memo, done); }
+  return done;
+}
 const between = (rng, a, b) => a + rng() * (b - a);
 const blocked = (world, displayId) => !!world.blocked?.has(displayId);
 
@@ -82,17 +136,17 @@ export function surfaceBelowAt(cat, world, x) {
   return { tx: Math.min(Math.max(x, l.x0 + hw), Math.max(l.x0 + hw, l.x1 - hw)), ty: s.y, surface: s };
 }
 
-export function planAscent(cat, world, rng) {
+export function planAscent(cat, world, rng, reach = 1, perchHigh = false) {
   const options = ledgesAbove(cat, world);
   if (!options.length) return null;
   const highest = Math.min(...options.map(l => l.y));
-  const candidates = cat.traits?.likesHeights && rng() < 0.75 ? options.filter(l => l.y === highest) : options;
+  const candidates = (cat.traits?.likesHeights || perchHigh) && rng() < 0.75 ? options.filter(l => l.y === highest) : options;
   const ledge = candidates[Math.floor(rng() * candidates.length)];
   const hw = cat.halfWidth;
   const tx = between(rng, ledge.x0 + hw, ledge.x1 - hw);
 
   const methods = ['leap'];
-  if (Math.abs(tx - cat.x) <= HOP_DX && cat.y - ledge.y <= HOP_DY) methods.push('hop');
+  if (Math.abs(tx - cat.x) <= HOP_DX * reach && cat.y - ledge.y <= HOP_DY * reach) methods.push('hop');
   const climb = climbOption(cat, world, ledge);
   if (climb) methods.push('climb');
 
@@ -114,7 +168,7 @@ export function floorBeside(cat, world, dir) {
 }
 
 // A jump to another screen's floor: `target` (an unblocked floor) when given, else a random one.
-export function planRoam(cat, world, rng, target = null) {
+export function planRoam(cat, world, rng, target = null, reach = 1) {
   if (cat.surface.type !== 'floor') return null;
   const cur = floorById(world, cat.surface.id);
   const others = world.floors.filter(f => f !== cur && !blocked(world, f.id));
@@ -126,35 +180,39 @@ export function planRoam(cat, world, rng, target = null) {
   const edgeX = dir === 1 ? cur.x1 - hw : dir === -1 ? cur.x0 + hw : clampToFloor(cur, cat.x, hw);
   const into = rng() * ROAM_LANDING;
   const tx = dir === 1 ? to.x0 + hw + into : dir === -1 ? to.x1 - hw - into : clampToFloor(to, edgeX, hw);
-  const method = Math.abs(tx - edgeX) <= HOP_DX && cur.y - to.y <= HOP_DY ? 'hop' : 'leap';
+  const method = Math.abs(tx - edgeX) <= HOP_DX * reach && cur.y - to.y <= HOP_DY * reach ? 'hop' : 'leap';
   return { edgeX, tx, ty: to.y, surface: { type: 'floor', id: to.id, y: to.y }, method };
 }
 
-export function chooseAction(cat, world, rng, activity = 'normal') {
+export function chooseAction(cat, world, rng, activity = 'normal', mods = IDENTITY) {
   const w = { ...(ACTIVITY[activity] || ACTIVITY.normal) };
+  const mw = mods.weights, rest = mods.rest ?? 1, reach = mods.reach ?? 1, high = mods.perchHigh === true;
+  const restFor = type => [REST[type][0] * rest, REST[type][1] * rest];
   if (cat.traits?.likesHeights) w.ascend *= 1.5;
   if (!ledgesAbove(cat, world).length) w.ascend = 0;
   if (cat.surface.type !== 'ledge') w.descend = 0;
   if (cat.surface.type !== 'floor' || world.floors.filter(f => !blocked(world, f.id)).length < 2) w.roam = 0;
+  if (mw) for (const k of WEIGHT_KEYS) w[k] *= mw[k] ?? 1;
   const type = weightedPick(w, rng);
   const hw = cat.halfWidth;
 
   if (type === 'walk') {
     const span = spanOf(cat, world);
-    if (span.x1 - span.x0 < 2 * hw + 10) return { type: 'sit', dur: between(rng, ...REST.sit) };
-    if (cat.traits?.inspectsEdges && cat.surface.type === 'ledge' && rng() < 0.5) {
+    if (span.x1 - span.x0 < 2 * hw + 10) return { type: 'sit', dur: between(rng, ...restFor('sit')) };
+    if ((cat.traits?.inspectsEdges || mods.inspects === true) && cat.surface.type === 'ledge' && rng() < 0.5 * (mods.inspect ?? 1)) {
       const facing = cat.x < (span.x0 + span.x1) / 2 ? -1 : 1;
       return { type: 'inspectEdge', tx: facing < 0 ? span.x0 + hw : span.x1 - hw, facing };
     }
-    return { type, tx: between(rng, span.x0 + hw, span.x1 - hw) };
+    const stroll = mods.stroll ?? Infinity;   // lazy cats only go a short way: the neutral bounds are the whole span, as before
+    return { type, tx: between(rng, Math.max(span.x0 + hw, cat.x - stroll), Math.min(span.x1 - hw, cat.x + stroll)) };
   }
   if (type === 'ascend') {
-    const plan = planAscent(cat, world, rng);
-    return plan ? { type, plan } : { type: 'sit', dur: between(rng, ...REST.sit) };
+    const plan = planAscent(cat, world, rng, reach, high);
+    return plan ? { type, plan } : { type: 'sit', dur: between(rng, ...restFor('sit')) };
   }
   if (type === 'roam') {
-    const plan = planRoam(cat, world, rng);
-    return plan ? { type, plan } : { type: 'sit', dur: between(rng, ...REST.sit) };
+    const plan = planRoam(cat, world, rng, null, reach);
+    return plan ? { type, plan } : { type: 'sit', dur: between(rng, ...restFor('sit')) };
   }
   if (type === 'descend') {
     const tx = cat.x + (rng() * 2 - 1) * DESCEND_RANGE;
@@ -162,13 +220,13 @@ export function chooseAction(cat, world, rng, activity = 'normal') {
     const landX = surface.type === 'floor' ? clampToFloor(floorById(world, surface.id), tx, hw) : tx;
     return { type, tx: landX, ty: surface.y, surface };
   }
-  return { type, dur: between(rng, ...REST[type]) };
+  return { type, dur: between(rng, ...restFor(type)) };
 }
 
 const sameSurface = (a, b) => a.type === b.type && a.id === b.id;
 
-export function wantsCuddle(a, b, rng) {
+export function wantsCuddle(a, b, rng, mult = 1) {
   if (!sameSurface(a.surface, b.surface)) return false;
   if (Math.abs(a.x - b.x) > CUDDLE_RANGE) return false;
-  return rng() < 0.35;
+  return rng() < 0.35 * mult;
 }
