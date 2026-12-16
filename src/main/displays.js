@@ -89,6 +89,12 @@ function frameTouches(frame, b, margin = FRAME_MARGIN) {
   return frame.cats.some(c => near(c.x, c.y)) ||
     (!!frame.toy && near(frame.toy.x, frame.toy.y)) ||
     (!!frame.cushion && near(frame.cushion.x, frame.cushion.y)) ||
+    // 1.9.0: the bird and the laser dot count where they are; the bed keeps an overlay alive and drawn even with no cat on that
+    // display; a focus ring sits just above its sleepers (its display is the one its x and y are on).
+    (!!frame.bird && near(frame.bird.x, frame.bird.y)) ||
+    (!!frame.laser && near(frame.laser.x, frame.laser.y)) ||
+    (!!frame.bed && near(frame.bed.x, frame.bed.y)) ||
+    (Array.isArray(frame.focus?.rings) && frame.focus.rings.some(g => near(g.x, g.y))) ||
     frame.floaties.some(f => near(f.x, f.y));
 }
 

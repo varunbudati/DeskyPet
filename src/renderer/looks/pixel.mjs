@@ -328,7 +328,7 @@ function headPat(g, H, st) {
 function eye(g, ex, ey, st, face) {
   ex = Math.round(ex); ey = Math.round(ey);
   if (face === 'open') { px(g, ex, ey, st.eye, 3, 3); px(g, ex + 1, ey, st.pupil, 1, 3); px(g, ex, ey, st.hl); }
-  else if (face === 'wide') { px(g, ex, ey, st.eye, 3, 3); px(g, ex + 1, ey + 1, st.pupil); px(g, ex, ey, st.hl); }
+  else if (face === 'wide' || face === 'chatter') { px(g, ex, ey, st.eye, 3, 3); px(g, ex + 1, ey + 1, st.pupil); px(g, ex, ey, st.hl); }
   else if (face === 'happy') { px(g, ex, ey + 1, OUTLINE); px(g, ex + 1, ey, OUTLINE); px(g, ex + 2, ey + 1, OUTLINE); }
   else if (face === 'sleep') { px(g, ex, ey + 1, OUTLINE); px(g, ex + 1, ey + 2, OUTLINE); px(g, ex + 2, ey + 1, OUTLINE); }
   else px(g, ex, ey + 1, OUTLINE, 3, 1);
@@ -344,6 +344,7 @@ function headDet(g, H, st, face) {
   const nx = Math.round(x + fx - 1), ny = Math.round(y + 2);
   px(g, nx, ny, st.nose, 2, 1);
   px(g, nx - 1, ny + 1, st.stripe); px(g, nx + 2, ny + 1, st.stripe); px(g, nx, ny + 2, st.stripe, 2, 1);
+  if (face === 'chatter') px(g, nx - 1, ny + 2, OUTLINE, 4, 2);   // the bird chatter: jaw open (quick, visual only)
   if (st.collar) { L(g, x - 5.5, y + 7.4, x + 6, y + 7.4, 2, st.collar); px(g, Math.round(x + fx - 1), Math.round(y + 8), st.tag, 2, 2); }
 }
 

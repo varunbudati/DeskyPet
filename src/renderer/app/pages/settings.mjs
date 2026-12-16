@@ -4,6 +4,7 @@ import { h, segmented, toggle } from '../ui.mjs';
 import { helpBox } from './help.mjs';
 import { FPS3D } from '../../logic/settings.mjs';
 import { sharedAwayStore } from '../away.mjs';
+import { mountBehaviours } from '../behaviours.mjs';
 
 // The setting keeps its old name everywhere; only Windows calls it Start with Windows.
 const loginLabel = platform => (platform && platform !== 'win32' ? 'Start at login' : 'Start with Windows');
@@ -159,6 +160,7 @@ export function mount(root, app) {
   const stopAway = away.subscribe(a => { present.el.hidden = !a.presentingSupported; });
   const upd = updatesBox();
   const help = helpBox();
+  const behaviours = mountBehaviours(app);   // null until a behaviour is installed
   const field = (id, title, ...kids) => h('div', { class: 'field' }, h('h2', { class: 'lbl', id, text: title }), ...kids);
   root.append(h('section', { class: 'page settings-page' },
     h('h1', { class: 'sr', text: 'SETTINGS' }),   // the page has no visible title; its sections are h2
@@ -176,7 +178,7 @@ export function mount(root, app) {
         field('screens-h', 'SCREENS', screens.el, h('p', { class: 'note', text: 'With every screen on, cats walk from one to the next.' }))),
       h('div', { class: 'box wide' },
         field('steer-h', 'STEERING', h('p', { class: 'note', text: `Steer a cat like a game: ${window.petApp?.platform === 'darwin' ? '⌘⌥K' : 'Ctrl+Alt+K'}, or from the tray.` }))),
-      upd.box, help.box)));
+      behaviours?.el, upd.box, help.box)));
 
   function refresh() {
     const s = state.settings;
@@ -187,6 +189,7 @@ export function mount(root, app) {
     // A saved screen that isn't plugged in counts as all screens (main does the same).
     screens.set(state.displays.some(d => d.id === s.display) ? s.display : '');
     for (const { key, sw, auto } of switches) sw.checked = auto ? s[key] !== 'off' : !!s[key];
+    behaviours?.refresh(s);
   }
 
   fillScreens(); refresh();

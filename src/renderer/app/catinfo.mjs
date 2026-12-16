@@ -73,6 +73,7 @@ export function catSummary(cat, collar) {
   const p = cat.pixel;
   const parts = [(PATTERN_WORDS[p.pattern] || PATTERN_WORDS.solid)(coatName(p.coat))];
   parts.push(collar ? `${collarName(collar)} collar` : 'no collar');
+  if (cat.traits?.personality && cat.traits.personality !== 'balanced') parts.push(cat.traits.personality);
   if (cat.traits?.likesHeights) parts.push('likes high perches');
   if (cat.traits?.inspectsEdges) parts.push('inspects edges');
   return parts.join(' · ');

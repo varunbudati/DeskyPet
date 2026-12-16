@@ -17,6 +17,7 @@
     "fur": "fluffy"
   },
   "traits": {
+    "personality": "clingy",
     "likesHeights": false,
     "inspectsEdges": true,
     "rollChance": 0.4,

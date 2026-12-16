@@ -63,6 +63,8 @@ test('tray: Steer a cat has a radio per shown cat, Stop steering only while stee
   assert.equal(sub({}, { ...actions }).enabled, false, 'nothing to steer: disabled');
   assert.equal(sub({}, { ...acts, steerSupported: false }).enabled, false, 'Wayland without a pointer: greyed out');
   assert.equal(sub({}, { ...acts, steerSupported: true }).enabled, true);
+  assert.equal(sub({}, { ...acts, laser: true }).enabled, false, 'greyed out while the laser is on (the docs say so)');
+  assert.equal(sub({}, { ...acts, laser: false }).enabled, true);
 });
 
 // ---- 1.7.0 grouped tray ----
@@ -74,16 +76,16 @@ const snap = (o = {}) => ({ reasons: { pause: false, hide: false, presenting: fa
 
 test('tray: top-level order and labels', () => {
   const t = tpl({ paused: true }, { presentingSupported: true }, [{ id: 'm', name: 'Molly' }]);
-  assert.deepEqual(labels(t), ['Open DesktopPet', 'Toss a toy', 'Play', 'Settle down for 25 minutes', 'Quiet && away', 'Pause (hide cats)', 'Molly', 'Look && feel', 'More', 'Quit']);
+  assert.deepEqual(labels(t), ['Open DesktopPet', 'Toss a toy', 'Play', 'Quiet && away', 'Pause (hide cats)', 'Molly', 'Look && feel', 'More', 'Quit']);
   const pause = find(t, 'Pause (hide cats)');
   assert.equal(pause.type, 'checkbox');
   assert.equal(pause.checked, true);
   assert.equal(find(tpl({}), 'Pause (hide cats)').checked, false);
-  assert.deepEqual(find(tpl(), 'Play').submenu.map(i => i.label).filter(Boolean), ['Pin a perch…', 'Steer a cat', 'Take a photo of the cats']);
-  assert.deepEqual(find(tpl({}, { presentingSupported: true }), 'Quiet && away').submenu.map(i => i.label), ['Hide for 15 minutes', 'Hide for 1 hour', 'Hide until tomorrow', 'Hide until I bring them back', undefined, 'Hide in presentations']);
-  assert.deepEqual(find(tpl(), 'More').submenu.map(i => i.label), ['Screens', 'React to cursor', 'Start with Windows']);
+  assert.deepEqual(find(tpl(), 'Play').submenu.map(i => i.label).filter(Boolean), ['Pin a perch…', 'Steer a cat', 'Laser pointer', 'Take a photo of the cats']);
+  assert.deepEqual(find(tpl({}, { presentingSupported: true }), 'Quiet && away').submenu.map(i => i.label), ['Focus for...', undefined, 'Hide for 15 minutes', 'Hide for 1 hour', 'Hide until tomorrow', 'Hide until I bring them back', undefined, 'Hide in presentations']);
+  assert.deepEqual(find(tpl(), 'More').submenu.map(i => i.label), ['Screens', 'React to cursor', 'Start with Windows', 'Behaviours']);
   const lf = find(tpl(), 'Look && feel').submenu;
-  assert.deepEqual(lf.map(i => i.type === 'separator' ? '--' : i.label), ['Look', 'Pixel art', 'Real photos', '3D', '--', 'Size', 'Small', 'Medium', 'Large', '--', 'Activity', 'Calm', 'Normal', 'Playful', '--', 'Shadows']);
+  assert.deepEqual(lf.map(i => i.type === 'separator' ? '--' : i.label), ['Look', 'Pixel art', 'Real photos', '3D', '--', 'Size', 'Small', 'Medium', 'Large', '--', 'Activity', 'Calm', 'Normal', 'Playful', '--', 'Shadows', 'Cat bed', 'Place the cat bed...']);
   assert.ok(['Look', 'Size', 'Activity'].every(h => lf.find(i => i.label === h).enabled === false));
 });
 
@@ -97,7 +99,7 @@ test('tray: Take a photo of the cats sits in Play, is on only with a cat out and
   assert.equal(n, 1);
   assert.equal(photo(out, { paused: true }).enabled, false, 'paused');
   assert.equal(photo({ ...out, away: snap({ reasons: { hide: true } }) }).enabled, false, 'hidden');
-  assert.equal(labels(tpl({}, out, [{ id: 'm', name: 'Molly' }])).length, 10, 'top-level count unchanged');
+  assert.equal(labels(tpl({}, out, [{ id: 'm', name: 'Molly' }])).length, 9, 'top-level count unchanged');
 });
 
 test('tray: Shadows is a checkbox in Look && feel after Activity; it saves { shadows } and is on by default', () => {
@@ -122,15 +124,15 @@ test('tray: ampersand in a cat name and in group labels doubled', () => {
   assert.ok(find(folded, 'Cats (3 of 4 out)').submenu.some(i => i.label === 'A && B'));
 });
 
-test('tray: top-level count <= 12 for 0..3 cats and <= 11 for 4, 6 and 8 cats; 4+ cats fold into "Cats (n of m out)"', () => {
+test('tray: top-level count <= 11 for 0..3 cats and <= 10 for 4, 6 and 8 cats (Settle down is gone); 4+ cats fold into "Cats (n of m out)"', () => {
   for (const n of [0, 1, 2, 3]) {
     const t = tpl({}, {}, mk(n));
-    assert.ok(labels(t).length <= 12, `${n} cats: ${labels(t).length}`);
+    assert.ok(labels(t).length <= 11, `${n} cats: ${labels(t).length}`);
     assert.ok(!t.some(i => /^Cats \(/.test(i.label || '')), 'inline up to 3');
   }
   for (const n of [4, 6, 8]) {
     const t = tpl({}, {}, mk(n));
-    assert.ok(labels(t).length <= 11, `${n} cats: ${labels(t).length}`);
+    assert.ok(labels(t).length <= 10, `${n} cats: ${labels(t).length}`);
     const g = t.find(i => /^Cats \(/.test(i.label || ''));
     assert.equal(g.label, `Cats (${n} of ${n} out)`);
     assert.equal(g.submenu.length, n);
@@ -148,13 +150,13 @@ test('tray: a group with one entry renders inline', () => {
   assert.equal(g[0].label, 'Play');
 });
 
-test('tray: no submenu inside Quiet & away; deepest path is Play > Steer a cat > cat', () => {
+test('tray: Quiet & away holds one submenu (Focus for...); deepest path is Play > Steer a cat > cat', () => {
   const depth = (items, d = 1) => Math.max(0, ...items.map(i => i.submenu ? depth(i.submenu, d + 1) : d));
   const t = tpl({}, { presentingSupported: true, steerables: [{ id: 'a', name: 'A' }], away: snap() }, mk(5));
-  assert.ok(find(t, 'Quiet && away').submenu.every(i => !i.submenu));
-  assert.equal(depth(t), 3, 'Play > Steer a cat > cat is the only third level');
+  assert.deepEqual(find(t, 'Quiet && away').submenu.filter(i => i.submenu).map(i => i.label), ['Focus for...']);
+  assert.equal(depth(t), 3, 'Play > Steer a cat > cat and Quiet && away > Focus for... > N minutes are the third levels');
   assert.equal(depth(find(t, 'Play').submenu, 2), 3);
-  for (const l of ['Quiet && away', 'Look && feel', 'More']) assert.ok(depth(find(t, l).submenu, 2) <= (l === 'More' ? 3 : 2), l);
+  for (const l of ['Quiet && away', 'Look && feel', 'More']) assert.ok(depth(find(t, l).submenu, 2) <= (l === 'Look && feel' ? 2 : 3), l);
 });
 
 test('tray: hidden shows Bring the cats back (+ hotkey text only when registered) and the back-label line; presenting shows the status line and Show them anyway', () => {
@@ -177,7 +179,7 @@ test('tray: hidden shows Bring the cats back (+ hotkey text only when registered
   assert.ok(!find(shown, 'Show them anyway') && !find(shown, 'Stepped out: presentation or full-screen game'), 'after Show them anyway the rows are gone');
 });
 
-test('tray: Toss/Pin/Settle/Steer/Hide disabled while paused, hidden or presenting', () => {
+test('tray: Toss/Pin/Focus/Steer/Hide disabled while paused, hidden or presenting', () => {
   const st = [{ id: 'a', name: 'A' }];
   const states = {
     paused: [{ paused: true }, { away: snap({ paused: true, reasons: { pause: true } }), steerables: st }],
@@ -190,7 +192,7 @@ test('tray: Toss/Pin/Settle/Steer/Hide disabled while paused, hidden or presenti
     assert.equal(find(t, 'Toss a toy').enabled, false, name);
     assert.equal(find(play, 'Pin a perch…').enabled, false, name);
     assert.equal(find(play, 'Steer a cat').enabled, false, name);
-    assert.equal(find(t, 'Settle down for 25 minutes').enabled, false, name);
+    assert.equal(find(find(t, 'Quiet && away').submenu, 'Focus for...').enabled, false, name);
   }
   const hide = find(tpl({ paused: true }, { away: snap({ paused: true, reasons: { pause: true } }) }), 'Quiet && away').submenu;
   assert.ok(hide.filter(i => /^Hide (for|until)/.test(i.label || '')).every(i => i.enabled === false), 'Hide choices off while paused');
@@ -219,27 +221,27 @@ test('tray: Hide choices call hideFor; Hide in presentations only when presentin
   for (const a of [{}, { presentingSupported: false }]) {
     const sub = find(tpl({}, a), 'Quiet && away').submenu;
     assert.ok(!sub.some(i => i.label === 'Hide in presentations'));
-    assert.ok(!sub.some(i => i.type === 'separator'), 'no dangling separator');
+    assert.ok(sub.at(-1).type !== 'separator' && sub.filter(i => i.type === 'separator').length === 1, 'only the separator under Focus for..., none dangling');
   }
 });
 
-test('tray: nothing from later releases appears', () => {
-  const t = tpl({}, { toggleLaser() {}, giveTreat() {}, startFocus() {}, toggleBed() {}, dnd: true }, mk(2));
+test('tray: nothing from later releases (no peek, no hotkey)', () => {
+  const t = tpl({}, { peek() {}, giveTreat() {}, dnd: true, laserHotkey: 'Ctrl+Alt+L' }, mk(2));
   const all = [];
   (function walk(items) { for (const i of items) { all.push(i.label || ''); if (i.submenu) walk(i.submenu); } })(t);
-  assert.ok(!all.some(l => /Laser|Focus|\bBed\b|Treat|Do Not Disturb|Busy/i.test(l)), all.join('|'));
+  assert.ok(!all.some(l => /Peek|Treat|Do Not Disturb|Busy|Ctrl\+|Alt\+/i.test(l)), all.join('|'));
+  assert.ok(!all.some(l => /Settle down|End quiet time/.test(l)), 'the old quiet entry is gone');
 });
 
 test('tray: every old action is still reachable and enabled as before', () => {
   const calls = [];
-  const a = { openApp: () => calls.push('open'), tossToy: () => calls.push('toss'), beginPin: () => calls.push('pin'), removePin: () => calls.push('rm'), toggleQuiet: () => calls.push('quiet'), quit: () => calls.push('quit'), pinned: true, placing: false };
+  const a = { openApp: () => calls.push('open'), tossToy: () => calls.push('toss'), beginPin: () => calls.push('pin'), removePin: () => calls.push('rm'), quit: () => calls.push('quit'), pinned: true, placing: false };
   const ch = [];
   const t = menuTemplate({ cats: {}, cursorPlay: true, startWithWindows: false }, [{ id: 7, bounds: {}, size: {} }].slice(0, 0), 1, p => ch.push(p), a, mk(1), 2);
-  find(t, 'Open DesktopPet').click(); find(t, 'Toss a toy').click(); find(t, 'Settle down for 25 minutes').click(); find(t, 'Quit').click();
+  find(t, 'Open DesktopPet').click(); find(t, 'Toss a toy').click(); find(t, 'Quit').click();
   const play = find(t, 'Play').submenu;
   find(play, 'Pin a perch…').click(); find(play, 'Remove perch').click();
-  assert.deepEqual(calls, ['open', 'toss', 'quiet', 'quit', 'pin', 'rm']);
-  assert.equal(find(tpl({}, { quiet: true }), 'End quiet time').enabled, true);
+  assert.deepEqual(calls, ['open', 'toss', 'quit', 'pin', 'rm']);
   assert.equal(find(tpl({}, { quiet: true }), 'Toss a toy').enabled, false);
   assert.equal(find(find(tpl({}, { placing: true }), 'Play').submenu, 'Cancel perch placement').enabled, true);
   const lf = find(t, 'Look && feel').submenu;
@@ -249,4 +251,103 @@ test('tray: every old action is still reachable and enabled as before', () => {
   find(t, 'Pause (hide cats)').click({ checked: true });
   assert.deepEqual(ch, [{ look: 'photo' }, { size: 'L' }, { activity: 'playful' }, { cursorPlay: false }, { startWithWindows: true }, { paused: true }]);
   assert.equal(find(more, 'Screens').submenu[0].label, 'All screens (roam freely)');
+});
+
+const sub = (t, label) => find(t, label).submenu;
+const quietGroup = t => sub(t, 'Quiet && away');
+
+test('tray: Laser pointer is in Play and disabled while away, calm, steering and without a pointer', () => {
+  const calls = [];
+  const ok = { laserAvailable: true, laserWhy: null, laser: false, toggleLaser: () => calls.push('laser') };
+  const laser = (a = {}, s = {}) => sub(tpl(s, { ...ok, ...a }), 'Play').find(i => /^Laser pointer/.test(i.label || ''));
+  const base = laser();
+  assert.equal(base.type, 'checkbox');
+  assert.equal(base.checked, false);
+  assert.equal(base.enabled, true);
+  base.click();
+  assert.deepEqual(calls, ['laser']);
+  assert.equal(laser({ laser: true }).checked, true, 'checked while a session runs');
+  assert.equal(laser({}, { paused: true }).enabled, false, 'paused');
+  assert.equal(laser({ away: snap({ reasons: { hide: true }, backLabel: 'x' }) }).enabled, false, 'hidden');
+  assert.equal(laser({ away: snap({ reasons: { presenting: true }, presenting: true }) }).enabled, false, 'presenting');
+  assert.equal(laser({ quiet: true, laserWhy: 'calm', laserAvailable: false }).enabled, false, 'calm');
+  assert.equal(laser({ steering: 'molly', laserWhy: 'steering', laserAvailable: false }).enabled, false, 'steering');
+  const noPointer = laser({ laserWhy: 'pointer', laserAvailable: false });
+  assert.equal(noPointer.enabled, false, 'no pointer');
+  assert.equal(noPointer.label, 'Laser pointer (needs the pointer)');
+  assert.equal(base.label, 'Laser pointer');
+  assert.equal(laser({ laser: true, laserAvailable: false }).enabled, true, 'a session that is on can always be switched off');
+  assert.equal(laser({ toggleLaser: undefined }).enabled, false, 'no handler: nothing to click');
+});
+
+test('tray: Cat bed items are in Look && feel', () => {
+  const sent = [], calls = [];
+  const t = menuTemplate({ cats: {}, bed: { on: false, x: null } }, [], 1, p => sent.push(p), { ...actions, placeBed: () => calls.push('place'), cancelBed: () => calls.push('cancel') }, [], 6);
+  const lf = sub(t, 'Look && feel');
+  const names = lf.map(i => i.label);
+  assert.ok(names.indexOf('Cat bed') === names.indexOf('Shadows') + 1 && names.indexOf('Place the cat bed...') === names.indexOf('Cat bed') + 1, names.join('|'));
+  const bed = find(lf, 'Cat bed');
+  assert.equal(bed.type, 'checkbox');
+  assert.equal(bed.checked, false);
+  bed.click({ checked: true });
+  assert.deepEqual(sent, [{ bed: { on: true, x: null } }], 'the saved place is kept');
+  const place = find(lf, 'Place the cat bed...');
+  assert.equal(place.enabled, true);
+  place.click();
+  const on = menuTemplate({ cats: {}, bed: { on: true, x: 300 } }, [], 1, () => {}, { ...actions, placeBed: () => calls.push('place'), cancelBed: () => calls.push('cancel'), placingBed: true }, [], 6);
+  assert.equal(find(sub(on, 'Look && feel'), 'Cat bed').checked, true);
+  const cancel = find(sub(on, 'Look && feel'), 'Cancel bed placement');
+  assert.ok(cancel && cancel.enabled);
+  cancel.click();
+  assert.deepEqual(calls, ['place', 'cancel']);
+  assert.equal(find(sub(tpl({ paused: true }, { placeBed() {} }), 'Look && feel'), 'Place the cat bed...').enabled, false, 'not while away');
+});
+
+test('tray: Focus for... replaces Settle down; top-level count and labels updated', async () => {
+  const { focusMenuItems } = await import('../src/main/focusmenu.mjs');
+  const focus = { state: 'focus', minutesLeft: 12, presets: [25, 50], custom: 40 };
+  const t = tpl({}, { focus }, [{ id: 'm', name: 'Molly' }]);
+  assert.ok(!labels(t).some(l => /Settle down/.test(l)));
+  assert.deepEqual(labels(t), ['Open DesktopPet', 'Toss a toy', 'Play', 'Quiet && away', 'Pause (hide cats)', 'Molly', 'Look && feel', 'More', 'Quit']);
+  const entry = find(quietGroup(t), 'Focus for...');
+  assert.deepEqual(entry.submenu.map(i => i.label || i.type), focusMenuItems(focus, {}).map(i => i.label || i.type));
+  assert.equal(entry.enabled, true);
+  assert.equal(labels(tpl({}, {}, mk(3))).length, 11, 'three cats: Open, Toss, Play, Quiet, Pause, 3 cats, Look, More, Quit');
+});
+
+test('tray: End focus session only while focusing, label shows N from focusMinutes', () => {
+  const calls = [];
+  const acts = { startFocus: m => calls.push(['start', m]), endFocus: () => calls.push(['end']) };
+  const entry = (focus, extra = {}, s = {}) => find(quietGroup(tpl(s, { ...acts, focus, ...extra })), 'Focus for...');
+  const idle = entry({ state: 'idle', presets: [25, 50], custom: 40, minutesLeft: 0 });
+  assert.deepEqual(idle.submenu.map(i => i.label), ['25 minutes', '50 minutes', '40 minutes']);
+  idle.submenu[0].click(); idle.submenu[2].click();
+  assert.deepEqual(calls, [['start', 25], ['start', 40]], 'clicks reach startFocus with the minutes');
+  const odd = entry({ state: 'idle', presets: [25, 50], custom: 1 });
+  assert.equal(odd.submenu[2].label, '1 minute');
+  assert.deepEqual(entry({ state: 'idle', presets: [25, 50], custom: 50 }).submenu.map(i => i.label), ['25 minutes', '50 minutes'], 'a custom length equal to a preset is not repeated');
+  const on = entry({ state: 'focus', presets: [25, 50], custom: 25, minutesLeft: 9 });
+  assert.deepEqual(on.submenu.map(i => i.label || i.type), ['25 minutes', '50 minutes', 'separator', 'End focus session']);
+  on.submenu.at(-1).click();
+  assert.deepEqual(calls.at(-1), ['end']);
+  assert.ok(!entry({ state: 'break', presets: [25, 50], custom: 25 }).submenu.some(i => i.label === 'End focus session'), 'not during the break');
+  // while away: starting is off, but a running session can still be ended
+  const hid = { away: snap({ reasons: { hide: true }, backLabel: 'x' }) };
+  const awayIdle = entry({ state: 'idle', presets: [25, 50], custom: 40 }, hid);
+  assert.equal(awayIdle.enabled, false);
+  const awayOn = entry({ state: 'focus', presets: [25, 50], custom: 40, minutesLeft: 3 }, hid, { paused: true });
+  assert.equal(awayOn.enabled, true);
+  assert.deepEqual(awayOn.submenu.filter(i => i.type !== 'separator').map(i => i.enabled !== false), [false, false, false, true]);
+  assert.ok(entry(undefined).submenu.length >= 2, 'no focus info yet: the presets still show');
+});
+
+test('tray: Behaviours submenu has four checkboxes that write friendship, dayPresence, birds, diary', () => {
+  const sent = [];
+  const b = menu => find(sub(menu, 'More'), 'Behaviours');
+  const t = menuTemplate({ cats: {} }, [], 1, p => sent.push(p), actions, [], 6);
+  assert.deepEqual(b(t).submenu.map(i => [i.label, i.type, i.checked]), [['Cat friendships', 'checkbox', true], ['Day and presence', 'checkbox', true], ['Bird visitors', 'checkbox', true], ['Keep a diary', 'checkbox', true]]);
+  b(t).submenu.forEach((i, n) => i.click({ checked: n % 2 === 0 }));
+  assert.deepEqual(sent, [{ friendship: true }, { dayPresence: false }, { birds: true }, { diary: false }]);
+  const off = menuTemplate({ cats: {}, friendship: false, dayPresence: false, birds: false, diary: false }, [], 1, () => {}, actions, [], 6);
+  assert.deepEqual(b(off).submenu.map(i => i.checked), [false, false, false, false]);
 });

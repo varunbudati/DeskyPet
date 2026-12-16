@@ -957,6 +957,206 @@ const CHECKS = {
     expect(location.hash === '#/add', `left the Add page for ${location.hash}`);
     return 'adopted with six out: the card says she starts hidden and links to her page';
   },
+
+  /* T3 presence */
+  // Settings > Behaviours: "Day and presence" is a switch with a hint, saves dayPresence, follows the tray, and the page keeps one box.
+  async 'presence-row'() {
+    await go('#/settings');
+    await wait(30);
+    expect($$('.behaviours-box').length === 1, 'the Behaviours box is missing or built twice');
+    const sw = $('input[role="switch"][aria-label="Day and presence"]');
+    expect(sw && sw.offsetParent, 'the Day and presence switch is missing');
+    expect($$('.behaviours-box .switch-row small').some(t => /night/.test(t.textContent) && /come back/.test(t.textContent)), 'its hint is missing');
+    stub().tray({ dayPresence: true });
+    await wait(30);
+    expect(sw.checked, 'a saved On did not show');
+    sw.click();
+    await wait(30);
+    expect(stub().settings.dayPresence === false && !sw.checked, 'turning it off did not save');
+    sw.click();
+    await wait(30);
+    expect(stub().settings.dayPresence === true && sw.checked, 'turning it on did not save');
+    return 'Day and presence: a switch with a hint in the Behaviours box, saves both ways, follows the tray';
+  },
+  /* T1 friends */
+  // The friends line on the cat page ("♥♥♥♥ Friends with Ciggy"): none until bonded, hearts from the saved bond, on the cat page only,
+  // gone when friendships are off; and the Behaviours box carries the friendship switch. Run with &bond=70 (app-preview gives Molly and Ciggy that bond).
+  async 'friends-line'() {
+    expect(new URLSearchParams(location.search).get('bond') === '70', 'run this check with &bond=70');
+    const hearts = n => '♥'.repeat(n);
+    await go('#/cats');
+    expect(!$('.fond-line'), 'the friends line is on the Cats page');
+    await go('#/cat/molly'); await wait(30);
+    const line = $('#friend-line');
+    expect(line && !line.hidden && line.offsetParent, 'Molly has no friends line');
+    expect(line.textContent === `${hearts(4)} Friends with Ciggy`, `Molly's line reads "${line.textContent}"`);
+    await go('#/cat/ciggy'); await wait(30);
+    expect($('#friend-line').textContent === `${hearts(4)} Friends with Molly`, `Ciggy's line reads "${$('#friend-line').textContent}"`);
+    await go('#/cat/pumpkin'); await wait(30);
+    expect($('#friend-line')?.hidden, 'Pumpkin, who has no friends yet, has a visible line');
+    // a settings change made elsewhere (a bond saved by the app) updates the open page in place
+    await go('#/cat/molly'); await wait(30);
+    stub().tray({ bonds: { 'ciggy+molly': 15 } }); await wait(30);
+    expect($('#friend-line').textContent === `${hearts(1)} Friends with Ciggy`, `after a weaker bond: "${$('#friend-line').textContent}"`);
+    stub().tray({ bonds: {} }); await wait(30);
+    expect($('#friend-line').hidden, 'no bond, but the line shows');
+    stub().tray({ bonds: { 'ciggy+molly': 70 } }); await wait(30);
+    expect(!$('#friend-line').hidden, 'the line did not come back');
+    // the switch: in the Behaviours box on Settings; off hides the line
+    await go('#/settings'); await wait(30);
+    const sw = $$('.behaviours-box input[role="switch"]').find(i => i.getAttribute('aria-label') === 'Cat friendships');
+    expect(sw && sw.checked, 'no Cat friendships switch, or it is off');
+    const before = count('setSettings');
+    sw.click(); await wait(30);
+    expect(count('setSettings') === before + 1 && stub().settings.friendship === false, 'the switch did not turn friendships off');
+    await go('#/cat/molly'); await wait(30);
+    expect($('#friend-line').hidden, 'friendships are off but the line shows');
+    return "no line on Cats or for a cat without friends, hearts on both cats' pages and live, hidden when off, the switch in the Behaviours box";
+  },
+  /* end T1 friends */
+  /* T2 personalities */
+  // PERSONALITY on a cat's page: six choices for a user cat that save at once (and keep her other traits), shown read-only for a
+  // starter (Molly is curious); a failed save says so and shows the saved one again; the Add page has the dropdown, new and editing.
+  async personality() {
+    await go('#/cat/pumpkin');
+    await wait(30);
+    const box = () => $('.mood-box');
+    expect(box() && box().getAttribute('aria-labelledby') === 'mood-h' && $('#mood-h').textContent === 'PERSONALITY', 'pumpkin: no PERSONALITY box');
+    const picks = () => $$('.mood-box input[name="personality"]');
+    expect(picks().length === 6 && picks().map(i => i.value).join() === 'balanced,lazy,zoomies,shy,clingy,curious', `pumpkin: choices ${picks().map(i => i.value)}`);
+    expect(radio('personality', 'balanced').checked && !picks().some(i => i.disabled), 'pumpkin: balanced should be picked and every choice enabled');
+    expect($('.mood-box [role=radiogroup]').getAttribute('aria-labelledby') === 'mood-h' && $('#mood-note').textContent === 'A bit of everything.', 'pumpkin: group name or note');
+    expect(radio('personality', 'shy').getAttribute('aria-label').startsWith('Shy: '), 'pumpkin: spoken name');
+    reread('pumpkin', { traits: { ...stub().cats.find(c => c.id === 'pumpkin').traits, likesHeights: true } });
+    const before = count('updateCat');
+    radio('personality', 'shy').click();
+    await wait(60);
+    const pumpkin = () => stub().cats.find(c => c.id === 'pumpkin');
+    expect(count('updateCat') === before + 1 && JSON.stringify(window.calls.updateCat.at(-1)) === '["pumpkin",{"traits":{"personality":"shy"}}]', `pumpkin: save call ${JSON.stringify(window.calls.updateCat?.at(-1))}`);
+    expect(pumpkin().traits.personality === 'shy' && pumpkin().traits.likesHeights === true, 'pumpkin: shy not saved, or likesHeights lost');
+    expect(radio('personality', 'shy').checked && /distance/.test($('#mood-note').textContent), `pumpkin: shows ${$('#mood-note').textContent}`);
+    expect(/shy/.test($('.summary').textContent), `pumpkin: summary "${$('.summary').textContent}"`);
+    // a failed save: said, and the saved choice comes back
+    const good = api().updateCat;
+    api().updateCat = async () => { throw ipcError('cats:updateUser', 'disk full'); };
+    radio('personality', 'lazy').click();
+    await wait(60);
+    expect(/Couldn't save/.test($('.mood-box .err').textContent) && radio('personality', 'shy').checked && !radio('personality', 'lazy').checked, `pumpkin: failed save shows "${$('.mood-box .err').textContent}"`);
+    api().updateCat = good;
+    radio('personality', 'clingy').click();
+    await wait(60);
+    expect($('.mood-box .err').textContent === '' && radio('personality', 'clingy').checked, 'pumpkin: the error stayed after a good save');
+
+    // a starter cat: shown, not editable
+    await go('#/cat/molly');
+    await wait(30);
+    const saves = count('updateCat');
+    expect(box() && !box().querySelector('input'), 'molly: the starter cat has a control');
+    expect($('#mood-read').textContent === 'CURIOUS' && /Starter cats keep theirs/.test($('#mood-note').textContent), `molly: reads "${$('#mood-read').textContent}" / "${$('#mood-note').textContent}"`);
+    expect(count('updateCat') === saves, 'molly: a save was made');
+
+    // the Add page: a dropdown, kept when editing
+    await go('#/add');
+    const sel = $('#cat-personality');
+    expect(sel && sel.options.length === 6 && sel.value === 'balanced', 'add: no personality dropdown');
+    type($('#cat-name'), 'Zippy');
+    sel.value = 'zoomies';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    $('.designer .actions .btn').click();
+    await wait(100);
+    expect(stub().cats.find(c => c.id === 'zippy')?.traits.personality === 'zoomies', `add: saved ${JSON.stringify(stub().cats.find(c => c.id === 'zippy')?.traits)}`);
+    await go('#/add?edit=zippy');
+    expect($('#cat-personality').value === 'zoomies', 'edit: not preselected');
+    return 'six choices save at once and keep her other traits, a failed save says so, a starter is read-only, the Add page saves and keeps it';
+  },
+  /* end T2 personalities */
+  /* T6 diary */
+  // The TODAY box on a cat's page: four lines from the seeded numbers, seven bars with text labels, a zero state for a cat with
+  // no history, and the Settings switch (on by default) that turns it off and clears it; no live region in the box.
+  async diary() {
+    await go('#/cat/molly');
+    for (let i = 0; i < 40 && !$('.diary-lines li'); i++) await wait(25);
+    const lines = $$('.diary-lines li').map(l => l.textContent);
+    expect(lines.length === 4, `${lines.length} lines: ${lines.join(' | ')}`);
+    expect(lines[0] === 'Napped 2 h 10 min, mostly at the bottom of the screen', `first line: "${lines[0]}"`);
+    expect(lines.includes('Climbed onto 6 windows') && lines.includes('Petted 4 times') && lines.includes('Cuddled with Ciggy twice'), `lines: ${lines.join(' | ')}`);
+    expect(!lines.some(l => /!|\d:\d\d|taskbar/i.test(l)), 'a line has an exclamation mark, a clock time or "taskbar"');
+    const box = $('.diary-box');
+    expect(box && box.getAttribute('aria-labelledby') === 'diary-h' && $('#diary-h').textContent === 'TODAY', 'the box is not labelled');
+    expect(!box.querySelector('[aria-live], [role="status"], [role="alert"]'), 'the box has a live region');
+    const bars = $$('.diary-strip .day');
+    expect(bars.length === 7 && bars[6].classList.contains('today'), `${bars.length} bars, last is today: ${bars[6]?.classList.contains('today')}`);
+    expect(bars.every(b => b.querySelector('.bar').style.getPropertyValue('--n') !== ''), 'a bar has no height');
+    expect(bars.every(b => b.querySelector('.diary-sr')?.textContent.includes(':')), 'a bar has no text equivalent');
+    expect(bars[6].textContent.includes('Today: 2 h 10 min asleep'), `today's bar says "${bars[6].textContent}"`);
+    expect(bars.every(b => b.querySelector('.bar').getAttribute('aria-hidden') === 'true'), 'a bar is read twice');
+
+    await go('#/cat/pumpkin');
+    for (let i = 0; i < 40 && !$('.diary-lines li'); i++) await wait(25);
+    expect($$('.diary-lines li').length === 1 && $('.diary-lines li').textContent.startsWith("Nothing in Pumpkin's diary yet"), `zero state: "${$('.diary-lines')?.textContent}"`);
+    expect($$('.diary-strip .bar').every(b => b.style.getPropertyValue('--n') === '0'), 'a new cat has naps in her strip');
+
+    await go('#/settings');
+    const sw = $$('.behaviours-box input[role="switch"]').find(i => i.getAttribute('aria-label') === 'Keep a diary');
+    expect(sw && sw.checked, 'no "Keep a diary" switch, or it starts off');
+    expect(/deleted when you turn it off/.test(sw.closest('.switch-row').textContent), 'the switch has no hint about deleting');
+    sw.click();
+    await wait(60);
+    expect(stub().settings.diary === false, 'the switch did not turn the diary off');
+    await go('#/cat/molly');
+    for (let i = 0; i < 40 && !$('#diary-off:not([hidden])'); i++) await wait(25);
+    expect($('#diary-off:not([hidden])')?.textContent.startsWith('The diary is off.') && !$('.diary-lines li') && $('.diary-week').hidden, 'the page still shows a diary when it is off');
+    return 'four lines from the numbers, 7 labelled bars, zero state, no live region, and the switch clears the page';
+  },
+  /* end T6 diary */
+  /* T5 bed */
+  // Settings > Behaviours: "Cat bed" is the Settings mirror of the tray item: a switch with a hint; it writes bed.on and keeps the placed x, and follows the tray.
+  async 'bed-row'() {
+    await go('#/settings');
+    await wait(30);
+    expect($$('.behaviours-box').length === 1, 'the Behaviours box is missing or built twice');
+    const sw = $$('.behaviours-box input[role="switch"]').find(i => i.getAttribute('aria-label') === 'Cat bed');
+    expect(sw && sw.offsetParent, 'the Cat bed switch is missing');
+    expect(/Place it from the tray/.test(sw.closest('.switch-row').textContent), 'its hint does not say where to place it');
+    expect(!sw.checked, 'the bed starts on');
+    stub().tray({ bed: { on: true, x: 640 } });
+    await wait(30);
+    expect(sw.checked, 'a saved On did not show');
+    sw.click();
+    await wait(30);
+    expect(stub().settings.bed.on === false && stub().settings.bed.x === 640 && !sw.checked, `turning it off lost the spot: ${JSON.stringify(stub().settings.bed)}`);
+    sw.click();
+    await wait(30);
+    expect(stub().settings.bed.on === true && stub().settings.bed.x === 640 && sw.checked, 'turning it on did not save');
+    return 'Cat bed: a switch with a hint in the Behaviours box, writes on and keeps x, follows the tray';
+  },
+  /* end T5 bed */
+  /* T8 focus */
+  // Settings > Behaviours: the "Focus length" number field (1..180, default 40) saves focusMinutes, follows other changes, ignores an empty or out-of-range entry.
+  async 'focus-field'() {
+    await go('#/settings');
+    await wait(30);
+    expect($$('.behaviours-box').length === 1, 'the Behaviours box is missing or built twice');
+    const input = $('#focus-minutes');
+    expect(input && input.offsetParent, 'the Focus length field is missing');
+    expect($('label[for="focus-minutes"]')?.textContent.trim().toUpperCase() === 'FOCUS LENGTH', 'the field has no label');
+    expect(input.min === '1' && input.max === '180' && input.value === '40', `range ${input.min}..${input.max}, value ${input.value}`);
+    expect($$('.behaviours-box .note').some(t => /Focus for/.test(t.textContent)), 'its hint is missing');
+    type(input, '55'); input.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(30);
+    expect(stub().settings.focusMinutes === 55, `saved ${stub().settings.focusMinutes}`);
+    const before = count('setSettings');
+    type(input, ''); input.dispatchEvent(new Event('change', { bubbles: true }));
+    type(input, '500'); input.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(30);
+    expect(count('setSettings') === before && stub().settings.focusMinutes === 55, 'an empty or out-of-range length was saved');
+    input.blur();
+    stub().tray({ focusMinutes: 20 });
+    await wait(30);
+    expect(input.value === '20', `the field did not follow the change: ${input.value}`);
+    return 'Focus length: a labelled number field 1..180 in the Behaviours box, saves, ignores empty and out-of-range, follows other changes';
+  },
+  /* end T8 focus */
 };
 
 // Before the app starts.

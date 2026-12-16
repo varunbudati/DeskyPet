@@ -11,7 +11,13 @@ CHROME="${CHROME:-/c/Program Files/Google/Chrome/Application/chrome.exe}"
 ALL=("names" "seventh &full" "add-refused" "double-add" "add-refresh-fails" "confirm-survives" "cat-in-place"
      "caption-look" "add-gone" "add-fits" "presets" "photo" "settings-3d" "settings-steer" "settings-fps3d" "settings-race" "settings-error" "updates" "startup-retry" "hat &date=2026-12-24" "hat-party &date=2026-12-31"
      "help" "help-errors &fail=diag,copy,reset" "away-banner" "settings-motion" "settings-shadows" "settings-snow" "cat-size" "a11y"
-     "adopt" "adopt-full &full")
+     "adopt" "adopt-full &full"
+     "presence-row"   # T3 presence
+     "friends-line &bond=70"   # T1 friends
+     "personality"   # T2 personalities
+     "diary"   # T6 diary
+     "bed-row"   # T5 bed
+     "focus-field")   # T8 focus: the last entry
 specs=()
 if (( $# )); then
   for want in "$@"; do

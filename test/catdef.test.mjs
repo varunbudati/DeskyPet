@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PATTERNS, WHITES, FURS, MAX_SHOWN, RESERVED_IDS, DEFAULT_PIXEL, DEFAULT_TRAITS,
+  PATTERNS, WHITES, FURS, MAX_SHOWN, RESERVED_IDS, DEFAULT_PIXEL, DEFAULT_TRAITS, PERSONALITIES, DEFAULT_PERSONALITY,
   slugify, normalizeCat, pairKey, isSafeRelPath, MAX_STATE_POSES, normalizePairs,
 } from '../src/renderer/logic/catdef.mjs';
 
@@ -9,7 +9,7 @@ const full = {
   schemaVersion: 1, id: 'pumpkin', name: 'Pumpkin',
   pixel: { pattern: 'calico', stripes: false, coat: '#D9893A', stripe: '#9a4f1c', light: '#f7e2c0', patches: '#222222',
     white: 'socks', eyes: '#9fbf4a', collar: '#2f7de1', tag: '#d3d7df', nose: '#d0928a', earIn: '#d9a597', fur: 'short' },
-  traits: { likesHeights: true, inspectsEdges: true, rollChance: 0.5, rollSeconds: 3 },
+  traits: { personality: 'curious', likesHeights: true, inspectsEdges: true, rollChance: 0.5, rollSeconds: 3 },
   photos: {
     poses: {
       sit: { file: 'photos/sit.png', h: 120, facing: 0 },
@@ -187,4 +187,30 @@ test('normalizePairs: a bad entry is skipped and reported; a pair with no good e
 test('normalizePairs: facing outside -1, 0, 1 becomes 0', () => {
   const r = normalizePairs({ 'x+y': { cuddle: { file: 'a.png', h: 5, facing: 7 } } });
   assert.equal(r.pairs['x+y'].cuddles[0].facing, 0);
+});
+
+test('catdef: personality normalises, unknown -> balanced, user cat patch keeps likesHeights', async () => {
+  assert.deepEqual([...PERSONALITIES], ['balanced', 'lazy', 'zoomies', 'shy', 'clingy', 'curious']);
+  assert.equal(DEFAULT_PERSONALITY, 'balanced');
+  assert.equal(DEFAULT_TRAITS.personality, 'balanced');
+  const n = p => normalizeCat({ name: 'X', traits: { personality: p } }, { id: 'x', source: 'user' }).cat.traits.personality;
+  for (const p of PERSONALITIES) assert.equal(n(p), p);
+  for (const bad of ['LAZY', 'sleepy', '', 5, null, {}, [], 'constructor', '__proto__']) assert.equal(n(bad), 'balanced', String(bad));
+  assert.equal(normalizeCat({ name: 'X' }, { id: 'x', source: 'user' }).cat.traits.personality, 'balanced');
+  // a cat.json from 1.8.0 (no personality) loads as balanced with its other traits intact
+  const old = normalizeCat({ name: 'Old', traits: { likesHeights: true, rollChance: 0.2 } }, { id: 'old', source: 'user' }).cat.traits;
+  assert.deepEqual(old, { ...DEFAULT_TRAITS, likesHeights: true, rollChance: 0.2 });
+  // the cat page saves { traits: { personality } } alone: the cat keeps her other traits and her photos
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const { saveUserCat, updateUserCat, loadCats } = await import('../src/main/catstore.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'catdef-'));
+  try {
+    const { id } = saveUserCat(root, { name: 'Pumpkin', pixel: full.pixel, traits: { likesHeights: true, inspectsEdges: true } });
+    updateUserCat(root, id, { traits: { personality: 'shy' } });
+    const read = () => loadCats([{ dir: root, source: 'user', urlBase: 'user://cats/' }]).cats.find(c => c.id === id).traits;
+    assert.deepEqual(read(), { ...DEFAULT_TRAITS, likesHeights: true, inspectsEdges: true, personality: 'shy' });
+    updateUserCat(root, id, { name: 'Pumpkin', pixel: { fur: 'short' }, traits: { personality: 'bogus' } });
+    assert.equal(read().personality, 'balanced');
+    assert.equal(read().likesHeights, true);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

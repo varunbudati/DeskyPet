@@ -3,6 +3,7 @@
 // for a cat being changed (`target`) SAVE rewrites her design and name.
 import { DEFAULT_PIXEL, PATTERNS, WHITES } from '../../logic/catdef.mjs';
 import { describeToDesign, COATS, EYES, COLLARS } from '../../logic/describe.mjs';
+import { PERSONALITIES, PERSONALITY_INFO, DEFAULT_PERSONALITY } from '../../logic/personality.mjs';
 import { coatRow, withCoatRow, withCustomCoat, withPattern, forcedWhite, errorText } from '../catinfo.mjs';
 import { COAT_PRESETS, applyPreset, presetDesign, surpriseDesign } from '../../logic/coats.mjs';
 import { renderDesignPreview } from '../../looks/pixel.mjs';
@@ -19,6 +20,7 @@ const FORCED_HINT = { tuxedo: 'A tuxedo always has both.', tortie: 'A tortie has
 export function pixelTab(app, { target, name }) {
   const { state, api } = app;
   let design = { ...(target ? target.pixel : DEFAULT_PIXEL) };
+  let personality = PERSONALITIES.includes(target?.traits?.personality) ? target.traits.personality : DEFAULT_PERSONALITY;
 
   /* ---------- describe ---------- */
   const desc = h('input', { type: 'text', class: 'in', id: 'cat-desc', autocomplete: 'off', placeholder: 'e.g. orange tabby, white chest, green eyes' });
@@ -94,6 +96,14 @@ export function pixelTab(app, { target, name }) {
     { labelledBy: 'collar-h', none: 'No collar', custom: 'Any collar colour' });
   const fur = segmented('fur', [['short', 'SHORT', 'Short fur'], ['fluffy', 'FLUFFY', 'Fluffy fur']], v => set({ fur: v }),
     { labelledBy: 'fur-h', cls: 'compact' });
+  // A compact select on the FINE-TUNE heading line (the Add page has no room for another row at 920x640: add-fits): the names only, her description for a screen reader and as a tooltip.
+  const mood = h('select', { class: 'in', id: 'cat-personality', 'aria-labelledby': 'mood-h', 'aria-describedby': 'mood-info' },
+    PERSONALITIES.map(k => h('option', { value: k, text: cap(k) })));
+  const moodInfo = h('span', { class: 'sr', id: 'mood-info' });
+  const showMood = () => { moodInfo.textContent = PERSONALITY_INFO[personality]; mood.title = PERSONALITY_INFO[personality]; };
+  mood.value = personality;
+  showMood();
+  mood.addEventListener('change', () => { personality = mood.value; showMood(); });
   const row = (id, title, ...kids) => h('div', { class: 'tune-row' }, h('span', { class: 'tl', id, text: title }), h('div', { class: 'tc' }, ...kids));
 
   function changed() { if (!viaPreset && before) forget(); sync(); player.redraw(); }
@@ -138,10 +148,10 @@ export function pixelTab(app, { target, name }) {
     let id;
     try {
       if (target) {
-        app.setCats(await api.updateCat(target.id, { name: nm, pixel: design }));
+        app.setCats(await api.updateCat(target.id, { name: nm, pixel: design, traits: { personality } }));
         id = target.id;
       } else {
-        ({ id } = await api.saveCat({ name: nm, pixel: design }));
+        ({ id } = await api.saveCat({ name: nm, pixel: design, traits: { personality } }));
       }
     } catch (err) {
       console.error(err);
@@ -165,7 +175,8 @@ export function pixelTab(app, { target, name }) {
         h('label', { class: 'lbl', for: 'cat-desc', text: 'DESCRIBE YOUR CAT' }),
         h('div', { class: 'in-row' }, desc, make), descMsg, tries),
       h('div', { class: 'field' },
-        h('h2', { class: 'lbl', text: 'FINE-TUNE' }),
+        h('div', { class: 'lbl-row mood-row' }, h('h2', { class: 'lbl', text: 'FINE-TUNE' }),
+          h('div', { class: 'mood-pick' }, h('label', { class: 'tl', id: 'mood-h', for: 'cat-personality', text: 'PERSONALITY' }), mood, moodInfo)),
         h('div', { class: 'box tune' },
           row('coat-h', 'COAT', coat.el),
           row('pattern-h', 'PATTERN', pattern.el),

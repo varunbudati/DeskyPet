@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DesktopPet: bird contact sheet</title>
+<link rel="stylesheet" href="../src/renderer/overlay.css">
+<style>
+  /* Every frame of the bird visitor in all three looks (Pixel sparrow; Real photos and 3D draw the smooth bird with its soft shadow)
+     at S, M and L, on a light and a dark backdrop, for the owner's eye. Serve the repo over http (python -m http.server 8765 --bind 127.0.0.1)
+     and open /tools/bird-sheet.html. ?flip=1 mirrors every frame. ?fallback=1 shows the scaled pixel sprite in Photo and 3D (the SMOOTH_BIRD fallback). */
+  html, body { background: #fff !important; height: auto; overflow: auto; font: 13px "Segoe UI", system-ui, sans-serif; color: #222; }
+  h1 { font-size: 16px; margin: 14px 18px 4px; }
+  p { margin: 0 18px 10px; color: #555; max-width: 70em; }
+  .panels { display: flex; gap: 0; }
+  .panel { padding: 14px 18px 18px; flex: 1; }
+  .light { background: #e9ecf1; color: #222; }
+  .dark { background: #1f2228; color: #dfe3ea; }
+  table { border-collapse: collapse; }
+  th { font-weight: 600; text-align: left; padding: 2px 10px 2px 0; white-space: nowrap; }
+  thead th { text-align: center; font-size: 12px; opacity: .8; }
+  td { padding: 6px 10px; text-align: center; vertical-align: bottom; }
+  .cell { position: relative; display: inline-block; }
+  .cell canvas { position: relative; z-index: 2; display: block; }
+  .cell .shadow { z-index: 1; }
+  .ground { border-top: 1px dashed rgba(128,128,128,.45); }
+  tr.sep td, tr.sep th { border-top: 1px solid rgba(128,128,128,.35); }
+</style>
+</head>
+<body>
+<h1>Bird visitor: all frames, all looks</h1>
+<p>Rows are the look and the size (S, M, L); columns are the four frames: stand, peck, flap A, flap B. The Pixel sparrow is crisp at the cats' pixel scale. Real photos and 3D draw the same bird smoothly (drawn in code) with the soft ground shadow the cats have; the shadow shrinks while the bird is up in the air.</p>
+<div class="panels">
+  <div class="panel light" id="light"></div>
+  <div class="panel dark" id="dark"></div>
+</div>
+<script type="module">
+  import { SIZE } from '../src/renderer/logic/settings.mjs';
+  import { shadowGeometry } from '../src/renderer/logic/shadow.mjs';
+  import { W, H, FRAME_NAMES, SMOOTH_BIRD, paintPixelBird } from '../src/renderer/looks/bird.mjs';
+  import { smoothBird } from '../src/renderer/looks/bird-smooth.mjs';
+  const q = new URLSearchParams(location.search), flip = q.get('flip') === '1', smooth = q.get('fallback') !== '1' && SMOOTH_BIRD;
+  const dpr = window.devicePixelRatio || 1;
+  const LABEL = { stand: 'stand', peck: 'peck', flapA: 'flap A', flapB: 'flap B' };
+  const geo = { w: 0, h: 0, opacity: 0, cell: 0 };
+
+  function cell(look, size, name) {
+    const scale = look === 'pixel' ? SIZE[size].scale : SIZE[size].photo * 3, w = W * scale, h = H * scale;
+    const box = document.createElement('span'); box.className = 'cell'; box.style.width = w + 'px'; box.style.height = h + 'px';
+    const cv = document.createElement('canvas');
+    cv.style.width = w + 'px'; cv.style.height = h + 'px';
+    if (look === 'pixel' || !smooth) {
+      const px = Math.max(1, Math.round(scale * dpr));
+      cv.width = W * px; cv.height = H * px;
+      paintPixelBird(cv.getContext('2d'), name, px, flip);
+      cv.style.imageRendering = look === 'pixel' ? 'pixelated' : 'auto';
+      if (look !== 'pixel') cv.style.filter = 'drop-shadow(0 2px 2px rgba(0,0,0,.28))';
+    } else {
+      const src = smoothBird(name, scale, dpr, flip);
+      cv.width = src.width; cv.height = src.height;
+      cv.getContext('2d').drawImage(src, 0, 0);
+    }
+    box.append(cv);
+    // Photo and 3D: the soft ground shadow under the feet (flying frames sit a little above the ground, as in flight).
+    if (look !== 'pixel' && shadowGeometry(geo, look, 'stand', name.startsWith('flap') ? -h * 0.5 : 0, 0, w, h)) {
+      const sh = document.createElement('div'); sh.className = 'shadow ' + look;
+      Object.assign(sh.style, { width: geo.w + 'px', height: geo.h + 'px', opacity: String(geo.opacity), left: '0', top: '0', transform: `translate(${Math.round(w / 2 - geo.w / 2)}px,${Math.round(h - geo.h / 2 + (name.startsWith('flap') ? h * 0.5 : 0))}px)` });
+      box.append(sh);
+    }
+    return box;
+  }
+  for (const id of ['light', 'dark']) {
+    const t = document.createElement('table');
+    t.innerHTML = '<thead><tr><th></th>' + FRAME_NAMES.map(n => `<th>${LABEL[n]}</th>`).join('') + '</tr></thead>';
+    const tb = document.createElement('tbody');
+    for (const [look, label] of [['pixel', 'Pixel'], ['photo', 'Real photos'], ['3d', '3D']]) {
+      ['S', 'M', 'L'].forEach((size, i) => {
+        const tr = document.createElement('tr'); if (i === 0) tr.className = 'sep';
+        tr.innerHTML = `<th>${label} ${size}</th>`;
+        for (const n of FRAME_NAMES) { const td = document.createElement('td'); td.append(cell(look, size, n)); tr.append(td); }
+        tb.append(tr);
+      });
+    }
+    t.append(tb);
+    document.getElementById(id).append(t);
+  }
+</script>
+</body>
+</html>

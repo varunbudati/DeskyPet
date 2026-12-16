@@ -183,3 +183,24 @@ test('a 1.3x cat at size L fits inside the frame margin (half width and photo he
   // below the screen: her body reaches up the screen by her height
   assert.equal(near(500, screenA.height + tallest - 1), true);
 });
+
+test('displays: frameTouches includes bird, laser dot and bed', () => {
+  const bird = (x, y) => frameWith({ bird: { x, y, pose: 'stand', flip: false, gy: y, display: 2 } });
+  assert.equal(frameTouches(bird(3000, 600), screenB), true, 'a bird on screen B');
+  assert.equal(frameTouches(bird(3000, 600), screenA), false, 'and not drawn on screen A, far from the seam');
+  assert.equal(frameTouches(bird(1900, 600), screenA) && frameTouches(bird(1900, 600), screenB), true, 'near the seam both draw it, like a cat');
+  const dot = (x, y) => frameWith({ laser: { x, y, display: 2 } });
+  assert.equal(frameTouches(dot(2500, 400), screenB), true, 'the dot on screen B (no cat anywhere)');
+  assert.equal(frameTouches(dot(2500, 400), screenA), false);
+  // the bed alone keeps a cat-less display's overlay alive and drawn
+  const bed = frameWith({ bed: { x: 3000, y: 1400, surface: { type: 'floor' }, pos: { x: 3000, y: 1400, width: 140, onWindow: false }, reachable: true }, cats: [{ id: 'molly', x: 300, y: 1060 }] });
+  assert.equal(frameTouches(bed, screenB), true);
+  assert.equal(frameTouches(bed, screenA), true, 'the cat is on A');
+  assert.equal(frameTouches({ ...bed, cats: [] }, screenA), false, 'and with no cat A has nothing');
+  // a focus ring sits above its sleepers on its display
+  const ring = frameWith({ focus: { frac: 0.5, minutes: 10, paused: false, rings: [{ x: 3000, y: 1200, display: 2 }] } });
+  assert.equal(frameTouches(ring, screenB), true);
+  assert.equal(frameTouches(ring, screenA), false);
+  // absent keys and an empty ring list change nothing
+  assert.equal(frameTouches(frameWith({ focus: { frac: 1, rings: [] } }), screenA), false);
+});

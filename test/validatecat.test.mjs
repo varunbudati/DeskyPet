@@ -167,3 +167,17 @@ test('an empty list for a state is a warning (the loader drops it)', () => {
   assert.deepEqual(r.errors, []);
   assert.ok(r.warnings.some(w => /walk/.test(w) && /empty/.test(w)), r.warnings.join('|'));
 });
+
+test('validatecat: unknown personality warns', () => {
+  const ok = validateCatDir(make('p-ok', { ...good, traits: { personality: 'clingy' } }, ['photos/sit.png']));
+  assert.deepEqual(ok.warnings, []);
+  const none = validateCatDir(make('p-none', { ...good, traits: { likesHeights: true } }, ['photos/sit.png']));
+  assert.deepEqual(none.warnings, []);
+  for (const bad of ['sleepy', 'LAZY', 5, null]) {
+    const r = validateCatDir(make(`p-${String(bad).toLowerCase()}`, { ...good, traits: { personality: bad } }, ['photos/sit.png']));
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.warnings.length, 1, String(bad));
+    assert.match(r.warnings[0], /personality/);
+    assert.match(r.warnings[0], /balanced, lazy, zoomies, shy, clingy, curious/);
+  }
+});

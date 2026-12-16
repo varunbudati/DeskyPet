@@ -13,6 +13,8 @@ import { findPairs } from './logic/pairing.mjs';
 import { TOY } from './logic/props.mjs';
 import { shadowGeometry } from './logic/shadow.mjs';
 import { createSnow } from './looks/snow.mjs';
+import { spriteHit, clipBoundary, clipInsets } from './logic/hit.mjs';
+import { createExtras } from './extras/index.mjs';
 
 const MARGIN = 320;   // draw cats this far outside the display too (they straddle edges)
 
@@ -24,6 +26,7 @@ cushion.className = 'cushion';
 stage.append(cushion, mouse);
 const snow = createSnow(stage);   // winter drift and paw prints (canvases exist only in season): under everything, never takes a click
 const api = window.pet;
+const extras = createExtras({ stage, api, setStyle });   // what behaviours draw besides cats (bed, bird, laser dot, focus ring); none are installed yet
 
 let settings = normalizeSettings(undefined);
 let origin = { x: 0, y: 0 };     // this display's top-left, in global DIPs
@@ -199,11 +202,26 @@ function cuddleIndex(key, n) {
   return want;
 }
 
+// Per-cat decoration from the frame (set by a behaviour only while it has her engaged): `clip` hides the half of her that
+// is behind a window edge (and takes no clicks), `tilt` rotates her (degrees), `lift` raises her (px). The one place they apply.
+function applyDecor(sprite, cat) {
+  sprite.clip = cat.clip || null;
+  sprite.dTilt = cat.tilt || 0;
+  sprite.dLift = cat.lift || 0;
+}
+
 function place(sprite, x, y, mirror) {
   let [ax, ay] = sprite.anchor();
   if (mirror) ax = sprite.width - ax;
-  sprite.left = Math.round(x - ax); sprite.top = Math.round(y - ay); sprite.flip = mirror;
-  setStyle(sprite.el, 'transform', `translate(${sprite.left}px, ${sprite.top}px)${mirror ? ' scaleX(-1)' : ''}`);
+  sprite.left = Math.round(x - ax); sprite.top = Math.round(y - ay - (sprite.dLift || 0)); sprite.flip = mirror;
+  setStyle(sprite.el, 'transform', `translate(${sprite.left}px, ${sprite.top}px)${mirror ? ' scaleX(-1)' : ''}${sprite.dTilt ? ` rotate(${sprite.dTilt}deg)` : ''}`);
+  if (sprite.clip || sprite.clipped) {   // untouched (no style write at all) for a cat with no clip
+    if (sprite.clip) {
+      const ins = clipInsets(sprite.width, clipBoundary(sprite.clip, origin.x, sprite.left), sprite.clip.side, mirror);
+      setStyle(sprite.el, 'clipPath', `inset(0 ${ins.right}px 0 ${ins.left}px)`);
+    } else setStyle(sprite.el, 'clipPath', '');
+    sprite.clipped = !!sprite.clip;
+  }
 }
 
 const nearby = (x, y) => x > -MARGIN && y > -MARGIN && x < innerWidth + MARGIN && y < innerHeight + MARGIN;
@@ -268,6 +286,7 @@ function render() {
       collarOverride: settings.cats[c.id]?.collar, accessory: accessoryFor(settings, c.id, now), twitch: c.twitch,
     });
     const sniff = c.state === 'sniff' ? Math.abs(Math.sin((c.t - c.since) * 6)) : 0;
+    applyDecor(s, c);
     place(s, x + c.facing * sniff * 3, y + sniff * 2, s.lookName === 'pixel' ? c.facing < 0 : s.lookName === '3d' ? false : s.mirror);
     setStyle(s.el, 'zIndex', c.state === 'held' ? '10' : '1');
     drawShadow(c.id, s.lookName, c.state, x, y, c.gy == null ? null : c.gy - origin.y, s.width, s.height);
@@ -333,6 +352,7 @@ function render() {
     setStyle(el, 'opacity', (1 - Math.max(0, u)).toFixed(2));
   }
   for (const [k, el] of floatEls) if (!keys.has(k)) { el.remove(); floatEls.delete(k); }
+  extras.draw(frame, { origin, settings, dpr });
 }
 
 /* ---------------- mouse ---------------- */
@@ -349,13 +369,10 @@ function feed(ev) {
   applyClickThrough();
 }
 
+// The clipped (hidden) side of a cat catches nothing: logic/hit.mjs. Only cat sprites (and the toy, below) are ever hit-tested.
 function hits(sprite, x, y) {
-  if (!sprite || sprite.el.style.display === 'none' || sprite.left === undefined) return false;
-  let lx = x - sprite.left;
-  const ly = y - sprite.top;
-  if (lx < 0 || ly < 0 || lx >= sprite.width || ly >= (sprite.cssHeight || sprite.height)) return false;
-  if (sprite.flip) lx = sprite.width - lx;
-  return sprite.hitTest(lx, ly);
+  if (!sprite || sprite.el.style.display === 'none') return false;
+  return spriteHit(sprite, x, y, origin.x);
 }
 
 function catAt(x, y) {

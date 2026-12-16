@@ -48,9 +48,20 @@ export const DEFAULTS = Object.freeze({
   reduceMotion: 'auto',
   snow: 'auto',              // 'auto': snow in winter (Dec 1 to the end of Feb); 'off': never
   hideInPresentations: true,   // step out of the way during a presentation or a full-screen game (Windows)
+  // 1.9.0 behaviours (the features read these; see logic/parts/ and app/behaviours.mjs)
+  friendship: true,          // cats make friends: bonds grow, they play and nap side by side
+  bonds: Object.freeze({}),  // 'a+b' (pairKey, ids sorted) -> 0..100, at most BONDS_MAX entries; zero bonds are not kept
+  dayPresence: true,         // night weights, the morning stretch, curling up when you leave the PC, a greeting when you return
+  lastMorning: '',           // 'YYYY-MM-DD' of the last morning stretch ('' = never), so a restart does not repeat it
+  diary: true,               // counts per cat per day (kept on this PC, deleted when turned off)
+  bed: Object.freeze({ on: false, x: null }),   // the cat bed: on/off and the placed x (a window top keeps its place relative to the window)
+  birds: true,               // a bird visits now and then
+  focusMinutes: 40,          // the third "Focus for..." length, 1..180
   cats: Object.freeze({}),   // per cat id: { shown?: bool, collar?: '#rrggbb', accessory?: 'none'|'santa'|..., size?: 0.7..1.3 }; absent means shown, design collar
 });
 
+export const BONDS_MAX = 64;
+export const FOCUS_MINUTES = Object.freeze({ min: 1, max: 180, default: 40 });
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const pick = (v, allowed, dflt) => (allowed.includes(v) ? v : dflt);
 const bool = (v, dflt) => (typeof v === 'boolean' ? v : dflt);
@@ -81,6 +92,51 @@ export function hideNewPastMax(settings, cats, knownIds, max = MAX_SHOWN) {
     else patch[c.id] = { ...settings?.cats?.[c.id], shown: false };
   }
   return Object.keys(patch).length ? { cats: patch } : null;
+}
+
+// Bonds: { 'a+b': 0..100 } for slug ids only, sorted pairs; zero, NaN and out-of-range values are fixed or dropped; at most
+// BONDS_MAX entries (the strongest are kept). The cat list is not known here: T1's normalizeBonds prunes unknown cats later.
+function normalizeBondMap(v) {
+  if (!isObj(v)) return {};
+  const list = [];
+  for (const key of Object.keys(v)) {
+    const ids = key.split('+');
+    if (ids.length !== 2 || ids[0] === ids[1] || !ids.every(id => id && slugify(id) === id) || ids.slice().sort().join('+') !== key) continue;
+    const n = v[key];
+    if (typeof n !== 'number' || !Number.isFinite(n)) continue;
+    const bond = Math.round(Math.min(100, Math.max(0, n)) * 100) / 100;
+    if (bond > 0) list.push([key, bond]);
+  }
+  list.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  return Object.fromEntries(list.slice(0, BONDS_MAX));
+}
+// Drop bonds that name a cat not in `knownIds` (a cat that was deleted), once the cat list is known. No list (null/undefined) = no prune,
+// so a settings load before the cats are read never loses a bond. Returns a new map; same shape as normalizeSettings().bonds.
+export function pruneBonds(bonds, knownIds) {
+  if (!Array.isArray(knownIds) && !(knownIds instanceof Set)) return isObj(bonds) ? { ...bonds } : {};
+  const known = knownIds instanceof Set ? knownIds : new Set(knownIds);
+  const out = {};
+  for (const [key, v] of Object.entries(isObj(bonds) ? bonds : {})) if (key.split('+').every(id => known.has(id))) out[key] = v;
+  return out;
+}
+// The settings patch that drops bonds of cats that no longer exist, or null: no loaded cats (an empty or failed list never prunes),
+// or nothing to drop (so the caller writes nothing and rebuilds nothing).
+// `problems` is loadCats' list of folders that failed to load ({ id: folder name, ... }): such a cat still exists (a half-saved edit, a file
+// OneDrive is syncing), so her bonds stay; only an id with no folder at all is pruned. Without that list (not an array) nothing is pruned.
+export function bondsPrunePatch(settings, cats, problems) {
+  if (!Array.isArray(cats) || !cats.length || !Array.isArray(problems)) return null;
+  const now = isObj(settings?.bonds) ? settings.bonds : {};
+  const pruned = pruneBonds(now, [...cats.map(c => c.id), ...problems.map(p => p?.id)]);
+  return Object.keys(pruned).length === Object.keys(now).length ? null : { bonds: pruned };
+}
+const validDate = v => {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return '';
+  const d = new Date(v + 'T00:00:00Z');
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === v ? v : '';
+};
+function normalizeBed(v) {
+  const r = isObj(v) ? v : {};
+  return { on: bool(r.on, false), x: typeof r.x === 'number' && Number.isFinite(r.x) ? r.x : null };
 }
 
 export function normalizeSettings(raw) {
@@ -115,6 +171,15 @@ export function normalizeSettings(raw) {
     reduceMotion: pick(r.reduceMotion, REDUCE_MOTION, DEFAULTS.reduceMotion),
     snow: pick(r.snow, SNOW_MODES, DEFAULTS.snow),
     hideInPresentations: bool(r.hideInPresentations, DEFAULTS.hideInPresentations),
+    friendship: bool(r.friendship, DEFAULTS.friendship),
+    bonds: normalizeBondMap(r.bonds),
+    dayPresence: bool(r.dayPresence, DEFAULTS.dayPresence),
+    lastMorning: validDate(r.lastMorning),
+    diary: bool(r.diary, DEFAULTS.diary),
+    bed: normalizeBed(r.bed),
+    birds: bool(r.birds, DEFAULTS.birds),
+    focusMinutes: typeof r.focusMinutes === 'number' && Number.isFinite(r.focusMinutes)
+      ? Math.min(FOCUS_MINUTES.max, Math.max(FOCUS_MINUTES.min, Math.round(r.focusMinutes))) : FOCUS_MINUTES.default,
     cats,
   };
 }

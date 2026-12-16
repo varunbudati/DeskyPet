@@ -27,7 +27,8 @@
     const n = normalizeCat(await (await fetch(new URL(`${id}/cat.json`, catsBase))).json(), { id, source: 'starter' });
     cats.push({ ...n.cat, baseUrl: new URL(`${id}/`, catsBase).href, dir: `C:\\Program Files\\DesktopPet\\resources\\app\\assets\\cats\\${id}` });
   }
-  const user = (id, name, pixel) => ({ ...normalizeCat({ name, pixel }, { id, source: 'user' }).cat, baseUrl: `app://pet/usercats/${id}/`, dir: userDir + id });
+  const user = (id, name, pixel, traits) => ({ ...normalizeCat({ name, pixel, traits }, { id, source: 'user' }).cat,   /* T2 personalities: traits */
+    baseUrl: `app://pet/usercats/${id}/`, dir: userDir + id });
   cats.push(user('pumpkin', 'Pumpkin', { pattern: 'tabby', coat: '#d9893a', stripe: '#9a5420', light: '#f1cf98', white: 'chest', eyes: '#9fbf4a', collar: '#2f7de1' }));
   if (!q.has('clean')) cats.push(user('b-tom-jerry-b', '<b>"Tom" & Jerry</b>', { pattern: 'tuxedo', coat: '#26252b', light: '#f3efe6', eyes: '#d9a63a', collar: '#cc2a30', fur: 'short' }));
   if (q.has('full')) {
@@ -42,6 +43,27 @@
   const previewNow = q.get('date') ? () => new Date(q.get('date') + 'T12:00:00').getTime() : () => Date.now();
   const accCats = Object.fromEntries((q.get('acc') || '').split(',').filter(Boolean).map(p => p.split(':')).map(([id, a]) => [id, { accessory: a }]));
   let settings = normalizeSettings({ look: q.get('look') ?? undefined, cats: { 'b-tom-jerry-b': { shown: false }, ...accCats } });
+  /* T1 friends */ // ?bond=70 gives Molly and Ciggy a friendship of that strength (the cat page shows it as hearts)
+  if (q.has('bond')) settings = normalizeSettings({ ...settings, bonds: { 'ciggy+molly': Number(q.get('bond')) } });
+  /* end T1 friends */
+  /* T6 diary */ // ?diary=empty gives every cat an empty diary, ?diary=quiet a quiet day; otherwise a believable week (Molly's numbers are pinned by the diary check)
+  const diaryMod = await import('../src/renderer/logic/diary.mjs');
+  const diarySeed = mode => {
+    const today = diaryMod.dayKey(new Date(previewNow())), days = {};
+    if (mode === 'empty') return { enabled: true, today, days };
+    [150, 200, 95, 260, 170, 120].forEach((m, i) => {
+      days[diaryMod.keyBefore(today, 6 - i)] = {
+        molly: { sleep: m, sleepAt: { floor: m * 0.8, window: m * 0.2 }, windows: 2 + (i * 3) % 6, pets: 1 + i % 4, plays: i % 3, walk: 2 + i % 4, cuddles: { ciggy: 1 + i % 3 } },
+        ciggy: { sleep: Math.round(m * 1.3), sleepAt: { cushion: m * 1.1 }, windows: 1 + i % 3, pets: 2 + i % 3, plays: 1, walk: 1 + i % 3, cuddles: { molly: 1 + i % 3 } },
+      };
+    });
+    days[today] = mode === 'quiet' ? { molly: { pets: 1 } } : {
+      molly: { sleep: 130, sleepAt: { floor: 110, window: 20 }, windows: 6, pets: 4, plays: 2, walk: 5, cuddles: { ciggy: 2 } },
+      ciggy: { sleep: 185, sleepAt: { cushion: 150, floor: 35 }, windows: 2, pets: 3, plays: 1, walk: 3, cuddles: { molly: 2 } } };
+    return { enabled: true, today, days };
+  };
+  let diaryData = diarySeed(q.get('diary')), diaryWasOn = true;
+  /* end T6 diary */
   const subs = { settings: [], cats: [], status: [], progress: [], away: [] };
   const kitDir = 'C:\\Users\\you\\AppData\\Roaming\\DesktopPet\\kit';
   const list = () => structuredClone({ cats, problems });   // fresh copies, as over IPC
@@ -86,11 +108,11 @@
     clock: previewNow,
     getCats: async () => list(),
     reloadCats: async () => changed(),
-    saveCat: async ({ name, pixel } = {}) => {
-      const r = normalizeCat({ name, pixel }, { id: '', source: 'user' });
+    saveCat: async ({ name, pixel, traits } = {}) => {   /* T2 personalities: traits */
+      const r = normalizeCat({ name, pixel, traits }, { id: '', source: 'user' });
       if (!r.ok) throw ipcError('cats:saveUser', r.errors.join('; '));
       const id = freeId(r.cat.name);
-      cats.push(user(id, r.cat.name, r.cat.pixel));
+      cats.push(user(id, r.cat.name, r.cat.pixel, r.cat.traits));
       changed();
       return { id };
     },
@@ -117,7 +139,7 @@
     },
     updateCat: async (id, patch = {}) => {
       const i = userIndex('cats:updateUser', id), c = cats[i];
-      const r = normalizeCat({ name: patch.name ?? c.name, pixel: { ...c.pixel, ...patch.pixel }, traits: c.traits, photos: c.photos }, { id, source: 'user' });
+      const r = normalizeCat({ name: patch.name ?? c.name, pixel: { ...c.pixel, ...patch.pixel }, traits: { ...c.traits, ...patch.traits }, photos: c.photos }, { id, source: 'user' });
       if (!r.ok) throw ipcError('cats:updateUser', r.errors.join('; '));
       cats[i] = { ...r.cat, baseUrl: c.baseUrl, dir: c.dir };
       return changed();
@@ -150,6 +172,13 @@
     },
     pickFolder: async () => 'C:\\Users\\you\\Pictures\\My Cat Photos',
     getSettings: async () => settings,
+    /* T6 diary */ // like main: switched off, the diary is forgotten; switched on again it starts from nothing
+    getDiary: async () => {
+      if (!settings.diary) { diaryWasOn = false; diaryData = { enabled: false, today: diaryData.today, days: {} }; }
+      else if (!diaryWasOn) { diaryWasOn = true; diaryData = { enabled: true, today: diaryData.today, days: {} }; }
+      return structuredClone(diaryData);
+    },
+    /* end T6 diary */
     // Like main: a patch's cats replace whole entries; everyone hears the result before the call answers.
     setSettings: async patch => { window.stub.tray(patch); return settings; },
     displays: async () => displays,

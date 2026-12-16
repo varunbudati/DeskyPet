@@ -3,7 +3,7 @@
 // tray, the settings and the app window. Coordinates shared with the brain are
 // global DIPs.
 'use strict';
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, net, protocol, screen, shell, dialog, globalShortcut, powerMonitor, systemPreferences, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, net, protocol, screen, shell, dialog, globalShortcut, powerMonitor, systemPreferences, clipboard, Notification } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -21,6 +21,7 @@ const { registerHelp } = require('./help');
 const { registerBooth } = require('./booth');
 const { appOnly } = require('./guard');
 const { createLog, tee } = require('./applog');
+const { activityKey: keyOf, finishBrain } = require('./brainseams');
 
 const ROOT = path.join(__dirname, '..', '..');
 const TRACK_MS = 125;
@@ -38,6 +39,10 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: t
 if (process.platform === 'win32') app.setAppUserModelId('app.deskypet.desktoppet');   // Windows only: other systems have no such call
 
 let settings, brain, tray, appWin, steering, wiring, appLog;
+let bw = null;                  // the behaviourwiring.mjs module (null when it could not load)
+let behaviours = null;          // the 1.9.0 Behaviours wiring (behaviourwiring.mjs), attached once the brain exists
+const QUIT_EXIT_MS = 2000;     // after the flushed quit: exit if the quit has not finished by then (see before-quit)
+let quitFlushed = false, quitFlushing = false;        // the before-quit flush has run (the parts, friendships, diary and bed are written)
 let catstore, catdef, settingsLogic, updates, backup;   // ES modules, loaded at start
 let catList = { cats: [], problems: [], pairs: {} };
 let userRoot;                  // <userData>/cats
@@ -93,6 +98,8 @@ const sendCats = o => { if (live(o.win)) o.win.webContents.send('cats', catsPayl
 async function hideNewCatsPastMax(knownIds) {
   const patch = settingsLogic.hideNewPastMax(settings, catList.cats, knownIds, catdef.MAX_SHOWN);
   if (patch) await change(patch);
+  const bonds = settingsLogic.bondsPrunePatch(settings, catList.cats, catList.problems);   // a deleted cat's bonds go (start-up, RELOAD CATS, restore)
+  if (bonds) await change(bonds);
 }
 
 // The cats' names and folder names are replaced in the log and in diagnostics.
@@ -191,18 +198,31 @@ function updateVisibility(o) {
 
 /* ---------------- the brain loop ---------------- */
 
+// The tray is rebuilt when what it shows changes (the key includes every part's activity: laser, focus minutes, bed placing, bird).
+function refreshTrayIfChanged() {
+  const key = keyOf(brain);
+  if (key === activityKey) return;
+  activityKey = key;
+  if (behaviours) behaviours.activityChanged();
+  rebuildTray();
+}
+
 // One brain tick and its frames; returns the delay before the next one. The loop that re-arms it lives in
 // the loops registry (wiring.js), so it stops while the screen is locked or the PC sleeps.
 function brainStep() {
   if (wiring.idle()) {   // paused, presenting, or hidden with every cat gone: nothing to draw
     lastFrame = null;   // no stale picture for the booth
     wiring.syncIdle(false);
+    // The brain is not ticked here, so a focus session still ends on time and the tray (its text, "End focus session", the
+    // tooltip) does not go stale while the cats are away; a break message that waited for a presentation is shown now.
+    if (behaviours) behaviours.step();
+    refreshTrayIfChanged();
     return wiring.away.snapshot().paused ? IDLE_PAUSED_MS : IDLE_HIDDEN_MS;
   }
   const frame = brain.tick();
   lastFrame = frame;
-  const a = brain.activities, key = `${a.placing}|${a.pinned}|${a.quiet}|${brain.steering}|${[...brain.cats.keys()].join(',')}`;   // what the tray shows
-  if (key !== activityKey) { activityKey = key; rebuildTray(); }
+  if (behaviours) behaviours.step();
+  refreshTrayIfChanged();   // what the tray shows (the parts' activities included)
   // Only screens with something on them get frames, plus one last frame
   // for a screen something just left (so it clears). While a perch is
   // being placed every screen needs frames: they all catch the click.
@@ -322,6 +342,7 @@ async function change(patch) {
   try { saveSettings(app.getPath('userData'), settings); } catch (err) { console.error('[DesktopPet] could not save settings', err); }
   if (settings.startWithWindows !== prev.startWithWindows) applyLoginItem();
   brain.setSettings(settings);
+  if (behaviours) behaviours.settingsChanged(prev);   // the presence loop on or off, the diary switch
   wiring.away.setPaused(!!settings.paused);   // unpausing clears a hide
   wiring.syncMotion();
   if (settings.hideInPresentations !== prev.hideInPresentations) wiring.syncDnd();
@@ -354,6 +375,7 @@ function rebuildTray() {
     openApp: () => openApp(), takePhoto: () => { openApp(); if (booth) booth.openQueue.request('#/photo', live(appWin) ? appWin : null); }, quit: () => app.quit(), ...brain.activities, tossToy: () => brain.tossToy(), loginLabel: LOGIN_LABEL,
     beginPin: () => brain.beginPin(),
     removePin: () => brain.removePin(), toggleQuiet: () => brain.toggleQuiet(),
+    ...(behaviours ? behaviours.trayActions() : {}),   // the laser, focus, bed and perch commands of 1.9.0
     steerSupported: !(tracker.kind === 'none' && !tracker.cursorKnown),
     steerables: catList.cats.filter(c => brain.cats.has(c.id)).map(({ id, name }) => ({ id, name })), steering: brain.steering,
     steer: id => { steering.start(id); rebuildTray(); }, stopSteer: () => { steering.stop(); rebuildTray(); },
@@ -361,6 +383,7 @@ function rebuildTray() {
     hotkeyLabel: wiring.hotkeyLabel, presentingSupported: wiring.presentingSupported,
   }, catList.cats, catdef.MAX_SHOWN);
   tray.setContextMenu(Menu.buildFromTemplate(template));
+  tray.setToolTip(behaviours ? behaviours.tooltip() : 'DesktopPet');   // "Focus: 12 min left" while a session runs
 }
 
 /* ---------------- the app window ---------------- */
@@ -548,6 +571,7 @@ function start() {
   });
   // Settings REPLACE here (restore, reset): the per-cat entries not in `next` go away, then the usual change().
   const replaceSettings = async next => {
+    if (behaviours) behaviours.resetBonds();   // friendships still waiting to be saved must not overwrite the restored ones
     settings = { ...settings, cats: {} };
     await change(next);
     await hideNewCatsPastMax([]);
@@ -623,6 +647,21 @@ function start() {
       ipcMain, fromApp, dialog, clipboard, nativeImage, app, fsApi: fs, parentWindow: () => (live(appWin) ? appWin : undefined),
       getFrame: () => lastFrame, getState: () => ({ cats: catsPayload().cats, pairs: catList.pairs, settings }),
     });
+    // The 1.9.0 Behaviours: friendships, presence, diary, bed, laser, focus. It is an ES module like the other main-side .mjs files.
+    // If it cannot be attached, the app runs without the 1.9.0 wiring (logged) instead of not starting at all.
+    try {
+      bw = await import(pathToFileURL(path.join(ROOT, 'src', 'main', 'behaviourwiring.mjs')).href);
+      behaviours = bw.attachBehaviours({
+        brain, loops: wiring.loops, getSettings: () => settings, change, userData: app.getPath('userData'),
+        ipcMain, fromApp, globalShortcut, Notification,
+        systemIdle: () => powerMonitor.getSystemIdleTime(),   // the PC's idle time is read here and nowhere else
+        pointer: () => (tracker.cursorKnown ? screen.getCursorScreenPoint() : null),
+        idle: () => wiring.idle(),
+        presenting: () => { const s = wiring.away.snapshot(); return !!s.reasons.presenting && !s.override; },
+        rebuildTray, log: (...a) => console.warn('[DesktopPet]', ...a),
+      });
+      behaviours.start();
+    } catch (err) { behaviours = null; bw = null; console.error('[DesktopPet] the Behaviours could not start; running without them', err); }
     wiring.registerHotkey();   // Ctrl+Alt+H; the tray names it only when it registered
     await hideNewCatsPastMax([]);   // none known yet: the first six shown stay out, the ones the brain picks
     serveApp();
@@ -653,7 +692,21 @@ function start() {
       } : null,
     }, { trackMs: TRACK_MS, cursorMs: CURSOR_MS });
     wiring.begin();   // the presentation poll, every loop (the brain's included) and the lock watchdog
-    app.on('will-quit', () => wiring.shutdown());
+    // Quit waits (a few seconds at most) for the parts to flush and for the friendships, the diary and the bed to be written.
+    app.on('before-quit', e => {
+      if (quitFlushed) return;
+      e.preventDefault();
+      if (quitFlushing) return;
+      quitFlushing = true;
+      // Every quit arms the exit timer below, and a normal quit (tray, update, Windows) has ended long before it fires. It is
+      // for a quit that began with SIGTERM (Linux and macOS: logout, shutdown, `kill`): held here, its second app.quit() closes
+      // the windows but never reaches will-quit. The flush has finished or used up its wait by then (a write it cut short
+      // leaves the previous file: each is a temporary file and a rename), so the app exits.
+      const done = () => { quitFlushed = true; app.quit(); setTimeout(() => app.exit(0), QUIT_EXIT_MS); };
+      const flush = (() => { try { return behaviours ? behaviours.beforeQuit() : null; } catch (err) { console.error('[DesktopPet] quit flush failed', err); return null; } })();
+      Promise.race([flush, new Promise(res => setTimeout(res, (bw && bw.QUIT_WAIT_MS) || 3000))]).then(done, done);
+    });
+    app.on('will-quit', () => { if (!quitFlushed) finishBrain(brain, m => console.warn(m)); wiring.shutdown(); });   // a failed flush still lets the parts finish
     started = true;
     if (openWhenStarted) { openWhenStarted = false; openApp(); }
   });

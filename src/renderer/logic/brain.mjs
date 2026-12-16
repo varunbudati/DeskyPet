@@ -2,7 +2,7 @@
 // every display. No DOM: the main process runs it and sends each frame to the
 // per-display overlays, which only draw. Coordinates are global DIPs.
 import { computeWorld, surfaceUnder, clampToFloor, floorById, floorAt } from './surfaces.mjs';
-import { chooseAction, wantsCuddle, spanOf, ledgesAbove, ledgeAboveAt, surfaceBelowAt, climbOption, planRoam, floorBeside, HOP_DX, HOP_DY } from './behavior.mjs';
+import { chooseAction, wantsCuddle, spanOf, ledgesAbove, ledgeAboveAt, surfaceBelowAt, climbOption, planRoam, floorBeside, HOP_DX, HOP_DY, IDENTITY, combineMods } from './behavior.mjs';
 import { attachTo, followAttachment, walkStep } from './attach.mjs';
 import { normalizeSettings, isShown, catSize, catScale } from './settings.mjs';
 import { MAX_SHOWN, DEFAULT_TRAITS } from './catdef.mjs';
@@ -10,6 +10,8 @@ import { metrics, resolvePose, poseList } from './metrics.mjs';
 import { findPairs } from './pairing.mjs';
 import { winterActive, surfacesEqual } from './snow.mjs';
 import { cushionPosition, cushionSpot, rollMouse, TOY } from './props.mjs';
+import * as E from './engage.mjs';
+import { PART_FACTORIES, MOD_SOURCES } from './parts/index.mjs';
 
 const GRAVITY = 2400;          // px/s²
 const WALK_SPEED = 20;         // px/s per unit of pixel scale
@@ -29,7 +31,10 @@ const EXIT_GAP = 0.7;          // s between one cat leaving (or returning) and t
 
 // `now` is the brain's own clock (main freezes it while the PC is locked or asleep); `wall` is the clock for
 // things that must end on time anyway (Settle down), by default the same as `now`.
-export function createBrain({ now = () => performance.now() / 1000, wall = now, random = Math.random, pickRandom = Math.random, cats: defs = [], today = () => new Date() } = {}) {
+// `partRandom` feeds the behaviour parts' own random streams (api.random(kind)), so the main `random` sequence of a cat who
+// takes part in nothing new is untouched. `partFactories` / `modSources` default to the registry (logic/parts/index.mjs); tests pass their own.
+export function createBrain({ now = () => performance.now() / 1000, wall = now, random = Math.random, pickRandom = Math.random, partRandom = Math.random,
+  cats: defs = [], today = () => new Date(), partFactories = PART_FACTORIES, modSources: extraMods = MOD_SOURCES } = {}) {
   let catDefs = defs;
   let settings = normalizeSettings(undefined);
   let gov = { restMs: 250, movingMs: 50, cap3d: 60 };   // the energy governor's limits (main sets them; never saved)
@@ -41,6 +46,8 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
   let held = null;
   let steered = null, steer = null;   // the steered cat's id; her input state { mode, down, lastInput, cursorAtKey, nextPlan }
   let toy = null, pin = null, placing = false, quietUntil = 0;
+  let quietFocus = false;   // the calm is a focus session (parts/focus.mjs): the cats gather at their screen's left edge and sleep side by side
+  let breakPlay = false;    // the focus session's break: the cats are Playful for a while (the saved activity is never touched)
   const batted = new Set();
   let floatKey = 0;
   let last = now();
@@ -52,6 +59,52 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
   const pairPool = [];           // this tick's pairs, reused
 
   const rand = (a, b) => a + random() * (b - a);
+
+  /* ---------- engagements and parts (see engage.mjs and parts/index.mjs) ---------- */
+
+  // The parts' hooks, grouped by name (filled once, at the end of createBrain; empty = no part, no cost).
+  const hooks = { decide: [], update: [], tick: [], cursor: [], input: [], world: [], settings: [], frame: [], decorate: [], moving: [], activities: [], finish: [], breakAll: [] };
+  const ownerOf = new Map();     // engagement kind -> the part that owns it
+  const modSources = [];         // (cat) -> partial mods | null
+  const speedOf = c => (modSources.length ? modsFor(c).speed : 1);
+  function modsFor(c) {
+    if (!modSources.length) return IDENTITY;
+    let list = null;
+    for (const src of modSources) { const m = src(c); if (m) (list ??= []).push(m); }
+    return list ? combineMods(...list) : IDENTITY;
+  }
+  // The context engage.mjs asks about, one object refreshed in place (no allocation per tick).
+  const eng = {
+    now: 0, calm: false, reduced: false, cursorPlay: true, steered: null, held: null, awayWanted: false, paused: false,
+    world: null, cats, sameSurface: (a, b) => sameSurface(a, b),
+    blocked: id => !!world && world.blocked.has(id),
+    displayOf: c => (world ? displayOf(c) : null),
+    cat: id => cats.get(id),
+    settle(c, mode) {   // how a released cat carries on: she stands (and decides next tick) or rests a few seconds
+      if (mode === 'stand') return set(c, 'stand', 0);
+      if (mode === 'rest') set(c, random() < 0.5 ? 'sit' : 'loaf', rand(2, 4));
+    },
+    onBreak: (c, kind, reason) => { const own = ownerOf.get(kind); if (own?.onBreak) own.onBreak(c, reason); },
+    valid(c) {
+      const k = c.eng.kind;
+      if (k === 'cuddle') return c.state === 'cuddle' ? true : 'done';   // ended by itself: forgotten, her partner (if still at it) is released
+      if (k === 'toy') return c.state === 'bat' ? true : 'done';
+      const own = ownerOf.get(k);
+      return own?.valid ? own.valid(c, world, eng) : true;
+    },
+  };
+  function engCtx() {
+    eng.now = now(); eng.calm = !!quietUntil; eng.reduced = reduced; eng.cursorPlay = !!settings.cursorPlay;
+    eng.steered = steered; eng.held = held; eng.awayWanted = awayWanted; eng.paused = !!settings.paused; eng.world = world;
+    return eng;
+  }
+  // `settle`: false when the caller sets every cat's state itself right after (quiet's settle()), so nothing is set twice.
+  function breakAll(reason, settle = true) {
+    const ctx = engCtx();
+    ctx.noSettle = !settle;
+    try { E.breakAll(cats, reason, ctx); } finally { ctx.noSettle = false; }
+    for (const p of hooks.breakAll) p.breakAll(reason);
+  }
   // Is it snow season? Asked of the calendar (`today`, injectable) once a minute, not every tick.
   // The snow surfaces go into a frame only when they change (a revision number), and again every SNOW_RESEND seconds
   // so an overlay that opened late catches up; the frame is structured-cloned to every overlay, so this is worth it.
@@ -125,6 +178,8 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     shownOrder = wanted.map(d => d.id);
     for (const id of [...cats.keys()]) {
       if (ids.has(id)) continue;
+      const out = cats.get(id);
+      if (out.eng) E.interrupt(out, 'removed', engCtx());   // her partner is released finite, her bed place freed
       cats.delete(id);
       if (held === id) held = null;
       if (steered === id) steered = steer = null;
@@ -186,7 +241,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     const o = otherCat(c);
     if (!o || o.state === 'held' || o.surface.type === 'air') return tx;
     const os = view(o).surface;
-    const gap = Math.max(halfWidth(c), halfWidth(o)) * 1.2;   // the photo look sizes the combined cuddle picture by the larger of the two (overlay.mjs): one rule
+    const gap = Math.max(halfWidth(c), halfWidth(o)) * 1.2 * modsFor(c).gap;   // the photo look sizes the combined cuddle picture by the larger of the two (overlay.mjs): one rule
     if (os.type !== surface.type || os.id !== surface.id || Math.abs(tx - o.x) >= gap) return tx;
     return tx + (tx < o.x ? -gap : gap);
   }
@@ -237,12 +292,34 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
   function startCuddle(c, partnerId) {
     const o = cats.get(partnerId);
     const near = o && !o.gone && !o.exit && !o.enter && o.id !== steered && CALM.has(o.state) && Math.abs(o.x - c.x) < Math.max(halfWidth(c), halfWidth(o)) * 3 && Math.abs(o.y - c.y) < 4;
-    if (!near) return decide(c);
+    if (!near || !E.canStart(c, 'cuddle', engCtx(), o)) return decide(c);
     const dur = rand(10, 20);
     c.facing = o.x > c.x ? 1 : -1;
     o.facing = -c.facing;
     set(c, 'cuddle', dur, { partner: o.id });
     set(o, 'cuddle', dur, { partner: c.id });
+    E.start(c, 'cuddle', { partner: o.id, now: now() });
+    E.start(o, 'cuddle', { partner: c.id, now: now() });
+  }
+
+  // Where a cat sleeps in a focus session: the first free place from the left edge of her floor, a body and a bit apart (null: she is there).
+  // Cats already asleep at the edge, and cats on their way to a place, hold theirs; a place the span cannot hold is clamped like any walk.
+  function focusSpot(c) {
+    const f = floorById(world, c.surface.id), hw = halfWidth(c), gap = hw * 2.1, span = spanOf(view(c), world);
+    const taken = [];
+    for (const o of cats.values()) {
+      if (o === c || o.gone || o.surface.type !== 'floor' || o.surface.id !== f.id) continue;
+      if (o.state === 'sleep') taken.push(o.x);
+      else if (o.state === 'walk' && o.data.next?.then === 'focus') taken.push(o.data.target);
+    }
+    let tx = clampToFloor(f, f.x0 + hw, hw);
+    for (let k = 0; k < 16; k++) {
+      tx = clampToFloor(f, f.x0 + hw + k * gap, hw);
+      if (!taken.some(x => Math.abs(x - tx) < gap * 0.8)) break;
+    }
+    tx = spaced(c, tx);
+    tx = Math.min(Math.max(tx, span.x0 + hw), span.x1 - hw);   // as walkTo clamps it, so "already there" means the same thing in both
+    return Math.abs(tx - c.x) < 2 ? null : tx;
   }
 
   function decide(c) {
@@ -258,6 +335,13 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
         c.nextPerch = now() + 60;
         return set(c, 'sleep', quietUntil ? Infinity : rand(9, 16), { onCushion: true });
       }
+      if (quietUntil && quietFocus && c.surface.type === 'floor') {
+        // A focus session: a floor cat walks to the left edge of her screen and sleeps there beside the others (a cat on a window sleeps where she is, below).
+        const tx = focusSpot(c);
+        if (tx !== null) return walkTo(c, tx, { then: 'focus' });
+        c.facing = 1;
+        return set(c, 'sleep', Infinity, { settled: true });
+      }
       if (quietUntil) {
         const ledge = world.ledges.find(l => l.display === displayOf(c) && l.x1-l.x0 >= 2 * halfWidth(c));
         if (c.surface.type === 'floor' && ledge) {
@@ -267,12 +351,15 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
         return set(c, 'sleep', Infinity);
       }
     }
+    for (const p of hooks.decide) if (p.decide(c)) return;
     const o = otherCat(c);
-    if (o && o.id !== steered && CALM.has(o.state) && random() < 0.3 && wantsCuddle(view(c), view(o), random)) {
+    const mods = modsFor(c);
+    if (o && o.id !== steered && CALM.has(o.state) && random() < 0.3 * mods.cuddle && wantsCuddle(view(c), view(o), random)) {
       const side = c.x < o.x ? -1 : 1;
       return walkTo(c, o.x + side * Math.max(halfWidth(c), halfWidth(o)) * 1.6, { then: 'cuddle', partner: o.id });
     }
-    const a = chooseAction(view(c), world, random, reduced ? 'reduced' : settings.activity);
+    const a = chooseAction(view(c), world, random, reduced ? 'reduced' : (breakPlay ? 'playful' : settings.activity), mods);
+    if (a.type === 'sleep' || a.type === 'loaf') for (const p of hooks.decide) if (p.napped?.(c, a)) return;   // a part may take her nap somewhere (the bed)
     if (a.type === 'inspectEdge') return walkTo(c, a.tx, { then: 'sniff', facing: a.facing });
     if (a.type === 'walk') return walkTo(c, spaced(c, a.tx));
     if (a.type === 'ascend') {
@@ -400,6 +487,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
 
   function petCat(c) {
     if (AIRBORNE.has(c.state)) return;
+    if (c.eng) E.interrupt(c, 'pet', engCtx());   // petting beats everything but the user's other hand; her partner is released
     // Cats sometimes roll over for pets; how often and for how long is part of the cat (a filmed loop lasts longer).
     const { rollChance, rollSeconds } = traitsOf(c);
     if (random() < rollChance) set(c, 'bellyroll', rollSeconds);
@@ -526,9 +614,10 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
   function update(c, t, dt) {
     const el = t - c.t0;
     if (awayUpdate(c, t, dt)) return;
+    if (c.eng && ownerOf.size) { const own = ownerOf.get(c.eng.kind); if (own?.update && own.update(c, t, dt)) return; }
     switch (c.state) {
       case 'walk': {
-        const r = walkStep({ ...c, halfWidth: halfWidth(c) }, world, c.data.target, WALK_SPEED * catScale(settings.size, sizeOf(c)) * dt * (c.data.run ? 2 : 1));
+        const r = walkStep({ ...c, halfWidth: halfWidth(c) }, world, c.data.target, WALK_SPEED * catScale(settings.size, sizeOf(c)) * speedOf(c) * dt * (c.data.run ? 2 : 1));
         if (r.fall) { startFall(c); break; }
         if (Math.abs(r.x - c.x) > 0.01) c.facing = r.x > c.x ? 1 : -1;
         c.x = r.x; c.y = r.y;
@@ -613,18 +702,27 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
 
   /* ---------- public API ---------- */
 
-  function settle() {
+  // keepEngaged: a cat who still has an engagement (a bed or idlesleep sleeper, the only kinds calm leaves) is left as she is.
+  function settle(keepEngaged = false) {
     for (const c of cats.values()) {
       c.nextPerch = 0;
-      if (!AIRBORNE.has(c.state)) set(c, 'stand', 0);
+      if (!AIRBORNE.has(c.state) && !(keepEngaged && c.eng)) set(c, 'stand', 0);
     }
   }
 
+  // Calm mode: quiet time (until a wall-clock time) or a focus session (until its part ends it: Infinity). Every transient engagement ends.
+  function beginQuiet(until, focus = false) {
+    quietUntil = until; quietFocus = focus;
+    breakAll('calm', false);         // bed and idlesleep sleepers stay
+    if (held === TOY) held = null;
+    toy = null; settle(true);
+  }
+
   function endQuiet() {
-    quietUntil = 0;
+    quietUntil = 0; quietFocus = false;
     for (const c of cats.values()) {
       c.nextPerch = now() + 60;
-      if (c.state === 'sleep' && c.id !== steered) set(c, 'stretch', 1.5);
+      if (c.state === 'sleep' && c.id !== steered && !c.eng) set(c, 'stretch', 1.5);   // a bed or idlesleep sleeper keeps sleeping: that part wakes her
     }
   }
 
@@ -633,11 +731,13 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     if (!rollMouse(toy, world, dt)) { toy = null; return; }
     if (quietUntil || held || t < toy.nextPlay || Math.abs(toy.vx) > 190) return;
     const floor = floorById(world, toy.floor);
-    const candidates = [...cats.values()].filter(c => !c.gone && !c.enter && !c.exit && !batted.has(c.id) && c.id !== steered && displayOf(c) === toy.floor &&
-      (['stand','sit','loaf'].includes(c.state) || (c.state === 'walk' && !c.data.next)));
+    const ctx = engCtx(), candidates = [...cats.values()].filter(c => !c.gone && !c.enter && !c.exit && !batted.has(c.id) && c.id !== steered && displayOf(c) === toy.floor && !ctx.paused && !ctx.awayWanted &&   // nobody bats while paused or away (engage rule 7)
+      (!c.eng || (E.PRIORITY[c.eng.kind] <= 2 && c.eng.kind !== 'bed')) &&   // a toss breaks idlesleep and anything at level 2 or below, for the batter only
+      (['stand','sit','loaf'].includes(c.state) || (c.state === 'walk' && !c.data.next) || c.eng?.kind === 'idlesleep'));
     candidates.sort((a,b) => Math.hypot(a.x-toy.x,a.y-toy.y) - Math.hypot(b.x-toy.x,b.y-toy.y));
     const c = candidates[0];
     if (!c) return;
+    if (c.eng) { E.interrupt(c, 'toy', engCtx()); set(c, 'stand', 0); }   // the toy decides her state from here
     const tx = clampToFloor(floor, toy.x, halfWidth(c));
     if (c.surface.type !== 'floor') {
       jumpTo(c, tx, floor.y, { type: 'floor', id: floor.id }, 'hop');
@@ -647,6 +747,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       const other = otherCat(c);
       c.facing = other && Math.abs(other.x-c.x)>halfWidth(c) ? Math.sign(other.x-c.x) : c.facing;
       set(c, 'bat', 0.45);
+      E.start(c, 'toy', { now: t });
       batted.add(c.id);
       toy.vx = c.facing * 820;
       toy.vy = -145;
@@ -654,11 +755,64 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     toy.nextPlay = t + 0.4;
   }
 
+  // What a part gets: thin closures, no brain internals. Its own seeded random streams (per kind) are derived from partRandom.
+  const streams = new Map();
+  const partStream = kind => {
+    let st = streams.get(kind);
+    if (!st) {
+      let a = Math.floor(partRandom() * 4294967296) >>> 0;
+      st = () => {   // mulberry32
+        a = (a + 0x6d2b79f5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+      streams.set(kind, st);
+    }
+    return st;
+  };
+  const api = {
+    now, rand, random: partStream, cats, view, set, walkTo, jumpTo, land, startFall, spaced, halfWidth, sizeOf, floaty,
+    displayOf: c => (world ? displayOf(c) : null), world: () => world, settings: () => settings, calm: () => !!quietUntil, wall,
+    // The calm engine, for the focus part: begin a focus session's calm / end it (the cats wake with a stretch) / the break's Playful.
+    quiet: { begin: () => beginQuiet(Infinity, true), end: () => endQuiet(), playful: on => { breakPlay = !!on; } },
+    reduced: () => reduced, steeredId: () => steered, modsOf: modsFor, part: kind => ownerOf.get(kind) || null,   // part(kind): another part's public object (the laser session flag), read lazily
+    toy: { get: () => toy, set: t => { toy = t; } },   // the toy is core state; windowplay takes one that lands on a window top and hands it back to fall
+    engage: {
+      PRIORITY: E.PRIORITY, CLASS: E.CLASS, MAX: E.MAX,
+      eligible: c => E.eligible(c, engCtx()),
+      canStart: (c, kind, partner = null) => E.canStart(c, kind, engCtx(), partner),
+      start: (c, kind, o = {}) => E.start(c, kind, { now: now(), ...o }),
+      interrupt: (c, reason) => E.interrupt(c, reason, engCtx()),
+      finish: c => E.finish(c, engCtx()),
+      breakAll,
+    },
+  };
+  for (const make of partFactories) {
+    const p = make(api);
+    if (!p) continue;
+    for (const k of [...(p.kind ? [p.kind] : []), ...(p.kinds || [])]) ownerOf.set(k, p);
+    for (const name of Object.keys(hooks)) if (name !== 'update' && typeof p[name] === 'function') hooks[name].push(p);
+    if (typeof p.update === 'function') hooks.update.push(p);
+    if (typeof p.mods === 'function') modSources.push(c => p.mods(c));
+  }
+  for (const src of extraMods || []) modSources.push(c => src(c, api));
+
   return {
     cats,
     get world() { return world; },
     get settings() { return settings; },
-    get activities() { return { placing, pinned: !!pin, quiet: !!quietUntil }; },
+    get activities() {
+      const a = { placing, pinned: !!pin, quiet: !!quietUntil };
+      for (const p of hooks.activities) Object.assign(a, p.activities());   // the parts' tray keys (laser, focus, bed, bird)
+      return a;
+    },
+    // Before quit: parts flush what they keep (diary naps, bonds).
+    finish() { for (const p of hooks.finish) p.finish(); },
+    // End every transient engagement now (durable ones suspend). Away, pause and quiet call it themselves.
+    breakAll(reason = 'away') { breakAll(reason); },
+    part(kind) { return ownerOf.get(kind) || null; },   // the part that owns an engagement kind (the app wires its saver to it: friends = 'play')
     beginPin() { placing = !placing; },
     previewPin() { return world && cushionSpot(world, cursor, cushionHalf()); },
     confirmPin() {
@@ -669,11 +823,17 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     },
     removePin() { pin = null; placing = false; },
     toggleQuiet() {
-      if (quietUntil) { endQuiet(); return; }
-      quietUntil = wall() + 25 * 60;   // wall time: a locked PC freezes the brain's clock, not the lunch break
-      if (held === TOY) held = null;
-      toy = null; settle();
+      const fp = ownerOf.get('focus');
+      if (quietUntil) { if (!fp?.stop()) endQuiet(); return; }   // a focus session ends as a plain stretch; plain quiet time just ends
+      fp?.stop();                                                // quiet time cuts a focus break short
+      beginQuiet(wall() + 25 * 60);   // wall time: a locked PC freezes the brain's clock, not the lunch break
     },
+    // Focus sessions (logic/focus.mjs, parts/focus.mjs): "Focus for..." 25 / 50 / N minutes. The timer runs on the wall clock; the calm above is its engine.
+    startFocus(minutes) { ownerOf.get('focus')?.start(minutes ?? settings.focusMinutes); },
+    endFocus() { ownerOf.get('focus')?.stop(); },
+    pollFocus() { ownerOf.get('focus')?.poll(); },   // the app calls it while the cats are away and tick() is not running
+    onFocus(fn) { ownerOf.get('focus')?.listen(fn); },
+    get focus() { return ownerOf.get('focus')?.info() ?? { state: 'idle', paused: false, remaining: 0, total: 0, minutesLeft: 0, presets: [25, 50], custom: settings.focusMinutes, activity: null }; },
     tossToy() {
       if (!world || quietUntil || held || awayWanted) return;
       const near = [...cats.values()].filter(c => !c.gone && !c.enter && !c.exit && !['sleep','cuddle','held'].includes(c.state) &&
@@ -708,6 +868,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       toy = null;
       // Nobody is left cuddling, petted or batting at a cat that is about to leave.
       for (const c of cats.values()) if (!c.gone && ['cuddle', 'pet', 'bellyroll', 'bat'].includes(c.state)) set(c, 'stand', 0, {}, 0);
+      breakAll('away');   // transient engagements end at once, their extras (clip, bird, laser) vanish; durable ones suspend
       if (instant && world) {
         if (held) held = null;
         for (const c of cats.values()) if (!c.gone) vanish(c);
@@ -727,18 +888,24 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     // Main always sends whole settings, so `cats` (when given) replaces the
     // per-cat entries outright: a cat main forgot (removed) is forgotten here too.
     setSettings(raw) {
+      const prev = settings;
       settings = normalizeSettings({ ...settings, ...raw });
       if (settings.paused && steered) stopSteering();
+      const had = !!world;
       rebuildWorld();
-      if (world) { syncShown(); followAll(); }
+      if (world) { syncShown(); followAll(); } else if (had) breakAll('world');   // the screens went: nothing resumes stale   // no screen to be on: nothing resumes stale
+      if (settings.paused) breakAll('paused');
+      for (const p of hooks.settings) p.settings(settings, prev);
     },
 
     // windows: global DIP rects, top of the z-order first; displays: [{ id, bounds, work, covered }]
     setWorld(next) {
       input = { windows: next.windows || [], displays: next.displays || [] };
       if (pin && !input.windows.some(w => w.id === pin.id)) pin = null;
+      const had = !!world;
       rebuildWorld();
-      if (world) { syncShown(); followAll(); }
+      if (world) { syncShown(); followAll(); } else if (had) breakAll('world');
+      for (const p of hooks.world) p.world(input);
     },
 
     setCursor(x, y) {
@@ -757,16 +924,17 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
         const f = floorAt(world, x, y);
         if (!world.blocked.has(f.id)) Object.assign(toy, { x: clampToFloor(f,x,0), y: Math.min(y,f.y-7), floor: f.id });
       }
+      let claimed = false; for (const p of hooks.cursor) claimed = p.cursor(x, y, !!moved) || claimed; if (claimed) return;   // every part sees the move; any claim skips core cursor play
       if (!moved || !world || held || placing || quietUntil || awayWanted || reduced || settings.paused || !settings.cursorPlay) return;
       const t = now();
       for (const c of cats.values()) {
-        if (c.gone || c.enter || c.exit || c.id === steered || !['sit', 'loaf', 'stand'].includes(c.state) || t < (c.nextCursorPlay ?? 0)) continue;
+        if (c.gone || c.enter || c.exit || c.eng || c.id === steered || !['sit', 'loaf', 'stand'].includes(c.state) || t < (c.nextCursorPlay ?? 0)) continue;
         const display = input.displays.find(d => d.id === displayOf(c));
         if (!display || display.covered) continue;
         const b = display.bounds;
         if (x < b.x || x >= b.x + b.width || y < b.y || y >= b.y + b.height) continue;
         const dx = x - c.x, height = metricsOf(c, poseOf(c.state)).height;
-        if (Math.abs(dx) > 220 || y < c.y - height - 40 || y > c.y + 8) continue;
+        if (Math.abs(dx) > 220 * modsFor(c).cursor || y < c.y - height - 40 || y > c.y + 8) continue;
         const span = spanOf(view(c), world);
         if (x < span.x0 || x > span.x1 || span.x1 - span.x0 < 2 * halfWidth(c)) continue;
         c.nextCursorPlay = t + 8;
@@ -777,6 +945,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     },
 
     input(ev) {
+      for (const p of hooks.input) if (p.input(ev)) return true;
       // A click from an overlay while placing the perch; its own position beats the polled cursor.
       if (ev.type === 'pin') {
         if (Number.isFinite(ev.x) && Number.isFinite(ev.y)) cursor = { x: ev.x, y: ev.y };
@@ -790,6 +959,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       const c = ev.id ? cats.get(ev.id) : (held ? cats.get(held) : null);
       if (ev.type === 'pet' && c) petCat(c);
       else if (ev.type === 'grab' && c && !held) {
+        if (c.eng) E.interrupt(c, 'held', engCtx());   // her partner is released finite
         held = c.id; c.surface = { type: 'air' }; set(c, 'held');
         if (cursor) { c.x = cursor.x; c.y = cursor.y; }
       } else if (ev.type === 'release' && held) {
@@ -808,7 +978,8 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       const c = cats.get(id);
       if (!c || !world || settings.paused || awayWanted || c.gone || c.exit || c.enter) return;
       if (steered && steered !== id) stopSteering();
-      // A cuddle ends for both; they decide afresh.
+      // Any engagement ends, and her partner is released finite (a cuddle ends for both: they decide afresh).
+      if (c.eng) E.interrupt(c, 'steer', engCtx());
       if (c.state === 'cuddle') {
         const o = cats.get(c.data.partner);
         if (o && o.state === 'cuddle') set(o, 'stand', 0);
@@ -838,8 +1009,11 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       const t = now(), dt = Math.min(0.1, Math.max(0, t - last));
       last = t;
       if (quietUntil && wall() >= quietUntil) endQuiet();
+      if (ownerOf.size) ownerOf.get('focus')?.poll();
       if (steer && t - steer.lastInput >= STEER_IDLE) stopSteering();   // runs even while her screen is covered
       if (world) {
+        E.sweep(cats, engCtx());   // every exit rule of every engagement, in one place
+        if (hooks.tick.length) for (const p of hooks.tick) p.tick(t, dt);
         playWithToy(t, dt);
         for (const c of [...cats.values()]) {
           if (awayWanted && !c.gone && c.state !== 'held' && world.blocked.has(displayOf(c))) { c.gone = true; delete c.exit; }   // behind a fullscreen app: just gone
@@ -869,10 +1043,12 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       const frameCats = [...cats.values()].filter(c => !c.gone).map(c => {
         const tt = t + c.seed;
         const face = ['pet','bellyroll'].includes(c.state) ? 'happy' : c.state === 'fall' ? 'wide' : (tt % 4.1) < 0.14 ? 'blink' : 'open';
-        return {
+        const out = {
           id: c.id, name: c.def.name, hasPhotos: !!c.def.photos, x: c.x, y: c.y, gy: groundOf(c), state: c.state, pose: poseOf(c.state), pick: c.pick, face, t: tt, since: c.t0 + c.seed,
           leaving: !!(c.exit || c.enter), facing: c.facing, partner: c.data.partner ?? null, onCushion: !!c.data.onCushion, twitch: (tt % 6.7) < 0.2,
         };
+        if (hooks.decorate.length) for (const p of hooks.decorate) p.decorate(c, out);   // clip / tilt / lift, only while a part has her engaged
+        return out;
       });
       // Winter only, and only while a cat is out: the floors and window tops the overlay lays snow on.
       const snowWanted = !!(world && frameCats.length && snowSeason(t));
@@ -903,8 +1079,9 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       // Placing counts as moving so the cushion preview keeps up with the pointer.
       const moving = held || placing || steered || (toy && (toy.vx || toy.vy)) || floaties.some(f => f.fast) || [...cats.values()].some(c => !RESTING.has(c.state))
         // 3D only: a cat that has just changed state is still cross-fading and turning, which needs frames
-        || (settings.look === '3d' && [...cats.values()].some(c => t - c.t0 < 0.3));
-      return {
+        || (settings.look === '3d' && [...cats.values()].some(c => t - c.t0 < 0.3))
+        || (hooks.moving.length > 0 && hooks.moving.some(p => p.moving(t)));
+      const frame = {
         cats: frameCats,
         toy: toy && { x: toy.x, y: toy.y },
         cushion,
@@ -919,6 +1096,9 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
         // With look '3d' the brain runs at the 3D rate even while the overlay still shows pixel (model loading, no WebGL); accepted.
         rate: Math.min(held ? 16 : moving ? Math.min(settings.look === '3d' ? Math.round(1000 / Math.min(settings.fps3d || 30, gov.cap3d)) : gov.movingMs, steered ? 33 : Infinity) : gov.restMs, loopRate()),
       };
+      // Part-owned frame keys (bird, laser, bed, focus): absent unless a part is active.
+      if (hooks.frame.length) for (const p of hooks.frame) { const extra = p.frame(t, frameCats); if (extra) Object.assign(frame, extra); }
+      return frame;
     },
   };
 }

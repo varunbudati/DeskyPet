@@ -120,9 +120,21 @@
     const o = cats.find(c => c.id === id);
     cats.push({ ...o, id: id + '2', name: o.name + ' 2' });
   }
+  /* T2 personalities */
+  // ?personalities=molly:zoomies,ciggy:shy sets personalities for a preview (any of balanced lazy zoomies shy clingy curious); ?only=molly,ciggy keeps just those cats (?only=mc is the shorthand for Molly and Ciggy, also used by T1).
+  for (const pair of (q.get('personalities') || '').split(',')) {
+    const [id, p] = pair.split(':'), c = cats.find(x => x.id === id);
+    if (c && p) c.traits = { ...c.traits, personality: p };
+  }
+  if (q.get('only')) { const keep = q.get('only') === 'mc' ? ['molly', 'ciggy'] : q.get('only').split(','); cats.splice(0, cats.length, ...cats.filter(c => keep.includes(c.id))); }
+  /* end T2 personalities */
   let clockSkew = 0;   // the steer scenario jumps the brain's clock ahead to see the 60 s idle release without waiting
   // ?date=2026-12-24 sets the calendar day the brain sees too (winter snow lies Dec 1 to the end of Feb); ?snow=off (or ?seasons=off) turns snow off.
-  const brain = createBrain({ cats, now: () => performance.now() / 1000 + clockSkew, today: () => new Date(simNow()) });
+  // ?seed=N makes the brain's randomness repeatable (the main stream and the parts' own streams); without it Math.random as before.
+  const seededRandom = n => { let a = n >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+  const seed = q.get('seed') ? +q.get('seed') : null;
+  const brain = createBrain({ cats, now: () => performance.now() / 1000 + clockSkew, today: () => new Date(simNow()),
+    ...(seed != null ? { random: seededRandom(seed), partRandom: seededRandom(seed ^ 0x9e3779b9) } : {}) });
   brain.setPairs(Object.fromEntries(Object.entries(pairs).map(([k, p]) => [k, p.cuddles.length])));
   const settings = { look: q.get('look') || 'pixel', size: q.get('size') || 'M', activity: q.get('activity') || 'playful', fps3d: +(q.get('fps3d') || 30),
     shadows: q.get('shadows') !== '0', snow: (q.get('snow') || q.get('seasons')) === 'off' ? 'off' : 'auto' };   // ?shadows=0 turns the ground shadows off
@@ -137,13 +149,110 @@
   for (const part of (q.get('catsize') || '').split(',').filter(Boolean)) { const [id, k] = part.split(':'); (settings.cats ??= {})[id] = { ...settings.cats[id], size: +k }; }
   const simNow = q.get('date') ? () => new Date(q.get('date') + 'T12:00:00').getTime() : () => Date.now();
   if (q.get('seasonal') === '0') settings.seasonal = false;
+  /* T1 friends */
+  // ?bond=80 starts Molly and Ciggy as close friends; ?only=mc shows just the two of them; ?friends=off turns the friendship switch off;
+  // ?play=1 sets off a play-fight between them as soon as both are standing on a floor or window (?play=3000: after that many ms);
+  // ?nap=1 has Ciggy fall asleep and Molly come to nap beside her.
+  if (q.get('bond')) settings.bonds = { [pairKey('ciggy', 'molly')]: +q.get('bond') };
+  if (q.get('only') === 'mc') settings.cats = { ...(settings.cats || {}), pumpkin: { shown: false } };
+  if (q.get('friends') === 'off') settings.friendship = false;
+  /* end T1 friends */
+  /* T5 bed */
+  // ?bed=<x> puts the cat bed on the floor at that global x (settings.bed); add &bedwin=<window id> to drop it on that window's top (&bedx=<x> where on it).
+  if (q.has('bed')) settings.bed = { on: true, x: +q.get('bed') || null };
+  /* end T5 bed */
   brain.setSettings(settings);
+  /* T1 friends */
+  for (const mode of ['play', 'nap']) if (q.get(mode)) {
+    const go = () => {
+      const m = brain.cats.get('molly'), c = brain.cats.get('ciggy'), part = brain.part('play');
+      const ok = part && m && c && m.surface.type !== 'air' && c.surface.type !== 'air' && !['jump', 'fall', 'climb', 'held'].includes(m.state) && !['jump', 'fall', 'climb', 'held'].includes(c.state);
+      if (!(ok && (mode === 'play' ? part.playTogether('molly', 'ciggy') : part.napTogether('ciggy', 'molly')))) setTimeout(go, 200);
+    };
+    setTimeout(go, +(q.get(mode)) > 1 ? +q.get(mode) : 1500);
+  }
+  /* end T1 friends */
+  /* T9 bird */
+  // ?bird=3 sends a bird visitor 3 s in (?birdnear=1 lands it on the first cat's own surface, away from her; ?birdagain=25 sends another every 25 s;
+  // ?birdgather=1 stands every cat on the left screen's floor first, ?birdwhen=awake waits until every cat is up and on a floor). Needs the bird part (always there).
+  if (q.get('bird') && q.get('scenario') !== 'bird-visit') {
+    const part = () => brain.part('birdwatch');
+    const onFloor = c => c.surface.type === 'floor' && ['stand', 'sit', 'loaf', 'walk'].includes(c.state);
+    const gather = () => { const f = brain.world.floors.find(f => f.id === 1); [...brain.cats.values()].forEach((c, i) => Object.assign(c, { x: f.x0 + 160 + 150 * i, y: f.y, surface: { type: 'floor', id: f.id }, state: 'sit', dur: 1e6, t0: performance.now() / 1000, data: {}, eng: null })); };
+    const go = () => {
+      if (q.get('birdgather') === '1') gather();
+      if (q.get('birdwhen') === 'awake' && ![...brain.cats.values()].every(onFloor)) return setTimeout(go, 300);
+      part()?.call({ nearCat: q.get('birdnear') === '1' });
+    };
+    setTimeout(() => { go(); if (q.get('birdagain')) setInterval(go, +q.get('birdagain') * 1000); }, +q.get('bird') * 1000);
+  }
+  /* end T9 bird */
+  /* T8 focus */
+  // ?spm=2 compresses a focus "minute" to that many seconds (the break too); ?focus=25 starts a session 1.5 s in. The events the brain reports are kept in
+  // window.simFocusEvents ('focusEnd:cue', 'focusEnd', 'breakEnd'). The focus-session scenario starts its own session.
+  window.simFocusEvents = [];
+  brain.onFocus(e => window.simFocusEvents.push(e.type + (e.cue ? ':cue' : '')));
+  if (q.get('spm')) brain.part('focus')?.setSecondsPerMinute(+q.get('spm'));
+  if (q.get('focus') && q.get('scenario') !== 'focus-session') setTimeout(() => brain.startFocus(+q.get('focus')), 1500);
+  /* end T8 focus */
+  /* T7 laser */
+  // ?laser=1 switches the laser pointer on 1.2 s in and moves the dot along a scripted path (seconds, x, y), for previews; ?laser=live switches it on and
+  // lets the real mouse drive it. (The laser-chase scenario does its own set-up.) Needs the laser part (always there).
+  if (q.get('laser') && q.get('scenario') !== 'laser-chase') {
+    const fl = AH - 14, path = q.get('laser') === '1' ? [
+      [0, AW * 0.85, fl], [2.5, AW * 0.85, fl], [4.5, AW * 0.55, fl], [6, AW * 0.55, fl],
+      [8, AW * 0.2, fl], [9, AW * 0.2, fl], [10.5, 420, 112], [14.5, 420, 112], [16, AW * 0.7, fl], [18, AW * 0.7, fl]] : null;
+    const point = (x, y) => { brain.setCursor(x, y); cursorCb({ x, y }); };
+    setTimeout(() => {
+      point(path ? path[0][1] : 100, path ? path[0][2] : 100);
+      brain.part('laser')?.start();
+      if (!path) return;
+      const t0 = performance.now();
+      const step = () => {
+        const t = (performance.now() - t0) / 1000;
+        let i = 0; while (i < path.length - 2 && path[i + 1][0] < t) i++;
+        const [ta, xa, ya] = path[i], [tb, xb, yb] = path[i + 1], u = Math.min(1, Math.max(0, (t - ta) / (tb - ta)));
+        point(xa + (xb - xa) * u, ya + (yb - ya) * u);
+        if (t < path[path.length - 1][0]) setTimeout(step, 30);
+      };
+      step();
+    }, 1200);
+  }
+  /* end T7 laser */
   // Energy-governor experiments (tools/measure-cpu.mjs): restms / movems / cap3d set its limits; sleepall keeps every cat asleep.
   brain.setGovernor({ restMs: +q.get('restms') || 0, movingMs: +q.get('movems') || 0, cap3d: +q.get('cap3d') || 0 });
   if (q.get('sleepall')) setInterval(() => { for (const c of brain.cats.values()) if (c.state !== 'sleep') { c.state = 'sleep'; c.t0 = performance.now() / 1000; c.dur = 1e9; c.data = {}; } }, 300);
+  // ?events=[{"t":5,"op":"steer","id":"molly"},...] runs scripted brain events t seconds after load (used by the interplay tests):
+  // ops: steer id | stopSteer | away on | pause on | quiet | toss | grab id | release | pet id | cursor x y | settings {patch} | reduce on | breakAll.
+  if (q.get('events')) {
+    const ops = {
+      steer: e => brain.steer(e.id), stopSteer: () => brain.steer(null), away: e => brain.setAway(!!e.on, { instant: !!e.instant }),
+      pause: e => brain.setSettings({ paused: !!e.on }), quiet: () => brain.toggleQuiet(), toss: () => brain.tossToy(),
+      grab: e => brain.input({ type: 'grab', id: e.id }), release: () => brain.input({ type: 'release' }), pet: e => brain.input({ type: 'pet', id: e.id }),
+      cursor: e => brain.setCursor(e.x, e.y), settings: e => brain.setSettings(e.patch || {}), reduce: e => brain.setReduceMotion(!!e.on), breakAll: () => brain.breakAll('away'),
+    };
+    let list = [];
+    try { list = JSON.parse(q.get('events')); } catch { problems.push('bad ?events='); }
+    for (const e of Array.isArray(list) ? list : []) setTimeout(() => { try { ops[e.op]?.(e); } catch (err) { problems.push(String(err)); } }, Math.max(0, +e.t || 0) * 1000);
+  }
   const sendWorld = () => brain.setWorld({ windows: q.get('nowin') ? [] : fake.map(({ id, left, top, right, bottom }) => ({ id, left, top, right, bottom })), displays });
   sendWorld(); setInterval(sendWorld, 125);
+  /* T5 bed */
+  if (q.get('bedwin')) setTimeout(() => { const w = fake.find(f => f.id === +q.get('bedwin')); if (w) brain.part('bed')?.placeAt(+(q.get('bedx') || (w.left + w.right) / 2), w.top); }, 400);
+  /* end T5 bed */
   addEventListener('mousemove', e => brain.setCursor(e.clientX, e.clientY));
+  /* T3 presence */
+  // What the main process feeds the brain once a second. ?hour=23 sets the PC's clock hour (night is 23-06); ?idle=1 is "you left the PC"
+  // (idle past every threshold), ?back=<s> brings you back with the pointer after that long; ?pdate=YYYY-MM-DD sets the date for the morning stretch.
+  // Without hour or idle nothing is sent, so a plain sim is exactly the neutral brain.
+  const presenceHour = q.get('hour') != null && q.get('hour') !== '' ? +q.get('hour') : null;
+  const presence = { idle: q.get('idle') === '1' ? 1e4 : 0, saved: [] };
+  const feedPresence = () => brain.input({ type: 'presence', hour: presenceHour ?? 12, date: q.get('pdate') || '2026-12-15', idleSeconds: presence.idle, saveMorning: d => presence.saved.push(d) });
+  if (presenceHour != null || presence.idle) { feedPresence(); setInterval(feedPresence, 1000); }
+  // Come back with the pointer: it moves, the next reading sees the idle time drop, then it moves again near a cat.
+  const pointerBack = (x, y) => { brain.setCursor(x - 12, y); setTimeout(() => { brain.setCursor(x, y); presence.idle = 0; feedPresence(); setTimeout(() => brain.setCursor(x + 8, y), 150); }, 150); };
+  window.simPresence = presence; window.simPointerBack = pointerBack;
+  if (presence.idle && q.get('back')) setTimeout(() => { const m = brain.cats.get('molly'); pointerBack(m.x + 220, m.y - 24); }, +q.get('back') * 1000);
 
   // ---- steering: the page's own keys stand in for the app's global ones ----
   // ?steer=molly|ciggy|pumpkin starts steering at once; K steers that cat again after Esc.
@@ -197,6 +306,12 @@
     ready() {},
     clock: simNow,
   };
+  /* T7 laser */
+  // The preload bridge lets every listener hear the pointer feed (ipcRenderer.on adds one each time); this stand-in kept only the last. The laser dot's
+  // extra listens as well as the overlay, so keep them all. ?laser=live: the real mouse also feeds it, as the main process's 33 ms poll does.
+  { const feeds = []; cursorCb = p => feeds.forEach(f => f(p)); window.pet.onCursor = cb => { feeds.push(cb); }; }
+  if (q.get('laser') === 'live') addEventListener('mousemove', e => cursorCb({ x: e.clientX, y: e.clientY }));
+  /* end T7 laser */
   // Out of your way (no tray in the sim): press H to hide / bring back, or ?hide=<s>&back=<s> to leave and return at those times.
   let simAway = false;
   const toggleAway = on => { simAway = on ?? !simAway; brain.setAway(simAway); };
@@ -252,6 +367,66 @@
     else if (st === 'climb') setInterval(() => Object.assign(m, { state: 'climb', pick: 0, dur: 9999, t0: performance.now() / 1000, x: w.left, y: w.top + 220, facing: 1, surface: { type: 'air' }, data: { id: w.id, side: 'left', offset: 100 } }), 30);
   }
 
+  /* T4 windowplay */
+  // ?demo=ambush|ride|knock: a scripted clip of one window-play behaviour (the real behaviour, from a staged start); ?only=molly keeps just her.
+  // ambush: she lies in wait half behind the Browser window's left edge, a pretend cursor (the pink dot) passes, she leaps out.
+  // ride: she sits on the Notes window; it is dragged fast (she startles, once), slowly (nothing), fast again after a rest.
+  // knock: a toy is tossed to her on the Notes window top; she bats it off the edge and goes down after it.
+  {
+    const demo = q.get('demo');
+    const nowS = () => performance.now() / 1000;
+    const caption = text => {
+      let el = document.getElementById('caption');
+      if (!el) { el = document.createElement('div'); el.id = 'caption'; el.style.cssText = 'position:fixed;left:50%;top:12px;transform:translateX(-50%);font:600 17px "Segoe UI",sans-serif;color:#fff;background:rgba(0,0,0,.65);padding:6px 14px;border-radius:8px;z-index:98'; document.body.appendChild(el); }
+      el.textContent = text;
+    };
+    const seat = (c, w, x) => Object.assign(c, { x, y: w.top, surface: { type: 'ledge', id: w.id, offset: x - w.left }, state: 'sit', pick: 0, dur: 600, t0: nowS(), data: {}, eng: null });
+    const sweepCursor = (points, ms) => {
+      let dot = document.getElementById('dot');
+      if (!dot) { dot = document.createElement('div'); dot.id = 'dot'; dot.style.cssText = 'position:fixed;width:14px;height:14px;border-radius:50%;background:#ff5c8a;border:2px solid #fff;z-index:97;margin:-9px 0 0 -9px'; document.body.appendChild(dot); }
+      const t0 = performance.now();
+      const step = () => {
+        const u = Math.min(1, (performance.now() - t0) / ms), k = u * (points.length - 1), i = Math.min(points.length - 2, Math.floor(k)), f = k - i;
+        const x = points[i][0] + (points[i + 1][0] - points[i][0]) * f, y = points[i][1] + (points[i + 1][1] - points[i][1]) * f;
+        dot.style.left = x + 'px'; dot.style.top = y + 'px'; brain.setCursor(x, y);
+        if (u < 1) requestAnimationFrame(step);
+      };
+      step();
+    };
+    const drag = (w, dx, ms, at, after) => setTimeout(() => {
+      const l0 = w.left, wd = w.right - w.left, t0 = performance.now();
+      const step = () => { const u = Math.min(1, (performance.now() - t0) / ms), e = u * u * (3 - 2 * u); w.left = l0 + dx * e; w.right = w.left + wd; if (u < 1) requestAnimationFrame(step); else after?.(); };
+      step();
+    }, at);
+    const demos = {
+      ambush() {
+        const w = fake[1], m = brain.cats.get('molly'), f = displays[1].work, y = f.y + f.height;
+        w.left -= 60; w.right -= 60;
+        caption('hide and pounce: she waits half behind the window edge; the cursor passes; she leaps out');
+        Object.assign(m, { x: w.left - 200, y, surface: { type: 'floor', id: 2 }, state: 'stand', dur: 0.1, t0: nowS(), data: {}, eng: null });
+        setTimeout(() => brain.part('ambush')?.ambushAt('molly', { id: w.id, side: 'left' }), 400);
+        setTimeout(() => sweepCursor([[w.left - 10, y - 40], [w.left - 60, y - 40], [w.left - 130, y - 40], [w.left - 170, y - 40], [w.left - 200, y - 40]], 1200), 7000);
+      },
+      ride() {
+        const w = fake[0], m = brain.cats.get('molly');
+        w.top += 130; w.bottom += 130; seat(m, w, 420);
+        setInterval(() => { if (m.state === 'sit' && !m.eng) m.dur = 1e6; }, 100);
+        caption('ride: she sits on a window; it is dragged fast; she is startled, hops, and stays on');
+        drag(w, 250, 700, 2500, () => caption('...and a slow drag does not bother her (it only startles once per fast drag)'));
+        drag(w, -250, 4500, 6500);
+        drag(w, 250, 600, 12500, () => caption('a second fast drag after a rest: startled again'));
+      },
+      knock() {
+        const w = fake[0], m = brain.cats.get('molly');
+        w.top += 130; w.bottom += 130; seat(m, w, 330); m.dur = 0.3;
+        caption('knock it off: a toy on her window top; she walks round it and bats it off the edge');
+        setTimeout(() => { brain.setCursor(w.left + 100, w.top - 20); brain.tossToy(); }, 1500);
+      },
+    };
+    if (demo && demos[demo]) setTimeout(demos[demo], 1500);
+  }
+  /* end T4 windowplay */
+
   const history = [];
   setInterval(() => {
     const line = [...brain.cats.values()].map(c => `${c.id}:${c.state}@${Math.round(c.x)},${Math.round(c.y)}${c.surface.id != null ? '/' + c.surface.type[0] + c.surface.id : ''}`).join('  ');
@@ -274,7 +449,7 @@
         if (performance.now() > giveUp) return report(name, false, 'cats never grounded');
         return setTimeout(go, 20);
       }
-      for (const c of brain.cats.values()) Object.assign(c, { state: 'sleep', pick: 0, dur: 600, t0: performance.now() / 1000, data: {} });
+      for (const c of brain.cats.values()) Object.assign(c, { state: 'sleep', pick: 0, dur: 600, t0: performance.now() / 1000, data: {}, eng: null });   // eng: null, or a play-fight that is still running keeps driving the frozen cats
       then?.();
     };
     go();
@@ -774,6 +949,7 @@
             standSeen++; ground[c.id] = Math.max(ground[c.id] ?? 0, w);
             const m = /translate\((-?[\d.]+)px, (-?[\d.]+)px\)/.exec(el.style.transform);
             const cx = +m[1] + w / 2, cy = +m[2] + parseFloat(el.style.height) / 2;   // her feet are (c.x, c.y)
+            if (c.state === 'cuddle' && el.className.includes('photo')) continue;   /* X interplay: a cuddling pair in Real photos has ONE shadow, under the pair's middle (overlay.mjs), not at either cat's feet; clingy Ciggy now cuddles often enough that this showed as a flake */
             if (Math.abs(cx - c.x) > 3 || Math.abs(cy - c.y) > 3) { placedOk = false; bad = `${c.id} shadow at ${Math.round(cx)},${Math.round(cy)} but feet at ${Math.round(c.x)},${Math.round(c.y)}`; }
           }
         }
@@ -837,6 +1013,31 @@
       const canvases = document.querySelectorAll('canvas.snow-layer').length;
       report('snow-off', walked > 5 && snowSeen === 0 && o.snow.prints.length === 0 && canvases === 0, `walking-samples=${walked} frames-with-snow=${snowSeen} prints=${o.snow.prints.length} canvases=${canvases}`);
     },
+    /* T2 personalities */
+    // Needs ?personalities=molly:zoomies,ciggy:shy&pumpkin=0&seed=3. A zoomies cat sometimes runs; a shy cat with the cursor beside her backs
+    // away (and nobody gets a NaN position); a shy cat in a corner with the cursor beside her stays put.
+    personality() {
+      let runs = 0, walks = 0, last = null, bad = 0;
+      const iv = setInterval(() => {
+        for (const c of brain.cats.values()) if (!Number.isFinite(c.x) || !Number.isFinite(c.y)) bad++;
+        const m = brain.cats.get('molly');
+        if (m.state === 'walk' && m.data !== last) { last = m.data; walks++; }
+        if (m.state === 'walk' && m.data.run) runs++;
+      }, 50);
+      setTimeout(() => {
+        const ciggy = brain.cats.get('ciggy'), floor = brain.world.floors.find(f => f.id === ciggy.surface.id);
+        if (!floor) return report('personality', false, 'ciggy not on a floor');
+        Object.assign(ciggy, { x: (floor.x0 + floor.x1) / 2, state: 'stand', dur: 1e9, t0: performance.now() / 1000, data: {} });
+        const x0 = ciggy.x;
+        brain.setCursor(x0 + 101, ciggy.y - 30); brain.setCursor(x0 + 100, ciggy.y - 30);
+        setTimeout(() => {
+          clearInterval(iv);
+          const moved = ciggy.x - x0;
+          report('personality', bad === 0 && runs > 0 && moved < -20, `zoomies runs=${runs} walks=${walks} shy moved=${Math.round(moved)} bad=${bad}`);
+        }, 2500);
+      }, 15000);
+    },
+    /* end T2 personalities */
     roam() {
       const seen = { molly: new Set(), ciggy: new Set() };
       const iv = setInterval(() => { for (const c of brain.cats.values()) if (c.surface.type === 'floor') seen[c.id]?.add(c.surface.id); }, 100);
@@ -846,6 +1047,321 @@
         report('roam', both(seen.molly) && both(seen.ciggy), `molly floors=${[...seen.molly]} ciggy floors=${[...seen.ciggy]}`);
       }, 240000);   // virtual time in headless Chrome: each starter needs to reach both displays
     },
+    /* T3 presence */
+    // ?hour=23 (run with &seed=3): the starters sleep for a good part of a minute and a half; the same run at noon is checked by the unit tests.
+    'day-night'() {
+      const ids = ['molly', 'ciggy'];
+      let n = 0, asleep = 0, bad = 0;
+      const iv = setInterval(() => { for (const id of ids) { const c = brain.cats.get(id); n++; if (c.state === 'sleep' || c.state === 'cuddle') asleep++; if (!Number.isFinite(c.x)) bad++; } }, 200);
+      setTimeout(() => {
+        clearInterval(iv);
+        report('day-night', n > 100 && bad === 0 && asleep / n > 0.4, `asleep ${asleep} of ${n} samples (${(100 * asleep / Math.max(1, n)).toFixed(0)} %) at ${presenceHour}:00`);
+      }, 90000);
+    },
+    // ?idle=1: they curl up (one sleeps, the other cuddles), you come back with the pointer, they wake and one trots to the cursor.
+    'you-come-back'() {
+      const all = () => [...brain.cats.values()], show = () => all().map(c => `${c.id}:${c.state}/${c.eng?.kind}`).join(' ');
+      let curled = '', woke = '', greet = false;
+      setTimeout(() => { curled = show(); const m = brain.cats.get('molly'); window.simPointerBack(m.x + 220, m.y - 24); }, 40000);
+      setTimeout(() => { woke = show(); }, 40700);
+      const iv = setInterval(() => { if (all().some(c => c.eng?.kind === 'greet')) greet = true; }, 100);
+      setTimeout(() => {
+        clearInterval(iv);
+        const allCurled = all().every(c => new RegExp(c.id + ':(sleep|cuddle)/idlesleep').test(curled));
+        report('you-come-back', allCurled && !/idlesleep/.test(woke) && greet && all().every(c => c.eng?.kind !== 'idlesleep'), `curled [${curled}] woke [${woke}] greeting=${greet}`);
+      }, 52000);
+    },
+    /* T4 windowplay */
+    // Every look (&look=pixel|photo|3d). Lying in wait behind a window's left edge and then its right edge (so she faces both ways): the frame
+    // says where the window edge is and which side is hidden, the overlay clips her there (none of her drawn pixels on the window side of the
+    // edge, some on the open side), and a click on the hidden half hits nothing while one on the open half still hits her. A clipped cat is never tilted.
+    'ambush-clip'() {
+      freeze('ambush-clip', async () => {
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const o = globalThis.__petOverlay, { spriteHit } = await import('../src/renderer/logic/hit.mjs');
+        const part = brain.part('ambush'), m = brain.cats.get('molly'), w = fake[1], fl = displays[1].work, floorY = fl.y + fl.height;
+        if (!part) return report('ambush-clip', false, 'no windowplay part');
+        w.left = AW + 200; w.right = AW + 700;   // open floor wide enough on both sides
+        await sleep(400);
+        const out = {};
+        for (const side of ['left', 'right']) {
+          const edge = side === 'left' ? w.left : w.right;
+          Object.assign(m, { x: edge + (side === 'left' ? -120 : 120), y: floorY, surface: { type: 'floor', id: 2 }, state: 'stand', dur: 5, t0: performance.now() / 1000, data: {}, eng: null });
+          if (!part.ambushAt('molly', { id: w.id, side }, { instant: true })) { out[side] = `refused ${m.eng?.kind}`; continue; }
+          m.pick = 0;   // her first loaf picture, so the numbers do not depend on which one the brain chose
+          await sleep(700);
+          const sp = o.sprites.get('molly'), fc = o.frame.cats.find(c => c.id === 'molly');
+          const res = /inset\(\s*-?[\d.]+(?:px)?\s+(-?[\d.]+)px\s+-?[\d.]+(?:px)?\s+(-?[\d.]+)px\s*\)/.exec(sp.el.style.clipPath || '');
+          if (!res) { out[side] = `no clip-path (${sp.el.style.clipPath})`; continue; }
+          const r = +res[1], l = +res[2], wd = sp.width;
+          const [a, b] = sp.flip ? [r, wd - l] : [l, wd - r];           // the part drawn, in screen px from the sprite's screen left
+          const x0 = sp.left + a, x1 = sp.left + b;
+          const open = side === 'left' ? x1 <= edge + 1 : x0 >= edge - 1;
+          const straddles = sp.left < edge && sp.left + wd > edge && x1 - x0 > 12;
+          const frameOk = fc.clip && Math.abs(fc.clip.x - edge) < 1 && fc.clip.side === (side === 'left' ? 'right' : 'left') && !fc.tilt && fc.facing === (side === 'left' ? -1 : 1);
+          // clicks: solid pixels on each side of the edge
+          let hid = 0, hidHit = 0, vis = 0, visHit = 0;
+          if (sp.hitTest) for (let ly = 4; ly < sp.height; ly += 4) for (let lx = 4; lx < wd; lx += 3) {
+            if (!sp.hitTest(sp.flip ? wd - lx : lx, ly)) continue;
+            const sx = sp.left + lx, hidden = side === 'left' ? sx > edge + 1 : sx < edge - 1, shown = side === 'left' ? sx < edge - 1 : sx > edge + 1;
+            if (!hidden && !shown) continue;
+            const hit = spriteHit(sp, sx, sp.top + ly, 0);
+            if (hidden) { hid++; if (hit) hidHit++; } else { vis++; if (hit) visHit++; }
+          }
+          const clicksOk = sp.hitTest ? hid > 0 && hidHit === 0 && vis > 0 && visHit === vis : true;
+          out[side] = open && straddles && frameOk && clicksOk;
+          out[side + 'Dbg'] = `${sp.lookName} left=${Math.round(sp.left)} w=${wd} anchor=${sp.anchor().map(Math.round)} mx=${Math.round(m.x)} ins=${r},${l}`;
+          out[side + 'Box'] = `edge ${edge}, drawn x ${Math.round(x0)}..${Math.round(x1)}, flip=${sp.flip} facing=${fc.facing} hid ${hidHit}/${hid} vis ${visHit}/${vis} ${out[side + 'Dbg']}`;
+          if (!out[side]) out[side + 'Why'] = `open=${open} straddles=${straddles} frame=${frameOk} clicks=${clicksOk}`;
+        }
+        report('ambush-clip', out.left === true && out.right === true, `left=${out.left} (${out.leftBox} ${out.leftWhy || ''}) right=${out.right} (${out.rightBox} ${out.rightWhy || ''})`);
+      });
+    },
+    /* end T4 windowplay */
+    /* T1 friends */
+    // Run with &only=mc&bond=60: Molly and Ciggy play-fight (stalk, pounce, wrestle, chase), both are released with finite states and the
+    // bond grew; then Ciggy sleeps and Molly naps beside her (kind nap-beside, longer than a cuddle, both released). Never an Infinity state.
+    async 'friends-play'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const part = brain.part('play'), m = brain.cats.get('molly'), c = brain.cats.get('ciggy');
+      if (!part || !m || !c) return report('friends-play', false, 'no friends part or no Molly and Ciggy');
+      const v0 = part.friendship('molly', 'ciggy');
+      const airborne = x => x.surface.type === 'air' || ['jump', 'fall', 'climb', 'held'].includes(x.state);
+      const until = async (cond, ms) => { for (let t = 0; t < ms; t += 50) { if (cond()) return true; await sleep(50); } return false; };
+      const bad = [];
+      const watch = setInterval(() => { for (const x of [m, c]) if (!Number.isFinite(x.dur) && x.eng && x.eng.kind === 'play') bad.push(`${x.id} ${x.state} dur ${x.dur}`); }, 50);
+      let started = false;
+      await until(() => { if (!airborne(m) && !airborne(c) && part.playTogether('molly', 'ciggy')) started = true; return started; }, 40000);
+      if (!started) { clearInterval(watch); return report('friends-play', false, 'the play-fight never started'); }
+      const phases = [];
+      const seen = await until(() => { const e = part.episode('molly'); if (e && phases.at(-1) !== e.phase) phases.push(e.phase); return !e && phases.length > 0; }, 30000);
+      const released = !m.eng || m.eng.kind !== 'play';
+      const grew = part.friendship('molly', 'ciggy') > v0 + 1;
+      // a nap beside a sleeper
+      let nap = false, napStart = 0, napEnd = 0;
+      await until(() => !airborne(m) && !airborne(c) && !m.eng && !c.eng && ['stand', 'sit', 'loaf'].includes(c.state), 20000);
+      const napOk = part.napTogether('ciggy', 'molly');
+      await until(() => { if (!nap && m.eng?.kind === 'nap-beside') { nap = true; napStart = performance.now(); } return nap && !m.eng; }, 60000);
+      napEnd = performance.now();
+      clearInterval(watch);
+      const ok = seen && phases.join() === 'stalk,pounce,wrestle,chase' && released && grew && napOk && nap && !bad.length;
+      report('friends-play', ok, `phases=${phases} released=${released} bond ${v0.toFixed(1)}->${part.friendship('molly', 'ciggy').toFixed(1)} nap=${nap} (${((napEnd - napStart) / 1000).toFixed(1)}s) infinity=${bad.length}`);
+    },
+    /* end T1 friends */
+    /* T9 bird */
+    // Run with &only=mc&personalities=molly:balanced,ciggy:balanced&friends=off&seed=5 in any look. A bird comes to the floor the two cats sit on: the overlay's
+    // extra loads (dynamic import) and draws it (a canvas with ink, above the cats, never taking a click; a soft shadow in Photo and 3D, none in Pixel); the cats
+    // freeze and one creeps; the bird leaves before anyone is near it (never within two body widths), the cats stand within a second, and the canvas is hidden after.
+    async 'bird-visit'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const part = brain.part('birdwatch'), look = settings.look;
+      if (!part) return report('bird-visit', false, 'no bird part');
+      const until = async (cond, ms) => { for (let t = 0; t < ms; t += 50) { if (cond()) return true; await sleep(50); } return false; };
+      const f = brain.world.floors.find(f => f.id === 1);
+      const m = brain.cats.get('molly'), c = brain.cats.get('ciggy');
+      const stand = (cat, x) => Object.assign(cat, { x, y: f.y, surface: { type: 'floor', id: f.id }, state: 'sit', dur: 1e6, t0: performance.now() / 1000, data: {}, eng: null });
+      await until(() => [m, c].every(k => k.surface.type !== 'air' && !['jump', 'fall', 'climb', 'held'].includes(k.state)), 10000);
+      stand(c, f.x0 + 160); stand(m, f.x0 + 310);
+      await sleep(300);
+      if (!part.call({ nearCat: 'ciggy' })) return report('bird-visit', false, 'the visit was refused');
+      const cv = () => document.querySelector('canvas.bird');
+      const ink = el => { const d = el.getContext('2d').getImageData(0, 0, el.width, el.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) n++; return n / (el.width * el.height); };
+      let loaded = await until(() => !!cv(), 8000);
+      let drawn = false, ground = false, watched = new Set(), crept = false, minGap = Infinity, perched = false, flaps = new Set(), shadowShown = false;
+      const hw = 18 * SIZE[settings.size].scale;
+      const poll = setInterval(() => {
+        const b = part.bird, el = cv();
+        for (const k of [m, c]) if (k.eng?.kind === 'birdwatch') { watched.add(k.id); if (k.state === 'walk') crept = true; if (b && b.phase === 'perch') minGap = Math.min(minGap, Math.abs(k.x - b.x)); }
+        if (!el || !b) return;
+        const shown = getComputedStyle(el).display !== 'none';
+        if (b.phase === 'perch') perched = true;
+        if (shown && b.phase === 'perch' && ink(el) > 0.12) drawn = true;
+        const sh = document.querySelector('.bird-shadow');
+        if (b.phase === 'perch' && sh && getComputedStyle(sh).display !== 'none' && parseFloat(sh.style.width) > 4) shadowShown = true;
+        if (b.phase === 'perch' && sh && getComputedStyle(sh).display !== 'none' && look === 'pixel') shadowShown = true;   // pixel: it must not show
+      }, 100);
+      const left = await until(() => !part.bird && perched, 60000);
+      clearInterval(poll);
+      const el = cv();
+      const standing = await until(() => ![m, c].some(k => k.eng), 1000);
+      await sleep(800);
+      const hidden = !!el && getComputedStyle(el).display === 'none';
+      const css = el ? getComputedStyle(el) : null;
+      const noClick = !!css && css.pointerEvents === 'none';
+      const above = !!css && +css.zIndex >= 2;
+      const shadowOk = look === 'pixel' ? !shadowShown : shadowShown;
+      const crisp = look === 'pixel' ? css?.imageRendering === 'pixelated' : true;
+      const far = minGap > 4 * hw - 8;
+      const ok = loaded && drawn && left && watched.size >= 1 && far && standing && hidden && noClick && above && shadowOk && crisp && problems.length === 0;
+      report('bird-visit', ok, `look=${look} extra-loaded=${loaded} drawn=${drawn} watched=${[...watched]} crept=${crept} closest=${Math.round(minGap)}px (range ${4 * hw}) left=${left} standing=${standing} hidden-after=${hidden} click-through=${noClick} above=${above} shadow=${shadowShown} crisp=${crisp} errors=${problems.length}`);
+    },
+    /* end T9 bird */
+    /* T5 bed */
+    // Run with &only=mc&personalities=molly:balanced,ciggy:balanced&friends=off&seed=7 in any look. The bed is on: it is painted (a canvas with ink, behind the cats, its front
+    // rim above them), a cat walks in, circles and curls up raised in it, the second cat takes the other place (Real photos: the combined cuddle picture), a click on the bed
+    // goes through (it is never hit-tested: nothing is grabbed), placing from the tray's flow moves it with one click and Esc (cancel) leaves it, and turning it off hides it.
+    async 'cat-bed'() { try { await scenarios._catBed(); } catch (e) { report('cat-bed', false, 'threw ' + (e && e.stack || e)); } },
+    async _catBed() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const part = brain.part('bed'), o = globalThis.__petOverlay, look = settings.look;
+      if (!part) return report('cat-bed', false, 'no bed part');
+      const until = async (cond, ms) => { for (let t = 0; t < ms; t += 100) { if (cond()) return true; await sleep(100); } return false; };
+      const bedEls = () => [...document.querySelectorAll('canvas.bed')];
+      const ink = el => { const d = el.getContext('2d').getImageData(0, 0, el.width, el.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) n++; return n / (el.width * el.height); };
+      brain.setSettings({ ...settings, activity: 'calm', bed: { on: true, x: 520 } });
+      for (const c of brain.cats.values()) if (c.surface.type === 'ledge') Object.assign(c, { x: 400, y: brain.world.floors[0].y, surface: { type: 'floor', id: brain.world.floors[0].id }, state: 'stand', dur: 0, data: {}, eng: null });
+      const drawn = await until(() => bedEls().length === 2 && bedEls()[0].style.display !== 'none', 8000);
+      const back = bedEls()[0];
+      const painted = !!back && ink(back) > 0.25;
+      const three = look !== '3d' || back?.dataset.look === '3d';
+      const one = await until(() => part.state.occupants.length >= 1, 100000);
+      const lifted = one && o.frame.cats.some(c => c.lift > 0);
+      const lip = bedEls()[1] && getComputedStyle(bedEls()[1]).display !== 'none';
+      const both = await until(() => part.state.occupants.length === 2, 100000);
+      await sleep(600);
+      const pairShown = look !== 'photo' || [...o.cuddleSprites.values()].some(s => s.el.style.display !== 'none');
+      // a click on the bed: the page under the pointer is not the bed, and a press there grabs nothing
+      // a point on the bed that no cat picture covers (the cats are raised; the photo pair's picture is larger than a cat's)
+      const r = back.getBoundingClientRect();
+      const boxes = [...o.sprites.values(), ...o.cuddleSprites.values()].filter(s => s.el.style.display !== 'none').map(s => s.el.getBoundingClientRect());
+      let px = r.left + r.width / 2, py = r.bottom - 4, free = false;
+      for (let y = r.bottom - 3; y > r.top + r.height * 0.4 && !free; y -= 4) for (let x = r.left + 3; x < r.right - 3 && !free; x += 6) {
+        if (!boxes.some(b => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom)) { px = x; py = y; free = true; }
+      }
+      const top = document.elementFromPoint(px, py);
+      dispatchEvent(new MouseEvent('mousemove', { clientX: px, clientY: py, buttons: 0 }));
+      dispatchEvent(new MouseEvent('mousedown', { clientX: px, clientY: py, button: 0, buttons: 1 }));
+      dispatchEvent(new MouseEvent('mousemove', { clientX: px - 300, clientY: py, buttons: 1 }));
+      const grabbed = brain.held;
+      dispatchEvent(new MouseEvent('mouseup', { clientX: px - 300, clientY: py, button: 0, buttons: 0 }));
+      const clickThrough = !!top && !top.classList.contains('bed') && grabbed === null && part.state.x === 520 && getComputedStyle(back).pointerEvents === 'none';
+      // placing: armed (the tray does this), the overlays catch the one click, the bed moves there; Esc leaves it as it is
+      const armed = part.beginPlace();
+      const placingSeen = await until(() => !!o.frame?.placing && document.body.style.cursor === 'crosshair', 3000);
+      const preview = bedEls().some(el => el.style.opacity === '0.55' && el.style.display !== 'none');
+      dispatchEvent(new MouseEvent('mousedown', { clientX: 300, clientY: 650, button: 0, buttons: 1 }));
+      const moved = await until(() => !part.placing && Math.abs(part.state.x - 300) < 3, 3000);
+      part.beginPlace(); await sleep(400); part.cancelPlace();
+      const escaped = await until(() => !o.frame?.placing, 3000) && Math.abs(part.state.x - 300) < 3;
+      const saved = part.takeSave(true);
+      // off: nothing drawn, the sleepers stand up
+      brain.setSettings({ ...settings, bed: { on: false, x: 300 } });
+      const gone = await until(() => bedEls().every(el => el.style.display === 'none') && part.state.occupants.length === 0, 3000);
+      const ok = drawn && painted && three && one && lifted && lip && both && pairShown && clickThrough && armed && placingSeen && preview && moved && escaped && saved?.x === 300 && gone && problems.length === 0;
+      report('cat-bed', ok, `look=${look} drawn=${drawn} ink=${painted} 3d=${three} napper=${one} raised=${lifted} lip=${lip} both=${both} pair=${pairShown} click-through=${clickThrough}(free=${free}/${top?.className || top?.tagName}/${grabbed}/${part.state.x}) placing=${armed}/${placingSeen}/preview=${preview}/moved=${moved} esc=${escaped} saved=${JSON.stringify(saved)} off=${gone} errors=${problems.length}`);
+    },
+    /* end T5 bed */
+    /* T8 focus */
+    // Run with &only=mc&personalities=molly:balanced,ciggy:balanced&friends=off&seed=5 in any look. A focus session (a "minute" is 2 s here): the cats walk to the
+    // left edge of their screen and sleep side by side, the ring (an overlay extra, loaded by dynamic import) shows above them and empties, never takes a click;
+    // at the end the ring is gone, they stretch, the cat nearest the cursor walks to the middle and sits looking at it, the one event arrives, then the break
+    // (Playful, the saved activity untouched) ends by itself with its own event.
+    async 'focus-session'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const part = brain.part('focus'), look = settings.look, saved = brain.settings.activity;
+      if (!part) return report('focus-session', false, 'no focus part');
+      const until = async (cond, ms) => { for (let t = 0; t < ms; t += 50) { if (cond()) return true; await sleep(50); } return false; };
+      const f = brain.world.floors.find(f => f.id === 1);
+      const m = brain.cats.get('molly'), c = brain.cats.get('ciggy');
+      await until(() => [m, c].every(k => k.surface.type !== 'air' && !['jump', 'fall', 'climb', 'held'].includes(k.state)), 10000);
+      const stand = (cat, x) => Object.assign(cat, { x, y: f.y, surface: { type: 'floor', id: f.id }, state: 'stand', dur: 0, t0: performance.now() / 1000, data: {}, eng: null });
+      stand(c, f.x0 + 600); stand(m, f.x0 + 800);
+      brain.setCursor(f.x0 + 1400, f.y - 100);
+      part.setSecondsPerMinute(2);
+      brain.startFocus(25);
+      const hw = 18 * SIZE[settings.size].scale;
+      const ring = () => document.querySelector('.focus-ring');
+      const shownRing = () => { const el = ring(); return !!el && getComputedStyle(el).display !== 'none'; };
+      const sleeping = await until(() => [m, c].every(k => k.state === 'sleep'), 40000);
+      const atEdge = [m, c].every(k => k.x < f.x0 + 300);
+      const apart = Math.abs(m.x - c.x) > hw && Math.abs(m.x - c.x) < 5 * hw;
+      const drawn = await until(shownRing, 5000);
+      const deg = () => +(/(\d+)deg/.exec(ring()?.style.background || '')?.[1] ?? NaN);
+      const d1 = deg();
+      await sleep(8000);
+      const d2 = deg();
+      const css = ring() ? getComputedStyle(ring()) : null;
+      const noClick = !!css && css.pointerEvents === 'none';
+      const emptied = d2 < d1;
+      const ended = await until(() => window.simFocusEvents.includes('focusEnd:cue'), 60000);
+      const ringGone = await until(() => !shownRing(), 3000);
+      const stretched = [m, c].every(k => k.state === 'stretch' || k.state === 'walk' || k.state === 'sit' || k.state === 'stand');
+      const cued = await until(() => [m, c].some(k => k.state === 'sit' && k.data.cue), 30000);
+      const cat = [m, c].find(k => k.data.cue);
+      const mid = (f.x0 + f.x1) / 2;
+      const middle = !!cat && Math.abs(cat.x - mid) < 6 * hw;
+      const looking = !!cat && cat.facing === 1;
+      const breaking = brain.focus.state === 'break' && brain.focus.activity === 'playful' && brain.settings.activity === saved;
+      const over = await until(() => window.simFocusEvents.includes('breakEnd'), 30000);
+      const idle = brain.focus.state === 'idle' && brain.focus.activity === null && brain.settings.activity === saved;
+      const once = window.simFocusEvents.join() === 'focusEnd:cue,breakEnd';
+      const ok = sleeping && atEdge && apart && drawn && emptied && noClick && ended && ringGone && stretched && cued && middle && looking && breaking && over && idle && once && problems.length === 0;
+      report('focus-session', ok, `look=${look} asleep=${sleeping} edge=${atEdge} apart=${apart} ring=${drawn} ${d1}deg->${d2}deg click-through=${noClick} end=${ended} ring-gone=${ringGone} cue=${cued} middle=${middle} looking=${looking} playful-break=${breaking} break-end=${over} idle=${idle} events=${window.simFocusEvents} errors=${problems.length}`);
+    },
+    /* end T8 focus */
+    /* T7 laser */
+    // Run with &only=mc&personalities=molly:balanced,ciggy:balanced&friends=off&seed=5 in any look. Two cats sit on the left screen's floor; the laser part is
+    // switched on with the pointer on that floor. The overlay's extra loads (dynamic import) and draws the dot: above the cats, taking no click, and it
+    // sits on the pointer's feed at once, ahead of the brain's frame (it does not trail). The cats crouch, run, bat, and stop clear of the pointer: asked with the
+    // overlay's own hit test on their real sprites, the pointer is never over a cat once they have settled. Standing still for 8 s ends their interest; switching it
+    // off hides the dot.
+    async 'laser-chase'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const part = brain.part('laser'), look = settings.look, o = globalThis.__petOverlay;
+      if (!part) return report('laser-chase', false, 'no laser part');
+      const { spriteHit } = await import('../src/renderer/logic/hit.mjs');
+      const until = async (cond, ms) => { for (let t = 0; t < ms; t += 50) { if (cond()) return true; await sleep(50); } return false; };
+      const f = brain.world.floors.find(f => f.id === 1);
+      const m = brain.cats.get('molly'), c = brain.cats.get('ciggy');
+      const stand = (cat, x) => Object.assign(cat, { x, y: f.y, surface: { type: 'floor', id: f.id }, state: 'sit', dur: 1e6, t0: performance.now() / 1000, data: {}, eng: null });
+      await until(() => [m, c].every(k => k.surface.type !== 'air' && !['jump', 'fall', 'climb', 'held'].includes(k.state)), 10000);
+      stand(c, f.x0 + 120); stand(m, f.x0 + 250);
+      await sleep(300);
+      const px = f.x0 + 520, py = f.y - 10, point = (x, y) => { brain.setCursor(x, y); cursorCb({ x, y }); };
+      point(px, py);
+      if (!part.start()) return report('laser-chase', false, 'the laser would not start');
+      const dotEl = () => document.querySelector('.laser-dot');
+      const loaded = await until(() => !!dotEl() && getComputedStyle(dotEl()).display !== 'none', 8000);
+      const centre = () => { const mt = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(dotEl().style.transform); return mt && { x: +mt[1] + 9, y: +mt[2] + 9 }; };
+      // no trail: the pointer feed moves the dot at once; the overlay's last frame still has the old place
+      cursorCb({ x: px + 37, y: py });
+      const at = centre(), stale = o.frame.laser;
+      const noTrail = !!at && Math.abs(at.x - (px + 37)) < 1.5 && Math.abs(at.y - py) < 1.5 && !!stale && Math.abs(stale.x - (px + 37)) > 20;
+      brain.setCursor(px + 37, py);
+      const dx = px + 37;
+      const css = getComputedStyle(dotEl());
+      const inert = css.pointerEvents === 'none' && +css.zIndex >= 4;
+      const underPoint = document.elementsFromPoint(dx, py).includes(dotEl());
+      let crouched = false, ran = false, batted = false, tilted = false, minGap = Infinity, hits = 0, sampled = 0;
+      const start = performance.now();
+      const poll = setInterval(() => {
+        const settled = performance.now() - start > 2500;   // the first moments: they have not noticed it yet
+        for (const k of [m, c]) {
+          if (k.eng?.kind !== 'laser') continue;
+          if (k.state === 'loaf') crouched = true;
+          if (k.state === 'walk') ran = true;
+          if (k.state === 'bat') batted = true;
+          if (o.frame?.cats?.find(x => x.id === k.id)?.tilt) tilted = true;
+          minGap = Math.min(minGap, Math.abs(k.x - dx));
+        }
+        if (settled) {
+          sampled++;
+          for (const sp of o.sprites.values()) if (sp.el.style.display !== 'none' && spriteHit(sp, dx, py, 0)) hits++;
+        }
+      }, 40);
+      const seenBat = await until(() => batted, 20000);
+      await sleep(3000);
+      clearInterval(poll);
+      // standing still: they lose interest after 8 s
+      const bored = await until(() => ![m, c].some(k => k.eng?.kind === 'laser'), 12000);
+      const stillOn = !!part.dot && getComputedStyle(dotEl()).display !== 'none';
+      part.stop();
+      await sleep(700);
+      const off = getComputedStyle(dotEl()).display === 'none' && brain.activities.laser === false;
+      const ok = loaded && noTrail && inert && !underPoint && crouched && ran && seenBat && hits === 0 && sampled > 20 && bored && stillOn && off && problems.length === 0;
+      report('laser-chase', ok, `look=${look} extra-loaded=${loaded} no-trail=${noTrail} inert=${inert} dot-in-hit-stack=${underPoint} crouched=${crouched} tilted=${tilted} ran=${ran} batted=${seenBat} closest=${Math.round(minGap)}px hits-on-cats=${hits}/${sampled} bored-after-8s=${bored} dot-stays-while-on=${stillOn} off-hides=${off} errors=${problems.length}`);
+    },
+    /* end T7 laser */
   };
   // In the 3D look every scenario but the fallback one starts once the model is ready, so it tests 3D and not the pixel stand-in.
   const startScenario = async () => {

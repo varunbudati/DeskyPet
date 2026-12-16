@@ -23,7 +23,7 @@ function seeded(seed) {
 
 function rig({ displays = [A, B], windows = [], settings = {}, seed = 7 } = {}) {
   let clock = 100;
-  const brain = createBrain({ now: () => clock, random: seeded(seed), cats: starters });
+  const brain = createBrain({ now: () => clock, random: seeded(seed), partRandom: seeded(seed + 500), cats: starters });
   brain.setSettings({ activity: 'playful', ...settings });
   brain.setWorld({ windows, displays });
   const run = (seconds, each) => {
@@ -1158,4 +1158,18 @@ test('brain: a steered cat keeps her ground height', () => {
   let last; r.run(0.2, f => { last = f; });
   const c = last.cats.find(k => k.id === 'molly');
   assert.ok(Number.isFinite(c.gy));
+});
+
+test("brain: every part's cursor hook sees a move even when an earlier part claims it", async () => {
+  const { fileURLToPath } = await import('node:url');
+  const { loadCats } = await import('../src/main/catstore.mjs');
+  const cats = loadCats([{ dir: fileURLToPath(new URL('../assets/cats', import.meta.url)), source: 'starter', urlBase: 'assets/cats/' }]).cats;
+  const seen = [];
+  const mk = (name, claim) => () => ({ cursor: (x, y, moved) => { seen.push([name, moved]); return claim; } });
+  let clock = 1;
+  const brain = createBrain({ now: () => clock, cats, partFactories: [mk('a', true), mk('b', false)] });
+  brain.setSettings({});
+  brain.setWorld({ windows: [], displays: [{ id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, work: { x: 0, y: 0, width: 1920, height: 1040 } }] });
+  brain.setCursor(10, 10); brain.setCursor(20, 10);
+  assert.deepEqual(seen.slice(-2), [['a', true], ['b', true]]);
 });

@@ -153,7 +153,7 @@ node -e "import('./src/renderer/logic/describe.mjs').then(m => console.log(JSON.
 
 It understands coat colours (orange, brown, grey, black, white, cream, silver), patterns (tabby, solid, calico, tortie, tuxedo, siamese), `white chest/socks/mittens/bib` (also `<colour> and white`, which gives a white chest and socks; belly, tummy, face, muzzle and blaze count as chest; paws, feet, toes and boots as socks), seal/blue/lilac/chocolate point (as siamese, `pointed`), `<colour> eyes`, `<colour> collar` or `no collar`, and `fluffy` or `short haired`.
 
-Optional: `"traits"` (`likesHeights`, `inspectsEdges`: true or false; `rollChance`: 0 to 1; `rollSeconds`: 0.5 to 10). Leave it out unless the user asked. The user can also fine-tune the design later on the cat's page in DesktopPet.
+Optional: `"traits"` (`personality`: one of six values, how she carries herself: `balanced` (the default, and what an unknown value becomes), `lazy` (naps a lot, short slow walks), `zoomies` (bursts of running, jumps and roams more), `shy` (keeps her distance from the cursor and the other cat, perches high), `clingy` (follows the other cat and the cursor, cuddles often) or `curious` (inspects ledges, explores other screens). Only set it if the user says what the cat is like; Molly is `curious` and Ciggy is `clingy`; `likesHeights`, `inspectsEdges`: true or false; `rollChance`: 0 to 1; `rollSeconds`: 0.5 to 10). Leave it out unless the user asked. The user can also fine-tune the design later on the cat's page in DesktopPet.
 
 ## Step 5. Validate
 
