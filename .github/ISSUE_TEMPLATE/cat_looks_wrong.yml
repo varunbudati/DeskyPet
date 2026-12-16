@@ -1,0 +1,37 @@
+name: My cat looks wrong
+description: A cat is drawn badly, is the wrong colour, or her photos are off
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: DesktopPet version
+      description: In the app window, open Settings and look under Updates.
+    validations: { required: true }
+  - type: input
+    id: cat
+    attributes:
+      label: Which cat?
+      description: Molly, Ciggy, or the name of a cat you added.
+    validations: { required: true }
+  - type: dropdown
+    id: look
+    attributes:
+      label: Which look is wrong?
+      options: [Pixel art, Real photos, 3D, All of them]
+    validations: { required: true }
+  - type: input
+    id: pose
+    attributes:
+      label: Which pose or moment?
+      description: For example walking, napping, being petted.
+  - type: textarea
+    id: what
+    attributes:
+      label: What looks wrong?
+      description: Drag a screenshot in here. For a cat you added, say whether `npm run validate-cat -- <folder>` prints OK.
+    validations: { required: true }
+  - type: input
+    id: os
+    attributes:
+      label: Operating system

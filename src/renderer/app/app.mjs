@@ -1,15 +1,18 @@
 // The DesktopPet app window: a top bar, and the page the hash names
-// (#/cats, #/cat/<id>, #/add, #/photo, #/settings). A page is a module with
+// (#/cats, #/cat/<id>, #/add, #/photo, #/cutout?cat=<id>, #/settings). A page is a module with
 // mount(root, app, route) returning { update?(what), unmount?() };
 // `what` is 'settings', 'cats', 'status' or 'displays'.
 import * as catsPage from './pages/cats.mjs';
 import * as catPage from './pages/cat.mjs';
+import * as welcomePage from './pages/welcome.mjs';
 import * as addPage from './pages/add.mjs';
 import * as settingsPage from './pages/settings.mjs';
 import * as photoPage from './pages/photo.mjs';
+import * as cutoutPage from './pages/cutout.mjs';
 import { settingsSync } from './sync.mjs';
 import { errorText } from './catinfo.mjs';
 import { h } from './ui.mjs';
+import { importFile, isPackFile } from './importpack.mjs';
 
 const api = window.petApp;
 const root = document.getElementById('page');
@@ -59,10 +62,10 @@ const app = {
   // Take a cat list main just returned (after saving or removing a cat).
   setCats(list) { setCats(list); },
   // A short message at the bottom of the window.
-  say(text) {
+  say(text, ms = 4000) {
     toast.textContent = text;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toast.textContent = ''; }, 4000);
+    toastTimer = setTimeout(() => { toast.textContent = ''; }, ms);
   },
 };
 
@@ -98,7 +101,9 @@ const ROUTES = [
   { path: /^\/cat\/([a-z0-9-]+)$/, page: catPage, nav: 'cats' },
   { path: /^\/add$/, page: addPage, nav: 'cats' },
   { path: /^\/photo$/, page: photoPage, nav: 'cats' },
+  { path: /^\/welcome$/, page: welcomePage, nav: null },
   { path: /^\/settings$/, page: settingsPage, nav: 'settings' },
+  { path: /^\/cutout$/, page: cutoutPage, nav: 'cats' },
 ];
 
 let current = null, shownHash = '', started = false;
@@ -158,6 +163,7 @@ new MutationObserver(records => { nameThePage(); bannerNews(records); })
 
 // Each answer is stored as it arrives, so news main sends after it (which
 // the listeners below take) is never overwritten by an older answer.
+let dropWired = false;   // the drop handler is added once, however often start() runs
 async function start() {
   try {
     await Promise.all([
@@ -174,6 +180,19 @@ async function start() {
   started = true;
   addEventListener('hashchange', route);
   route();
+  if (!dropWired) {
+    dropWired = true;
+    // A .deskycat dropped anywhere adds that cat. Any other file is ignored and never opened (and the window never
+    // navigates to it, which is what a dropped file does by default).
+    addEventListener('dragover', e => { e.preventDefault(); });
+    addEventListener('drop', async e => {
+      e.preventDefault();
+      const file = [...(e.dataTransfer?.files || [])].find(isPackFile);
+      if (!file) return;
+      const r = await importFile(app, file);
+      if (!r.ok) app.say(`Couldn't add that cat: ${r.message}`, 8000);
+    });
+  }
 }
 
 // Instead of a blank window when main doesn't answer at start.

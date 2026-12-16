@@ -58,6 +58,7 @@ export function helpBox() {
   }));
 
   // Reset asks first, in the page: the question replaces the button until answered.
+  const welcome = h('a', { class: 'btn ghost small', href: '#/welcome', text: 'SHOW THE WELCOME AGAIN' });
   const reset = h('button', { type: 'button', class: 'btn ghost small', text: 'RESET SETTINGS' });
   const ask = h('p', { class: 'note', id: 'reset-q', text: resetDetail(window.petApp?.platform && window.petApp.platform !== 'win32' ? 'Start at login' : 'Start with Windows'), hidden: true });
   const yes = h('button', { type: 'button', class: 'btn danger small', text: 'YES, RESET', hidden: true });
@@ -82,6 +83,7 @@ export function helpBox() {
     preview, msg,
     h('div', { class: 'row help-row' }, save, load, h('span', { class: 'note', text: 'One file with your settings and your own cats, kept on your computer.' })),
     bmsg,
+    h('div', { class: 'row help-row' }, welcome, h('span', { class: 'note', text: 'The three-step tour of the cats and the tray icon.' })),
     h('div', { class: 'row help-row' }, reset), ask, h('div', { class: 'row' }, yes, no), rmsg);
   return { box, stop() { alive = false; } };
 }

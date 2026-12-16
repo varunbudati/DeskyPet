@@ -23,6 +23,7 @@
 // | 2 | birdwatch  | transient | 45  | bird       | freeze, creep
 // | 3 | greet      | transient | 12  | presence   | trot to the cursor, sit
 // | 3 | laser      | transient | 150 | laser      | crouch, chase, bat (session cap 120 s)
+// | 3 | treat      | transient | 40  | treat      | walk to the biscuit, sniff, eat (one eaten, 45 s on the floor)
 // | 4 | toy        | transient | 3   | core       | the existing bat
 //
 //   level 5  calm mode (quiet / focus): a global flag `ctx.calm`, not a per-cat kind; starting it ends every transient engagement
@@ -51,30 +52,30 @@
 export const PRIORITY = Object.freeze({
   idlesleep: 1, bed: 1, cuddle: 1, 'nap-beside': 1,
   play: 2, ambush: 2, startle: 2, birdwatch: 2,
-  greet: 3, laser: 3,
+  greet: 3, laser: 3, treat: 3,
   toy: 4,
 });
 export const CLASS = Object.freeze({
   idlesleep: 'durable', bed: 'durable',
   cuddle: 'transient', 'nap-beside': 'transient', play: 'transient', ambush: 'transient', startle: 'transient',
-  birdwatch: 'transient', greet: 'transient', laser: 'transient', toy: 'transient',
+  birdwatch: 'transient', greet: 'transient', laser: 'transient', treat: 'transient', toy: 'transient',
 });
 // The longest an engagement may last, in seconds (the ceiling: older ones are interrupted 'timeout').
 export const MAX = Object.freeze({
   idlesleep: Infinity, bed: Infinity, cuddle: 30, 'nap-beside': 30, play: 25, ambush: 40, startle: 2,
-  birdwatch: 45, greet: 12, laser: 150, toy: 3,
+  birdwatch: 45, greet: 12, laser: 150, treat: 40, toy: 3,
 });
 // Levels of the non-kind things, for the docs and tests.
 export const LEVEL = Object.freeze({ calm: 5, user: 6, away: 7 });
 // A startle (0.9 s) is never cut short by a start; interrupt() still ends it.
 export const INTERRUPTIBLE = Object.freeze({
   idlesleep: true, bed: true, cuddle: true, 'nap-beside': true, play: true, ambush: true, startle: false,
-  birdwatch: true, greet: true, laser: true, toy: true,
+  birdwatch: true, greet: true, laser: true, treat: true, toy: true,
 });
 export const KINDS = Object.freeze(Object.keys(PRIORITY));
 // Kinds that need a second cat (both must pass canStart, same surface, same display, neither steered).
 export const TWO_CAT = Object.freeze(new Set(['cuddle', 'nap-beside', 'play']));
-// Kinds reduce motion refuses to start (the laser dot may still show; the bird may still land).
+// Kinds reduce motion refuses to start (the laser dot may still show; the bird may still land; the treat is not here: cats walk to it, only a cat on a window stays up).
 export const REDUCED_BLOCKED = Object.freeze(new Set(['play', 'ambush', 'greet', 'laser', 'startle']));
 // Kinds that wait for / answer the cursor: refused when settings.cursorPlay is off.
 export const CURSOR_KINDS = Object.freeze(new Set(['ambush', 'greet']));

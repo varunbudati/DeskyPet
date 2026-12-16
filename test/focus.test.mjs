@@ -458,7 +458,7 @@ test('focus: the ring helpers draw only what is on this screen and empty as time
   assert.match(ringGradient(0.25), /90deg/);
   assert.match(ringGradient(0), /\b0deg/);
   assert.match(ringGradient(7), /360deg/, 'clamped');
-  assert.deepEqual([...EXTRA_NAMES], ['bird', 'bed', 'ring', 'laser']);   // the bed's extra sits between them; the laser dot comes last
+  assert.deepEqual([...EXTRA_NAMES], ['bird', 'bed', 'ring', 'laser', 'treat']);   // the bed's extra sits between them; the laser dot, then the treat, come last
 });
 
 test('focus: the tray contract: actions.focus = { state, minutesLeft, presets, custom }', () => {

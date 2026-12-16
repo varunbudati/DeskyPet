@@ -12,10 +12,13 @@ ALL=("names" "seventh &full" "add-refused" "double-add" "add-refresh-fails" "con
      "caption-look" "add-gone" "add-fits" "presets" "photo" "settings-3d" "settings-steer" "settings-fps3d" "settings-race" "settings-error" "updates" "startup-retry" "hat &date=2026-12-24" "hat-party &date=2026-12-31"
      "help" "help-errors &fail=diag,copy,reset" "away-banner" "settings-motion" "settings-shadows" "settings-snow" "cat-size" "a11y"
      "adopt" "adopt-full &full"
+     "welcome" "welcome-notouch &touch=no"
      "presence-row"   # T3 presence
      "friends-line &bond=70"   # T1 friends
+     "pack" "pack-full &full"
      "personality"   # T2 personalities
      "diary"   # T6 diary
+     "cutout" "cutout-bad"
      "bed-row"   # T5 bed
      "focus-field")   # T8 focus: the last entry
 specs=()

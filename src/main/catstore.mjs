@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { RESERVED_IDS, slugify, normalizeCat, normalizePairs } from '../renderer/logic/catdef.mjs';
+import { checkPoseRequest, appendPose, poseFile } from '../renderer/logic/addpose.mjs';
 
 const isDir = p => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 const isFile = p => { try { return fs.statSync(p).isFile(); } catch { return false; } };
@@ -204,4 +205,79 @@ export function updateUserCat(userRoot, id, patch) {
 
 export function removeUserCat(userRoot, id) {
   fs.rmSync(userCatDir(userRoot, id), { recursive: true, force: true });
+}
+
+// The size limits for a photo pose made in the app (bytes; pixels a side).
+export const POSE_PNG = Object.freeze({ maxBytes: 8 * 1024 * 1024, minSide: 8, maxSide: 2048 });
+
+const crc32 = (() => {
+  const t = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  return b => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = t[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+})();
+
+// What a PNG says about itself from its first and last bytes: { width, height, alpha },
+// or throws. Only the signature, the IHDR chunk (with its checksum) and the closing
+// IEND chunk are read; nothing is decoded here.
+export function pngInfo(bytes) {
+  const b = Buffer.from(bytes.buffer ? bytes.buffer : bytes, bytes.byteOffset || 0, bytes.byteLength);
+  const bad = () => new Error('not a PNG picture');
+  if (b.length < 45 || b.readUInt32BE(0) !== 0x89504e47 || b.readUInt32BE(4) !== 0x0d0a1a0a) throw bad();
+  if (b.readUInt32BE(8) !== 13 || b.toString('latin1', 12, 16) !== 'IHDR') throw bad();
+  if (crc32(b.subarray(12, 29)) !== b.readUInt32BE(29)) throw bad();
+  if (b.readUInt32BE(b.length - 12) !== 0 || b.toString('latin1', b.length - 8, b.length - 4) !== 'IEND') throw bad();
+  const width = b.readUInt32BE(16), height = b.readUInt32BE(20), depth = b[24], colour = b[25];
+  if (![1, 2, 4, 8, 16].includes(depth) || ![0, 2, 3, 4, 6].includes(colour)) throw bad();
+  return { width, height, alpha: colour === 4 || colour === 6 };
+}
+
+// Add one photo pose to a user cat: photos/<name>.png plus the entries in her
+// cat.json (`poses`, and appended to each chosen state's list). `req` is
+// { name, png, height, facing, states }: the name, height, facing and behaviours are
+// checked (addpose.mjs), the picture must be a PNG with transparency and a sane
+// size, and every path is built here from the validated name, never taken from the
+// caller. The picture goes first and is removed again if cat.json cannot be
+// written; an existing picture is never replaced. Everything else in cat.json is kept.
+// Returns { ok: true, pose: { name, file, h, facing } } or { ok: false, why }; it does not throw.
+export function addPhotoPose(userRoot, id, req) {
+  let target = null;
+  try {
+    const dir = userCatDir(userRoot, id);
+    const file = path.join(dir, 'cat.json');
+    const stored = readJson(file);
+    if (!isObj(stored)) return { ok: false, why: 'cat.json must hold a JSON object' };
+    const existing = isObj(stored.photos) && isObj(stored.photos.poses) ? stored.photos.poses : null;
+    const checked = checkPoseRequest(req, existing);
+    if (!checked.ok) return { ok: false, why: checked.error };
+    const png = req.png;
+    if (!(png instanceof Uint8Array || png instanceof ArrayBuffer)) return { ok: false, why: 'no picture' };
+    const bytes = png instanceof ArrayBuffer ? new Uint8Array(png) : png;
+    if (bytes.byteLength > POSE_PNG.maxBytes) return { ok: false, why: 'the picture is too big' };
+    let info;
+    try { info = pngInfo(bytes); } catch (e) { return { ok: false, why: e.message }; }
+    if (!info.alpha) return { ok: false, why: 'the picture has no transparent background' };
+    const { minSide, maxSide } = POSE_PNG;
+    if (info.width < minSide || info.height < minSide || info.width > maxSide || info.height > maxSide) {
+      return { ok: false, why: `the picture must be ${minSide} to ${maxSide} pixels a side` };
+    }
+    const { name, h, facing } = checked.value;
+    const photosDir = path.join(dir, 'photos');
+    const dest = path.join(dir, ...poseFile(name).split('/'));
+    if (path.dirname(dest) !== photosDir) return { ok: false, why: 'bad pose name' };   // belt and braces
+    if (fs.existsSync(dest)) return { ok: false, why: `photos/${name}.png already exists` };
+    let photos;
+    try { photos = appendPose(stored.photos, checked.value); } catch (e) { return { ok: false, why: e.message }; }   // a full state, before any write
+    fs.mkdirSync(photosDir, { recursive: true });
+    try { fs.writeFileSync(dest, bytes, { flag: 'wx' }); } catch (e) {   // wx: never over a file that appeared meanwhile
+      if (e.code === 'EEXIST') return { ok: false, why: `photos/${name}.png already exists` };
+      fs.rmSync(dest, { force: true });   // a half-written picture
+      throw e;
+    }
+    target = dest;
+    writeAtomic(file, JSON.stringify({ ...stored, photos }, null, 2) + '\n');
+    return { ok: true, pose: { name, file: poseFile(name), h, facing } };
+  } catch (e) {
+    if (target) fs.rmSync(target, { force: true });
+    const m = String(e && e.message);
+    return { ok: false, why: /^not a user cat id|^no such user cat/.test(m) ? m.replace(/^not a user cat id/, 'not a user cat') : 'could not save the pose' };
+  }
 }

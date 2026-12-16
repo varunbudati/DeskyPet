@@ -68,7 +68,7 @@ export const create = (api, { clock = () => new Date() } = {}) => {
       tr.walkX = c.x;
     } else tr.walkX = null;
 
-    if ((c.state === 'pet' || c.state === 'bellyroll') && prev !== 'pet' && prev !== 'bellyroll') diary.add(c.id, 'pets');
+    if ((c.state === 'pet' || c.state === 'bellyroll') && prev !== 'pet' && prev !== 'bellyroll' && !c.data?.treat) diary.add(c.id, 'pets');
     if (c.state === 'cuddle' && prev !== 'cuddle' && typeof c.data?.partner === 'string') diary.addCuddle(c.id, c.data.partner);
 
     // play: a play-fight, a bat at the toy, or the walk to watch the cursor

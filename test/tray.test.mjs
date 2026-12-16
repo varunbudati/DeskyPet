@@ -81,7 +81,7 @@ test('tray: top-level order and labels', () => {
   assert.equal(pause.type, 'checkbox');
   assert.equal(pause.checked, true);
   assert.equal(find(tpl({}), 'Pause (hide cats)').checked, false);
-  assert.deepEqual(find(tpl(), 'Play').submenu.map(i => i.label).filter(Boolean), ['Pin a perch…', 'Steer a cat', 'Laser pointer', 'Take a photo of the cats']);
+  assert.deepEqual(find(tpl(), 'Play').submenu.map(i => i.label).filter(Boolean), ['Pin a perch…', 'Steer a cat', 'Laser pointer', 'Give them a treat', 'Take a photo of the cats']);
   assert.deepEqual(find(tpl({}, { presentingSupported: true }), 'Quiet && away').submenu.map(i => i.label), ['Focus for...', undefined, 'Hide for 15 minutes', 'Hide for 1 hour', 'Hide until tomorrow', 'Hide until I bring them back', undefined, 'Hide in presentations']);
   assert.deepEqual(find(tpl(), 'More').submenu.map(i => i.label), ['Screens', 'React to cursor', 'Start with Windows', 'Behaviours']);
   const lf = find(tpl(), 'Look && feel').submenu;
@@ -226,10 +226,10 @@ test('tray: Hide choices call hideFor; Hide in presentations only when presentin
 });
 
 test('tray: nothing from later releases (no peek, no hotkey)', () => {
-  const t = tpl({}, { peek() {}, giveTreat() {}, dnd: true, laserHotkey: 'Ctrl+Alt+L' }, mk(2));
+  const t = tpl({}, { peek() {}, dnd: true, laserHotkey: 'Ctrl+Alt+L' }, mk(2));
   const all = [];
   (function walk(items) { for (const i of items) { all.push(i.label || ''); if (i.submenu) walk(i.submenu); } })(t);
-  assert.ok(!all.some(l => /Peek|Treat|Do Not Disturb|Busy|Ctrl\+|Alt\+/i.test(l)), all.join('|'));
+  assert.ok(!all.some(l => /Peek|Do Not Disturb|Busy|Ctrl\+|Alt\+/i.test(l)), all.join('|'));
   assert.ok(!all.some(l => /Settle down|End quiet time/.test(l)), 'the old quiet entry is gone');
 });
 
@@ -278,6 +278,33 @@ test('tray: Laser pointer is in Play and disabled while away, calm, steering and
   assert.equal(base.label, 'Laser pointer');
   assert.equal(laser({ laser: true, laserAvailable: false }).enabled, true, 'a session that is on can always be switched off');
   assert.equal(laser({ toggleLaser: undefined }).enabled, false, 'no handler: nothing to click');
+});
+
+test('tray: Give them a treat is in Play under the laser; disabled while away, calm, a laser session or a treat is on, with nobody out, or no handler', () => {
+  const calls = [];
+  const ok = { steerables: [{ id: 'm', name: 'Molly' }], giveTreat: () => calls.push('treat'), treat: false, laser: false, toggleLaser() {} };
+  const play = (a = {}, s = {}) => sub(tpl(s, { ...ok, ...a }), 'Play');
+  const treat = (a = {}, s = {}) => play(a, s).find(i => i.label === 'Give them a treat');
+  const items = play().map(i => i.label);
+  assert.equal(items.indexOf('Give them a treat'), items.indexOf('Laser pointer') + 1, 'right under the laser');
+  assert.equal(treat().enabled, true);
+  treat().click();
+  assert.deepEqual(calls, ['treat']);
+  assert.equal(treat({}, { paused: true }).enabled, false, 'paused');
+  assert.equal(treat({ away: snap({ reasons: { hide: true }, backLabel: 'x' }) }).enabled, false, 'hidden');
+  assert.equal(treat({ away: snap({ reasons: { presenting: true }, presenting: true }) }).enabled, false, 'presenting');
+  assert.equal(treat({ quiet: true }).enabled, false, 'calm');
+  assert.equal(treat({ laser: true }).enabled, false, 'a laser session is on');
+  assert.equal(treat({ treat: true }).enabled, false, 'one is out already');
+  assert.equal(treat({ steerables: [] }).enabled, false, 'nobody is out');
+  assert.equal(treat({ giveTreat: undefined }).enabled, false, 'no handler: nothing to click');
+  assert.equal(treat({ steering: 'm' }).enabled, true, 'a steered cat just is not invited');
+  // the laser is the other half: disabled while a treat is out (a session that is on can always be ended)
+  const laser = (a = {}) => play(a).find(i => /^Laser pointer/.test(i.label || ''));
+  assert.equal(laser({ laserAvailable: true, laserWhy: null }).enabled, true);
+  assert.equal(laser({ laserAvailable: true, laserWhy: null, treat: true }).enabled, false, 'a treat is out');
+  assert.equal(laser({ laser: true, treat: true }).enabled, true, 'on is on');
+  assert.ok(labels(tpl({}, ok, mk(2))).length <= 12, 'no new top-level entry');
 });
 
 test('tray: Cat bed items are in Look && feel', () => {

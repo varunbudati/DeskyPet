@@ -14,6 +14,18 @@
   .fakewin .bar { height: 28px; background: #e8ebf1; border-radius: 8px 8px 0 0; padding: 5px 12px; cursor: move; }
   #log { position: fixed; right: 8px; top: 8px; font: 11px monospace; background: rgba(0,0,0,.6); color: #fff; padding: 4px 8px; border-radius: 4px; z-index: 99; }
   #stage { z-index: 5; }
+  /* ?stage=clean (for recording the README media): one tidy screen, a pastel wallpaper, a taskbar along the bottom, quiet windows. */
+  body.clean { background: #dfe6ee !important; }
+  .screen.clean { background: radial-gradient(120% 90% at 20% 10%, #f3e7ef 0%, #cfdcee 45%, #b4c7e2 100%); }
+  .screen.clean .taskbar { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 44px; background: rgba(34,38,48,.9); display: flex; gap: 10px; justify-content: center; align-items: center; }
+  .screen.clean .taskbar i { width: 24px; height: 24px; border-radius: 7px; background: #5b6b86; opacity: .85; }
+  .screen.clean .taskbar i:nth-child(3n) { background: #7ea6c9; } .screen.clean .taskbar i:nth-child(4n) { background: #c9a3b8; }
+  body.clean .fakewin { overflow: hidden; box-shadow: 0 10px 30px rgba(40,55,90,.22); }
+  body.clean .fakewin .bar { display: flex; align-items: center; gap: 6px; color: #6b7384; cursor: default; }
+  body.clean .fakewin .bar b { width: 9px; height: 9px; border-radius: 50%; background: #d7dbe3; }
+  body.clean .fakewin .bar span { margin-left: 8px; }
+  body.clean .fakewin .ln { height: 8px; border-radius: 4px; background: #e9ecf2; margin: 14px 18px 0; }
+  body.clean #log { display: none; }
   #legend { position: fixed; left: 8px; bottom: 8px; z-index: 99; font: 12px "Segoe UI", system-ui, sans-serif; color: #fff; background: rgba(20,20,24,.75);
             padding: 6px 10px; border-radius: 6px; line-height: 1.5; pointer-events: none; }
   #legend b { display: inline-block; min-width: 1.6em; text-align: center; background: rgba(255,255,255,.18); border-radius: 3px; padding: 0 4px; font: 600 11px monospace; }
@@ -24,6 +36,8 @@
 <!-- Serve the repo root over http (python -m http.server 8765 --bind 127.0.0.1) and open /tools/sim.html.
      ?look=photo&size=L&activity=playful pick settings; drag the fake windows by their title bars.
      ?scenario=hover-hold|lost-mouseup|roam runs a scripted check (see tools/run-scenarios.sh).
+     ?stage=clean is a tidy one-screen desktop for recording media (best at a 1000x560 window, size L, only Molly and Ciggy);
+     ?show=hero|looks adds a scripted, repeatable scene on it (tools/showcase-director.mjs); tools/record-gif.mjs records it.
      ?steer=molly (or ciggy) steers that cat with the keys listed on the page; click the page first if the keys do nothing. -->
 <div id="log">click-through: on</div>
 <pre id="hist" style="display:none"></pre>
@@ -52,28 +66,39 @@
   addEventListener('unhandledrejection', e => problems.push(String(e.reason)));
   const W = innerWidth, H = innerHeight;
   const AW = Math.round(W * 0.45), AH = Math.round(H * 0.78);
-  const displays = [
+  const clean = q.get('stage') === 'clean';      // the README media stage; any other ?stage= value is the older preview stage below
+  const preview = q.get('stage') && !clean;
+  const TASKBAR = 44;
+  if (clean) document.body.classList.add('clean');
+  const displays = clean ? [
+    { id: 1, bounds: { x: 0, y: 0, width: W, height: H }, work: { x: 0, y: 0, width: W, height: H - TASKBAR } },
+  ] : [
     { id: 1, bounds: { x: 0, y: 0, width: AW, height: AH }, work: { x: 48, y: 0, width: AW - 48, height: AH } },
     { id: 2, bounds: { x: AW, y: 0, width: W - AW, height: H }, work: { x: AW + 48, y: 0, width: W - AW - 48, height: H } },
   ];
   // ?stage=1 (previews): a real-looking bottom taskbar (the work area ends 48 px above the screen bottom), the Notes window lower,
   // and after a moment the cats placed on it and on the right floor. ?stage=jump: Molly also hops about so a shadow's shrink can be filmed.
-  if (q.get('stage')) for (const d of displays) d.work.height = d.bounds.height - 48;
+  if (preview) for (const d of displays) d.work.height = d.bounds.height - 48;
   for (const d of displays) {
-    const s = document.createElement('div'); s.className = 'screen';
+    const s = document.createElement('div'); s.className = clean ? 'screen clean' : 'screen';
     Object.assign(s.style, { left: d.bounds.x + 'px', top: d.bounds.y + 'px', width: d.bounds.width + 'px', height: d.bounds.height + 'px' });
-    s.innerHTML = '<div class="taskbar"></div>' + (q.get('stage') ? '<div style="position:absolute;left:0;right:0;bottom:0;height:48px;background:rgba(28,30,36,.92)"></div>' : '');
+    s.innerHTML = '<div class="taskbar">' + (clean ? '<i></i>'.repeat(9) : '') + '</div>' + (preview ? '<div style="position:absolute;left:0;right:0;bottom:0;height:48px;background:rgba(28,30,36,.92)"></div>' : '');
     document.body.insertBefore(s, document.getElementById('stage'));
   }
-  const fake = [
-    { id: 11, left: 200, top: q.get('stage') ? 300 : 120, right: 640, bottom: q.get('stage') ? 560 : 400, title: 'Notes' },
+  // ?windows=0 leaves a clean screen empty of windows.
+  const fake = clean ? (q.get('windows') === '0' ? [] : [
+    { id: 11, left: 80, top: 340, right: 400, bottom: H - TASKBAR, title: 'Notes' },
+    { id: 12, left: 600, top: 230, right: 940, bottom: H - TASKBAR, title: 'Browser' },
+  ]) : [
+    { id: 11, left: 200, top: preview ? 300 : 120, right: 640, bottom: preview ? 560 : 400, title: 'Notes' },
     { id: 12, left: AW + 260, top: H - 360, right: AW + 760, bottom: H, title: 'Browser' },
   ];
   // ?maxwin=1: the Browser window is maximized on the second screen's left part (to its bottom edge), so the snow drift under it can be looked at; the rest of the floor stays open.
-  if (q.get('maxwin')) Object.assign(fake[1], { left: AW + 80, top: 0, right: AW + Math.round((W - AW) * 0.6), bottom: H });
+  if (q.get('maxwin') && !clean) Object.assign(fake[1], { left: AW + 80, top: 0, right: AW + Math.round((W - AW) * 0.6), bottom: H });
   for (const f of fake) {
     const d = document.createElement('div'); d.className = 'fakewin'; f.el = d;
-    d.innerHTML = `<div class="bar">${f.title}</div>`;
+    d.innerHTML = clean ? `<div class="bar"><b></b><b></b><b></b><span>${f.title}</span></div>` + [70, 90, 55, 80, 45, 65].map(w => `<div class="ln" style="width:${w}%"></div>`).join('')
+      : `<div class="bar">${f.title}</div>`;
     document.body.insertBefore(d, document.getElementById('stage'));
     let grab = null;
     d.querySelector('.bar').addEventListener('mousedown', e => { grab = { dx: e.clientX - f.left, dy: e.clientY - f.top }; e.stopPropagation(); });
@@ -93,7 +118,7 @@
     cats.push({ ...n.cat, baseUrl: new URL(`${id}/`, catsBase).href });
   }
   const pumpkin = normalizeCat({ name: 'Pumpkin', pixel: { pattern: 'tuxedo', coat: '#23232b', light: '#f2efe8', white: 'chestSocks', eyes: '#d8c24a', collar: '#d9534f' } }, { id: 'pumpkin', source: 'user' });
-  if (q.get('pumpkin') !== '0') cats.push({ ...pumpkin.cat, photos: null, baseUrl: new URL('pumpkin/', catsBase).href });   // ?pumpkin=0 leaves her out
+  if (q.get('pumpkin') !== '0' && !clean) cats.push({ ...pumpkin.cat, photos: null, baseUrl: new URL('pumpkin/', catsBase).href });   // ?pumpkin=0 leaves her out
   // ?stock=1 adds the four ready-made cats (assets/stock-cats/, from the ready-made cats task) as if adopted: with ?pumpkin=0 that makes six cats.
   if (q.get('stock')) {
     const stockBase = new URL('../assets/stock-cats/', location.href);
@@ -219,8 +244,20 @@
     }, 1200);
   }
   /* end T7 laser */
+  // ?treat=4 drops a treat for the cats 4 s in, then every 25 s (a new one only when none is out). Needs the treat part (always there).
+  if (q.get('treat')) {
+    const drop = () => brain.giveTreat();
+    setTimeout(() => { drop(); setInterval(drop, 25000); }, Math.max(0, +q.get('treat')) * 1000);
+  }
   // Energy-governor experiments (tools/measure-cpu.mjs): restms / movems / cap3d set its limits; sleepall keeps every cat asleep.
   brain.setGovernor({ restMs: +q.get('restms') || 0, movingMs: +q.get('movems') || 0, cap3d: +q.get('cap3d') || 0 });
+  // ?photocat=1: Pumpkin gets the photo pose the in-app cut-out page makes (test/fixtures/photocat/cat), to see a cut-out cat in the Photo look (?look=photo).
+  if (q.get('photocat')) {
+    const fx = new URL('../test/fixtures/photocat/cat/', location.href);
+    const n = normalizeCat(await (await fetch(new URL('cat.json', fx))).json(), { id: 'pumpkin', source: 'user' });
+    const pk = cats.find(c => c.id === 'pumpkin');
+    if (pk) { Object.assign(pk, { photos: n.cat.photos, baseUrl: fx.href }); brain.setCats(cats); }
+  }
   if (q.get('sleepall')) setInterval(() => { for (const c of brain.cats.values()) if (c.state !== 'sleep') { c.state = 'sleep'; c.t0 = performance.now() / 1000; c.dur = 1e9; c.data = {}; } }, 300);
   // ?events=[{"t":5,"op":"steer","id":"molly"},...] runs scripted brain events t seconds after load (used by the interplay tests):
   // ops: steer id | stopSteer | away on | pause on | quiet | toss | grab id | release | pet id | cursor x y | settings {patch} | reduce on | breakAll.
@@ -240,6 +277,11 @@
   /* T5 bed */
   if (q.get('bedwin')) setTimeout(() => { const w = fake.find(f => f.id === +q.get('bedwin')); if (w) brain.part('bed')?.placeAt(+(q.get('bedx') || (w.left + w.right) / 2), w.top); }, 400);
   /* end T5 bed */
+  // ?show=hero|looks: a scripted scene for recording the README media (window.__showcase; see tools/showcase-director.mjs). It needs the overlay, which loads later, so it is read lazily.
+  if (q.get('show')) {
+    const { createDirector } = await import('./showcase-director.mjs');
+    window.__showcase = createDirector({ brain, fake, displays, get overlay() { return globalThis.__petOverlay; }, scene: q.get('show'), look: settings.look });
+  }
   addEventListener('mousemove', e => brain.setCursor(e.clientX, e.clientY));
   /* T3 presence */
   // What the main process feeds the brain once a second. ?hour=23 sets the PC's clock hour (night is 23-06); ?idle=1 is "you left the PC"
@@ -325,7 +367,7 @@
   await import('../src/renderer/overlay.mjs');
 
   // ?stage=1: after a moment, Molly stands on the Notes window's top and the others sit on the floor of the right screen.
-  if (q.get('stage')) setTimeout(async () => {
+  if (preview) setTimeout(async () => {
     const { attachTo } = await import('../src/renderer/logic/attach.mjs');
     const { computeWorld } = await import('../src/renderer/logic/surfaces.mjs');
     const world = computeWorld(fake.map(({ id, left, top, right, bottom }) => ({ id, left, top, right, bottom })), displays);

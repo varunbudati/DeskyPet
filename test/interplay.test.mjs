@@ -560,6 +560,78 @@ row('diary: a steered, paused, away or blocked cat counts nothing; a free sleepe
   assert.ok(mark);
 });
 
+// ---- treat + ... (1.10.0: the biscuit is a level-3 part like the laser)
+row('treat+laser: a laser session ends the treat (they never run together), and neither starts while the other is on', r => {
+  r.put('molly', 700); r.put('ciggy', 1250);
+  const t = r.part('treat'), l = r.part('laser');
+  assert.deepEqual(t.give(), { ok: true });
+  r.run(1.5);
+  assert.ok(kind(r.cat('molly')) === 'treat' || kind(r.cat('ciggy')) === 'treat', 'they come');
+  r.pointer(900); assert.ok(l.start(), 'a programmatic start');
+  r.run(0.2);
+  assert.equal(r.brain.activities.treat, false, 'the treat went');
+  assert.ok(![...r.brain.cats.values()].some(c => kind(c) === 'treat'));
+  assert.deepEqual(t.give(), { ok: false, why: 'laser' });
+  l.stop(); r.run(3);
+  assert.deepEqual(t.give(), { ok: true });
+  r.run(0.5);
+  assert.ok(l.unavailable() === null || l.unavailable() === 'pointer', 'the laser is not refused by a treat in the part itself (the tray disables it)');
+});
+row('treat+steer: the steered cat is not invited or waited for; the other cat eats it; steering a coming cat releases her finite', r => {
+  r.put('molly', 700); r.put('ciggy', 1250);
+  const t = r.part('treat'), got = [];
+  t.listen(e => got.push(e.type));
+  assert.deepEqual(t.give(), { ok: true });
+  r.run(0.6);
+  assert.equal(kind(r.cat('molly')), 'treat');
+  r.brain.steer('molly');
+  r.run(0.1);
+  assert.equal(kind(r.cat('molly')), null);
+  assert.ok(Number.isFinite(r.cat('molly').dur) || r.brain.steering === 'molly');
+  assert.ok(r.until(() => got.length > 0, 40), 'it is eaten without her');
+  assert.deepEqual(got, ['eaten']);
+  assert.notEqual(kind(r.cat('molly')), 'treat');
+  r.brain.steer(null);
+});
+row('treat+bed: a cat curled in the bed is not invited; the other cat eats it; the sleeper stays in the bed', r => {
+  const c = intoBed(r, 'molly', 600, [700, FLOOR - 4]);
+  r.put('ciggy', 1500);
+  const t = r.part('treat'), got = [];
+  t.listen(e => got.push(e.type));
+  assert.deepEqual(t.give(), { ok: true });
+  assert.ok(r.until(() => got.length > 0, 40), 'eaten by the other cat');
+  assert.equal(kind(c), 'bed'); assert.equal(c.state, 'sleep');
+});
+row('treat+focus: a focus session removes it and refuses another; after it the treat is available again', r => {
+  r.put('molly', 700); r.put('ciggy', 1250);
+  const t = r.part('treat'), got = [];
+  t.listen(e => got.push(e.type));
+  assert.deepEqual(t.give(), { ok: true });
+  r.run(1);
+  r.brain.startFocus(25);
+  r.run(0.2);
+  assert.deepEqual(got, ['gone']);
+  assert.equal(r.brain.activities.treat, false);
+  assert.deepEqual(t.give(), { ok: false, why: 'calm' });
+  r.brain.endFocus(); r.run(8);
+  assert.deepEqual(t.give(), { ok: true });
+});
+row('treat+away: hiding the cats removes it and refuses another; they come back and it can be given again', r => {
+  r.put('molly', 700); r.put('ciggy', 1250);
+  const t = r.part('treat');
+  assert.deepEqual(t.give(), { ok: true });
+  r.run(1);
+  r.brain.setAway(true);
+  r.run(0.2);
+  assert.equal(r.brain.activities.treat, false);
+  assert.deepEqual(t.give(), { ok: false, why: 'away' });
+  r.run(20);
+  r.brain.setAway(false);
+  assert.ok(r.until(() => ![...r.brain.cats.values()].some(c => c.gone || c.enter || c.exit), 60), 'they are back');
+  r.run(2);
+  assert.deepEqual(t.give(), { ok: true });
+});
+
 // ---- rows the fuzz found (each one failed before its fix: see the report)
 row('ambush over a nap-beside cat: the sleeper she napped beside is released, nothing is left pointing at her (fuzz seed 162)', r => {
   r.world([TALL]);
@@ -666,6 +738,12 @@ const BUILD = {
   },
   bed(r) { intoBed(r, 'molly', 600, [700, FLOOR - 4]); r.put('ciggy', 1700); return ['molly']; },
   idlesleep(r) { r.put('molly', 700); r.put('ciggy', 1500); curlUp(r); return ['molly', 'ciggy']; },
+  treat(r) {
+    r.put('molly', 700); r.put('ciggy', 1250);
+    assert.deepEqual(r.part('treat').give(), { ok: true });
+    assert.ok(r.until(() => kind(r.cat('molly')) === 'treat', 5), 'she comes');
+    return ['molly'];
+  },
 };
 // The events. `id` is the first engaged cat.
 const EVENT = {
@@ -690,6 +768,7 @@ const EXPECT = {
   startle:           { 'partner removed': NA, 'window closed': END, 'screen covered (blocked)': END, 'screen unplugged': END, pause: END, away: END, steer: END, hold: END, pet: END, 'quiet starts': END },
   birdwatch:         { 'partner removed': NA, 'window closed': NA, 'screen covered (blocked)': END, 'screen unplugged': END, pause: END, away: END, steer: END, hold: END, pet: END, 'quiet starts': END },
   laser:             { 'partner removed': NA, 'window closed': NA, 'screen covered (blocked)': END, 'screen unplugged': END, pause: END, away: END, steer: END, hold: END, pet: END, 'quiet starts': END },
+  treat:             { 'partner removed': NA, 'window closed': NA, 'screen covered (blocked)': END, 'screen unplugged': END, pause: END, away: END, steer: END, hold: END, pet: END, 'quiet starts': END },
   greet:             { 'partner removed': NA, 'window closed': NA, 'screen covered (blocked)': END, 'screen unplugged': END, pause: END, away: END, steer: END, hold: END, pet: END, 'quiet starts': END },
   bed:               { 'partner removed': NA, 'window closed': NA, 'screen covered (blocked)': STAY, 'screen unplugged': STAY, pause: STAY, away: END, steer: END, hold: END, pet: END, 'quiet starts': STAY },   // away: the occupants leave with the cats (the bed itself is just not drawn)
   idlesleep:         { 'partner removed': NA, 'window closed': NA, 'screen covered (blocked)': STAY, 'screen unplugged': STAY, pause: END, away: STAY, steer: END, hold: END, pet: END, 'quiet starts': STAY },
@@ -912,6 +991,7 @@ export function fuzzRun(seed, { seconds = FUZZ_SECONDS, log = [], stats = { kind
     toss() { brain.tossToy(); say('toss'); },
     laserOn() { const l = r.part('laser'); say('laserOn', l.start()); },
     laserOff() { r.part('laser').stop(); say('laserOff'); },
+    treat() { const g = r.part('treat').give(); say('treat', g.ok ? 'out' : g.why); },
     laserToggle() { r.part('laser').toggle(); say('laserToggle'); },
     bird() { say('bird', r.part('birdwatch').call({ nearCat: rnd() < 0.5 })); },
     bedPlace() { const f = pick([[400 + rnd() * 1200, FLOOR - 4], [450, 500], [1300, 600], [2400, 1396]]); say('bedPlace', r.part('bed').placeAt(f[0], f[1])); },
@@ -971,6 +1051,12 @@ export function fuzzRun(seed, { seconds = FUZZ_SECONDS, log = [], stats = { kind
       if (f.laser) bad.push('a laser dot in the frame while paused or away');
       for (const fc of f.cats) if (fc.clip || fc.tilt) bad.push(`${fc.id}: clip/tilt in the frame while paused or away`);
     }
+    const tp = r.part('treat');
+    if (!!f.treat !== tp.out) bad.push('frame.treat disagrees with the part');
+    if (f.treat && (st.paused || st.away)) bad.push('a treat in the frame while paused or away');
+    if (f.treat && r.part('laser').on) bad.push('a treat and a laser session together');
+    if (f.treat && (calm || (brain.world?.blocked.has(f.treat.display)))) bad.push('a treat in calm mode or on a covered screen');
+    if (f.treat && !Number.isFinite(f.treat.y)) bad.push('treat y not finite');
     if (!!f.laser !== r.part('laser').on) bad.push('frame.laser disagrees with the session');
     if (f.laser && !r.part('laser').on) bad.push('laser dot without a session');
     if (!!f.bird !== !!r.part('birdwatch').bird) bad.push('frame.bird disagrees with the visit');
@@ -978,7 +1064,7 @@ export function fuzzRun(seed, { seconds = FUZZ_SECONDS, log = [], stats = { kind
   };
   const NAMES = Object.keys(EVENTS);
   // a few events matter more (the user's hand, the laser, the bird): sample them more often
-  const WEIGHTED = [...NAMES, 'grab', 'release', 'steer', 'stopSteer', 'laserOn', 'bird', 'quiet', 'away', 'pause', 'idle', 'winRide', 'winRide', 'focusOn', 'nap', 'nap', 'bedNap', 'bedNap', 'playNow', 'pointerBack', 'pointerBack', 'bedSetup', 'ambushNow', 'pounceBait', 'forceState', 'winShrink', 'jump'];
+  const WEIGHTED = [...NAMES, 'grab', 'release', 'steer', 'stopSteer', 'laserOn', 'treat', 'treat', 'treat', 'bird', 'quiet', 'away', 'pause', 'idle', 'winRide', 'winRide', 'focusOn', 'nap', 'nap', 'bedNap', 'bedNap', 'playNow', 'pointerBack', 'pointerBack', 'bedSetup', 'ambushNow', 'pounceBait', 'forceState', 'winShrink', 'jump'];
   // What is going on right now decides what happens to it next (half of the time): the rich states get hit by the rest of the plan's events
   const BED_PRESSURE = ['birdNear', 'birdNear', 'steer', 'away', 'away', 'away', 'focusOn', 'pause', 'laserOn', 'quiet', 'winCover', 'jump', 'grab', 'pet', 'bedRemove', 'winDrag'];
   const pressure = () => {
@@ -989,6 +1075,7 @@ export function fuzzRun(seed, { seconds = FUZZ_SECONDS, log = [], stats = { kind
     if (cs.some(c => c.eng?.kind === 'ambush')) return pick(['pounceBait', 'pounceBait', 'pounceBait', 'laserOn', 'pause', 'away', 'quiet', 'winDrag', 'winCover', 'grab', 'steer']);
     if (cs.some(c => c.eng?.kind === 'birdwatch')) return pick(['steer', 'away', 'pause', 'laserOn', 'grab', 'quiet', 'jump', 'reduce']);
     if (cs.some(c => c.eng?.kind === 'play' || c.eng?.kind === 'cuddle' || c.eng?.kind === 'nap-beside')) return pick(['grab', 'steer', 'pet', 'forceState', 'forceState', 'winShrink', 'toss', 'jump', 'away', 'block']);
+    if (cs.some(c => c.eng?.kind === 'treat')) return pick(['steer', 'away', 'pause', 'laserOn', 'grab', 'pet', 'quiet', 'focusOn', 'block', 'unplug', 'reduce', 'winDrag', 'jump', 'treat']);
     if (cs.some(c => c.eng?.kind === 'laser')) return pick(['steer', 'away', 'pause', 'grab', 'quiet', 'focusOn', 'jump', 'winDrag']);
     return null;
   };

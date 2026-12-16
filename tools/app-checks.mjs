@@ -1070,6 +1070,114 @@ const CHECKS = {
     return 'six choices save at once and keep her other traits, a failed save says so, a starter is read-only, the Add page saves and keeps it';
   },
   /* end T2 personalities */
+  // The first-run welcome: each step finishes on its own cat event only; the treat button asks main and puts a refusal in words;
+  // the last step's button really pauses and brings back; nothing is saved (there is no welcomed setting); SKIP and DONE end on
+  // the Cats page; Help brings it back and the steps tick again; leaving the page stops listening.
+  async welcome() {
+    const before = count('setSettings');
+    await go('#/welcome');
+    const step = () => $('.welcome-title').textContent.replace(/\s+/g, ' ');
+    const ok = () => $('.welcome-status').classList.contains('ok');
+    for (let i = 0; i < 40 && !count('welcomeInfo'); i++) await wait(25);
+    expect(step().startsWith('1/3'), 'starts on "' + step() + '"');
+    expect(!button('BACK')?.offsetParent && button('SKIP')?.offsetParent, 'step 1 has a BACK button or no SKIP');
+    expect(button('NEXT').classList.contains('ghost'), 'NEXT is the main button before the step is done');
+    stub().welcome('drop');
+    await wait(20);
+    expect(!ok(), 'a drop finished the pet step');
+    stub().treatWhy = 'held';
+    button('GIVE THEM A TREAT').click();
+    await wait(30);
+    expect(count('giveTreat') === 1, 'the treat button did not ask main');
+    expect($('.welcome-extra .note').textContent === 'Put her down first, then try again.', 'held says "' + $('.welcome-extra .note').textContent + '"');
+    stub().treatWhy = 'calm';
+    button('GIVE THEM A TREAT').click();
+    await wait(30);
+    expect(/quiet time or a focus/.test($('.welcome-extra .note').textContent), 'calm says "' + $('.welcome-extra .note').textContent + '"');
+    stub().treatWhy = null;
+    button('GIVE THEM A TREAT').click();
+    await wait(30);
+    expect(/here they come/.test($('.welcome-extra .note').textContent) && !ok(), 'a treat that came out finished the step before it was eaten');
+    stub().welcome('treat');
+    await wait(20);
+    expect(ok() && !button('NEXT').classList.contains('ghost'), 'the eaten treat did not finish step 1');
+    button('NEXT').click();
+    await wait(20);
+    expect(step().startsWith('2/3') && !ok(), 'step 2: "' + step() + '" ' + ok());
+    stub().welcome('pet');
+    await wait(20);
+    expect(!ok(), 'petting finished the pick-up step');
+    stub().welcome('drop');
+    await wait(20);
+    expect(ok(), 'dropping a cat did not finish step 2');
+    button('NEXT').click();
+    await wait(40);
+    expect(step().startsWith('3/3'), 'step 3: "' + step() + '"');
+    expect(!button('SKIP')?.offsetParent, 'SKIP is offered on the last step');
+    expect(/bottom right/.test($('.tray-hint').textContent), 'no tray pointer for this system');
+    expect(/Pause/.test($('.welcome-extra').textContent), 'the last step does not explain Pause');
+    button('HIDE THE CATS').click();
+    await wait(40);
+    expect(stub().settings.paused === true && button('BRING THE CATS BACK'), 'the hide button did not pause');
+    button('BRING THE CATS BACK').click();
+    await wait(40);
+    expect(stub().settings.paused === false && button('HIDE THE CATS'), 'the button did not bring them back');
+    expect(!('welcomed' in stub().settings), 'a welcomed setting exists');
+    button('BACK').click();
+    await wait(20);
+    expect(step().startsWith('2/3') && ok(), 'BACK lost the finished mark');
+    button('NEXT').click();
+    await wait(20);
+    button('DONE').click();
+    await wait(60);
+    expect(location.hash === '#/cats', 'DONE ended on ' + location.hash);
+    expect(count('setSettings') === before + 2, 'only the two Pause presses saved settings (' + (count('setSettings') - before) + ')');
+
+    // SKIP from step 1 closes it without saving anything.
+    await go('#/welcome');
+    button('SKIP').click();
+    await wait(60);
+    expect(location.hash === '#/cats', 'SKIP: ' + location.hash);
+    expect(count('setSettings') === before + 2, 'SKIP saved a setting');
+
+    // Help has the way back in, and the steps tick again (events are not gated on a setting).
+    await go('#/settings');
+    for (let i = 0; i < 40 && !$$('a').some(a => a.textContent === 'SHOW THE WELCOME AGAIN'); i++) await wait(25);
+    const again = $$('a').find(a => a.textContent === 'SHOW THE WELCOME AGAIN');
+    expect(again, 'Help has no SHOW THE WELCOME AGAIN');
+    again.click();
+    await wait(60);
+    expect(location.hash === '#/welcome' && step().startsWith('1/3') && !ok(), 'the welcome did not reopen: ' + location.hash);
+    stub().welcome('pet');
+    await wait(20);
+    expect(ok(), 'the reopened welcome did not tick');
+    await go('#/cats');
+    stub().welcome('pet');
+    await wait(20);
+    expect(!$('.welcome-title'), 'the welcome page is still there after leaving');
+    return 'steps finish on their own cat event only, treat refusals are in words, Pause button works, nothing is saved, SKIP/DONE end on Cats, Help reopens it';
+  },
+  // Where the cats can't be touched (no pointer: Wayland): steps 1-2 say so, NEXT is the main button, and the treat still works.
+  async 'welcome-notouch'() {
+    await go('#/welcome');
+    for (let i = 0; i < 40 && !/can't be petted/.test($('.welcome-body').textContent); i++) await wait(25);
+    const step = () => $('.welcome-title').textContent.replace(/\s+/g, ' ');
+    expect(/On this desktop the cats can't be petted or picked up/.test($('.welcome-body').textContent), 'step 1 says "' + $('.welcome-body').textContent + '"');
+    expect($('.welcome-status').textContent === '', 'step 1 waits for a pet that can never come');
+    expect(!button('NEXT').classList.contains('ghost'), 'NEXT is not the main button on step 1');
+    expect(button('GIVE THEM A TREAT'), 'the treat button is gone');
+    button('GIVE THEM A TREAT').click();
+    await wait(30);
+    expect(count('giveTreat') === 1 && /here they come/.test($('.welcome-extra .note').textContent), 'the treat did not work');
+    button('NEXT').click();
+    await wait(20);
+    expect(step().startsWith('2/3') && /can't be petted or picked up/.test($('.welcome-body').textContent), 'step 2 says "' + $('.welcome-body').textContent + '"');
+    expect(!button('NEXT').classList.contains('ghost') && $('.welcome-status').textContent === '', 'step 2 is not ready to move on');
+    button('NEXT').click();
+    await wait(20);
+    expect(step().startsWith('3/3') && /Pause/.test($('.welcome-extra').textContent), 'step 3 is not the tray step');
+    return "steps 1-2 say the cats can't be touched, NEXT is the main button, the treat still works";
+  },
   /* T6 diary */
   // The TODAY box on a cat's page: four lines from the seeded numbers, seven bars with text labels, a zero state for a cat with
   // no history, and the Settings switch (on by default) that turns it off and clears it; no live region in the box.
@@ -1131,6 +1239,91 @@ const CHECKS = {
     return 'Cat bed: a switch with a hint in the Behaviours box, writes on and keeps x, follows the tray';
   },
   /* end T5 bed */
+  // Cat files: a hostile file is refused with its reason and adds nothing; a good one adds a cat and opens her page; the
+  // export button asks main for that cat only and says what happened; a starter cat has no export button; a .deskycat dropped
+  // on the window adds a cat and any other file does nothing.
+  async pack() {
+    await go('#/add');
+    const before = stub().cats.length;
+    for (const [f, why] of [['evil-path', /climbs out/], ['evil-program', /not a png, jpg or webp/], ['evil-not-a-cat', /isn't a DesktopPet cat file/], ['evil-fake-picture', /not a PNG/]]) {
+      await pickPack(`${f}.deskycat`);
+      for (let i = 0; i < 40 && !$('#pack-err').textContent; i++) await wait(50);
+      const said = $('#pack-err').textContent;
+      expect(said.startsWith("Couldn't add that cat: ") && why.test(said), `${f}: reason shown is "${said}"`);
+      expect(stub().cats.length === before, `${f} added a cat`);
+      expect(location.hash === '#/add', `${f} left the Add page`);
+      $('#pack-err').textContent = '';
+    }
+    expect(count('importPack') === 4, `importPack called ${count('importPack')} times`);
+    await pickPack('demo-pumpkin.deskycat');
+    for (let i = 0; i < 40 && location.hash === '#/add'; i++) await wait(50);
+    expect(stub().cats.length === before + 1 && location.hash === '#/cat/pumpkin-2', `good file: ${stub().cats.length} cats, ${location.hash}`);
+    expect($('.cat-name')?.textContent === 'Pumpkin', 'her page does not show her name');
+    expect(!$('.head-msg').textContent, `her page says "${$('.head-msg').textContent}" though she is out`);
+    expect($('.status').textContent !== 'hidden', 'she was added hidden');
+    button('EXPORT CAT FILE').click();
+    await wait(60);
+    expect(count('exportPack') === 1 && window.calls.exportPack[0][0] === 'pumpkin-2', 'export did not ask for her');
+    expect(/Saved Pumpkin\.deskycat/.test($('#toast').textContent), `toast says "${$('#toast').textContent}"`);
+    await go('#/cat/molly');
+    expect(!button('EXPORT CAT FILE'), 'a starter cat has an export button');
+    // A drop on the window: another kind of file does nothing, a .deskycat adds a cat.
+    const drop = async name => {
+      const bytes = name.endsWith('.deskycat') ? await (await fetch(`../test/fixtures/packs/${name}`)).arrayBuffer() : new Uint8Array([1, 2, 3]);
+      const dt = new DataTransfer();
+      dt.items.add(new File([bytes], name));
+      const ev = new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true });
+      dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    const calls = count('importPack');
+    expect(await drop('photo.png'), 'a dropped file would navigate the window');
+    await wait(60);
+    expect(count('importPack') === calls, 'a dropped png was sent to main');
+    const n = stub().cats.length;
+    await drop('demo-pumpkin.deskycat');
+    for (let i = 0; i < 40 && stub().cats.length === n; i++) await wait(50);
+    expect(stub().cats.length === n + 1, 'a dropped .deskycat added no cat');
+    // A .deskycat dropped on the cut-out page's photo area is the window's to import: once, with no "can't open" message from the page.
+    const until = async (f, ms = 4000) => { for (let t = 0; t < ms && !f(); t += 30) await wait(30); return f(); };
+    await go('#/cutout?cat=pumpkin');
+    await until(() => $('.cut-drop'));
+    let said = false, loaded = 0;
+    const page = $('#page');
+    const watch = new MutationObserver(() => { if (/can't be opened/.test(page.textContent)) said = true; });
+    watch.observe(page, { subtree: true, childList: true, characterData: true });
+    page.addEventListener('cutout-loaded', () => { loaded++; });
+    const m = stub().cats.length, calls2 = count('importPack');
+    const bytes = await (await fetch('../test/fixtures/packs/demo-pumpkin.deskycat')).arrayBuffer();
+    const dt = new DataTransfer(); dt.items.add(new File([bytes], 'demo-pumpkin.deskycat'));
+    $('.cut-drop').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    await until(() => stub().cats.length === m + 1 && location.hash !== '#/cutout?cat=pumpkin', 4000);
+    await wait(150);
+    watch.disconnect();
+    expect(stub().cats.length === m + 1 && count('importPack') === calls2 + 1, `a .deskycat on the cut-out page was imported ${count('importPack') - calls2} times`);
+    expect(!said && loaded === 0, 'the cut-out page tried to open the .deskycat as a photo');
+    return 'four hostile files refused with their reasons, good file added and opened, export asks for that cat, starter has no export, drop adds a cat (also on the cut-out page, once, no error)';
+  },
+
+  // Six cats are out already: the file's cat is added but not out, and her page says why (until she is shown).
+  async 'pack-full'() {
+    await go('#/add');
+    const out = () => stub().cats.filter(c => stub().settings.cats?.[c.id]?.shown !== false).length;
+    expect(out() === 6, `${out()} cats out to begin with`);
+    await pickPack('demo-pumpkin.deskycat');
+    for (let i = 0; i < 40 && location.hash === '#/add'; i++) await wait(50);
+    expect(location.hash === '#/cat/pumpkin-2', `went to ${location.hash}`);
+    expect(out() === 6 && stub().settings.cats['pumpkin-2']?.shown === false, 'the seventh cat is out');
+    expect(/six cats are already out/i.test($('.head-msg').textContent), `her page says "${$('.head-msg').textContent}"`);
+    expect($('.status').textContent === 'hidden', `status reads "${$('.status').textContent}"`);
+    stub().tray({ cats: { ciggy: { shown: false } } });
+    await wait(30);
+    button('SHOW').click();
+    await wait(60);
+    expect(stub().settings.cats['pumpkin-2']?.shown !== false, 'she could not be shown after one was hidden');
+    expect(!$('.head-msg').textContent, `the note stayed: "${$('.head-msg').textContent}"`);
+    return 'added hidden with six out, her page says why, and the note goes once she is shown';
+  },
   /* T8 focus */
   // Settings > Behaviours: the "Focus length" number field (1..180, default 40) saves focusMinutes, follows other changes, ignores an empty or out-of-range entry.
   async 'focus-field'() {
@@ -1157,6 +1350,161 @@ const CHECKS = {
     return 'Focus length: a labelled number field 1..180 in the Behaviours box, saves, ignores empty and out-of-range, follows other changes';
   },
   /* end T8 focus */
+  // The cut-out page (#/cutout?cat=<id>): starter and unknown cats are refused before anything can reach main;
+  // a user cat's photo is loaded, painted over, snapped (MAGIC EDGES), given behaviours, height and facing, and
+  // saved once, as a real PNG with a transparent background; main's refusal is shown and the page stays.
+  async cutout() {
+    const until = async (f, ms = 4000) => { for (let t = 0; t < ms && !f(); t += 30) await wait(30); return f(); };
+    for (const [hash, title] of [['#/cutout?cat=molly', 'STARTER CAT'], ['#/cutout?cat=nobody', 'NOT HERE'], ['#/cutout', 'NOT HERE']]) {
+      await go(hash);
+      await wait(30);
+      expect($('.gone h1')?.textContent === title, `${hash}: shows "${$('.gone h1')?.textContent}", expected ${title}`);
+      expect(!$('#cutout-file'), `${hash}: the page was built`);
+    }
+    expect(count('addPhotoPose') === 0, 'addPhotoPose was called for a refused cat');
+    // her page offers it, the AI tab links to it, a starter cat's page does not; the booth's #/photo is untouched
+    await go('#/cat/pumpkin');
+    expect($('a[href="#/cutout?cat=pumpkin"]')?.textContent === 'CUT OUT A PHOTO HERE', "no CUT OUT A PHOTO HERE link on a user cat's page");
+    await go('#/cat/molly');
+    expect(!$('a[href^="#/cutout"]'), "a starter cat's page offers the cut-out page");
+    await go('#/add?photos=pumpkin');
+    expect($('a[href="#/cutout?cat=pumpkin"]'), 'the AI tab for an existing cat has no link to the cut-out page');
+    await go('#/add');
+    expect(!$('a[href^="#/cutout"]'), 'the AI tab for a new cat links to the cut-out page');
+
+    await go('#/cutout?cat=pumpkin');
+    expect(/no AI/.test($('.cut-honest')?.textContent || ''), 'the honest "no AI" note is gone');
+    const save = button('SAVE POSE');
+    expect(save && save.disabled, 'SAVE POSE is on before any photo');
+    // a test photo: an orange disc on stripes
+    const W = 300, H = 240, c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    for (let i = 0; i < 20; i++) { x.fillStyle = i % 2 ? '#3b5a8c' : '#6d7fa8'; x.fillRect(i * 15, 0, 15, H); }
+    x.fillStyle = '#e0842a'; x.beginPath(); x.arc(150, 120, 70, 0, Math.PI * 2); x.fill();
+    const file = new File([await new Promise(r => c.toBlob(r, 'image/png'))], 'cat.png', { type: 'image/png' });
+    const dt = new DataTransfer(); dt.items.add(file);
+    $('#cutout-file').files = dt.files;
+    $('#cutout-file').dispatchEvent(new Event('change', { bubbles: true }));
+    await until(() => !$('.cut-editor').hidden, 6000);
+    expect(!$('.cut-editor').hidden && $('.cut-drop').hidden, 'the photo did not open in the editor');
+    expect($('.cut-stage').dataset.work === '300x240', `working size ${$('.cut-stage').dataset.work}`);
+    expect(save.disabled, 'SAVE POSE is on before anything is painted');
+
+    const stage = $('.cut-stage'), r = stage.getBoundingClientRect();
+    const ev = (type, fx, fy) => stage.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: r.left + r.width * fx, clientY: r.top + r.height * fy }));
+    $('#brush').value = '30'; $('#brush').dispatchEvent(new Event('input'));
+    ev('pointerdown', 0.35, 0.5); ev('pointermove', 0.65, 0.5); ev('pointermove', 0.5, 0.35); ev('pointermove', 0.5, 0.68); ev('pointerup', 0.5, 0.68);
+    expect(await until(() => !save.disabled), 'SAVE POSE is still off after painting');
+    button('MAGIC EDGES').click();
+    await until(() => $('.cut-box .note[role=status]').textContent.startsWith('Snapped'));
+    expect($('.cut-box .note[role=status]').textContent.startsWith('Snapped'), 'MAGIC EDGES said nothing');
+    // behaviours: loaf and sleep instead of sit
+    const chip = v => $(`.cut-chips input[value="${v}"]`);
+    chip('sit').click(); chip('loaf').click(); chip('sleep').click();
+    expect(!chip('sit').checked && chip('loaf').checked && chip('sleep').checked, 'behaviour chips did not toggle');
+    expect($('#pose-h').value === '70', `height did not follow the first behaviour: ${$('#pose-h').value}`);
+    $('#pose-h').value = '80'; $('#pose-h').dispatchEvent(new Event('input'));
+    radio('facing', '1').click();
+    await until(() => /sleep\.png/.test($('.cut-right .note[role=status]').textContent));
+    expect($('.cut-h-out').textContent === '80 px', `height shows ${$('.cut-h-out').textContent}`);
+    expect(/Saves as photos\/sleep\.png/.test($('.cut-right .note[role=status]').textContent), `note: ${$('.cut-right .note[role=status]').textContent}`);
+
+    // a refusal from main is shown and the page stays
+    const real = api().addPhotoPose;
+    api().addPhotoPose = async () => ({ ok: false, why: 'disk full' });
+    save.click();
+    await until(() => $('.cut-right .err').textContent);
+    expect(location.hash === '#/cutout?cat=pumpkin', `left the page after a refusal: ${location.hash}`);
+    expect($('.cut-right .err').textContent.includes('disk full'), `error text: "${$('.cut-right .err').textContent}"`);
+    expect(!save.disabled, 'SAVE POSE stayed off after a refusal');
+    api().addPhotoPose = async () => { throw ipcError('cats:addPhotoPose', 'not allowed'); };
+    save.click();
+    await until(() => $('.cut-right .err').textContent.includes('not allowed'));
+    expect($('.cut-right .err').textContent.includes('not allowed') && location.hash === '#/cutout?cat=pumpkin', 'a thrown error was not shown');
+    api().addPhotoPose = real;
+    window.calls.addPhotoPose = [];
+
+    save.click(); save.click();
+    await until(() => location.hash === '#/cat/pumpkin');
+    expect(count('addPhotoPose') === 1, `addPhotoPose was called ${count('addPhotoPose')} times`);
+    const [id, req] = window.calls.addPhotoPose[0];
+    expect(id === 'pumpkin', `for ${id}`);
+    expect(req.name === 'sleep' && req.height === 80 && req.facing === 1 && JSON.stringify(req.states) === '["sleep","loaf"]', `request: ${JSON.stringify({ ...req, png: '…' })}`);
+    expect(JSON.stringify(Object.keys(req).sort()) === '["facing","height","name","png","states"]', `request fields: ${Object.keys(req)}`);
+    expect(req.png instanceof Uint8Array && req.png[1] === 0x50 && req.png[2] === 0x4e, 'not PNG bytes');
+    const bmp = await createImageBitmap(new Blob([req.png], { type: 'image/png' }));
+    expect(bmp.width < 190 && bmp.height < 190 && bmp.width > 100 && bmp.height > 100, `cut-out is ${bmp.width}x${bmp.height}, expected about the disc's 140`);
+    const px = document.createElement('canvas'); px.width = bmp.width; px.height = bmp.height;
+    const pc = px.getContext('2d'); pc.drawImage(bmp, 0, 0);
+    expect(pc.getImageData(0, 0, 1, 1).data[3] === 0, 'the corner is not transparent');
+    const mid = pc.getImageData(bmp.width >> 1, bmp.height >> 1, 1, 1).data;
+    expect(mid[3] === 255 && mid[0] > 180 && mid[2] < 100, `the middle is ${[...mid]}, expected opaque orange`);
+    expect(location.hash === '#/cat/pumpkin', `ended on ${location.hash}`);
+    const cat = stub().cats.find(c => c.id === 'pumpkin');
+    expect(JSON.stringify(cat.photos.states.sleep) === '["sleep"]' && JSON.stringify(cat.photos.states.loaf) === '["sleep"]', `states: ${JSON.stringify(cat.photos.states)}`);
+    expect(cat.photos.poses.sleep.file === 'photos/sleep.png' && cat.photos.poses.sleep.facing === 1, 'pose not in her photos');
+    expect($('a[href="#/cutout?cat=pumpkin"]'), 'her page lost the link after the pose was added');
+    return `refused starter/unknown, painted + snapped, saved once as a ${bmp.width}x${bmp.height} transparent PNG, both kinds of refusal kept the page`;
+  },
+
+  // A picture this window cannot open (a HEIC phone photo renamed .jpg) gets a plain message and the page keeps
+  // working; a huge photo (6000x4000) is worked on at 900 px, whichever order they come in.
+  async 'cutout-bad'() {
+    const until = async (f, ms = 4000) => { for (let t = 0; t < ms && !f(); t += 30) await wait(30); return f(); };
+    const MSG = "This picture can't be opened here. Save it as a JPG or PNG first.";
+    await go('#/cutout?cat=pumpkin');
+    // Decoding and encoding run off the page's thread, in real time, while the runner's virtual clock jumps ahead on timers.
+    // So wait by yielding to the event loop (a message, which moves no clock) until the thing is there.
+    const yieldTurn = () => new Promise(res => { const ch = new MessageChannel(); ch.port1.onmessage = () => res(); ch.port2.postMessage(0); });
+    const settled = async f => { for (let n = 0; n < 3_000_000 && !f(); n++) await yieldTurn(); return f(); };
+    // Feeds a file and waits until the page has dealt with it.
+    const feed = async f => {
+      let done = false;
+      $('#page').addEventListener('cutout-loaded', () => { done = true; }, { once: true });
+      const dt = new DataTransfer(); dt.items.add(f);
+      $('#cutout-file').files = dt.files;
+      $('#cutout-file').dispatchEvent(new Event('change', { bubbles: true }));
+      expect(await settled(() => done), 'the page never finished with the file');
+    };
+    const heic = new Uint8Array(4096); heic.set([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63]);   // "ftypheic"
+    const err = () => $('.cut-box .err').textContent;
+    const save = button('SAVE POSE');
+    // 1. nothing loaded yet
+    await feed(new File([heic], 'IMG_0001.jpg', { type: 'image/jpeg' }));
+    expect(err() === MSG, `message: "${err()}"`);
+    expect(!$('.cut-drop').hidden && $('.cut-editor').hidden, 'the page did not stay on the choose step');
+    expect(save.disabled && count('addPhotoPose') === 0, 'SAVE POSE on, or a save went out');
+    await feed(new File([], 'empty.png', { type: 'image/png' }));
+    expect(err() === MSG, 'an empty file got no message');
+    await feed(new File(['not a picture at all'], 'notes.jpg', { type: 'image/jpeg' }));
+    expect(err() === MSG, 'a text file renamed .jpg got no message');
+    // 2. a huge photo: 6000x4000, cut down to 900 px on the long side
+    const c = document.createElement('canvas');
+    c.width = 6000; c.height = 4000;
+    const x = c.getContext('2d');
+    x.fillStyle = '#4a6a9a'; x.fillRect(0, 0, 6000, 4000);
+    x.fillStyle = '#e0842a'; x.beginPath(); x.arc(3000, 2000, 1400, 0, Math.PI * 2); x.fill();
+    let big = null;
+    c.toBlob(b => { big = b; }, 'image/jpeg', 0.6);
+    await settled(() => big);
+    c.width = c.height = 1;
+    expect(big, 'could not make the test photo');
+    await feed(new File([big], 'big.jpg', { type: 'image/jpeg' }));
+    expect(!$('.cut-editor').hidden, `the 6000x4000 photo did not open: "${err()}"`);
+    expect($('.cut-stage').dataset.work === '900x600', `working size ${$('.cut-stage').dataset.work}, expected 900x600`);
+    expect(err() === '', `the old message stayed: "${err()}"`);
+    // 3. a bad file with the editor open: message, the same photo and paint still there, painting still works
+    await feed(new File([heic], 'IMG_0002.jpg', { type: 'image/jpeg' }));
+    expect(err() === MSG, 'no message with the editor open');
+    expect(!$('.cut-editor').hidden && $('.cut-stage').dataset.work === '900x600', 'the open photo was dropped');
+    const stage = $('.cut-stage'), r = stage.getBoundingClientRect();
+    const ev = (type, fx, fy) => stage.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: r.left + r.width * fx, clientY: r.top + r.height * fy }));
+    ev('pointerdown', 0.4, 0.5); ev('pointermove', 0.6, 0.5); ev('pointerup', 0.6, 0.5);
+    expect(await until(() => !save.disabled), 'SAVE POSE stayed off: painting no longer works after a bad file');
+    expect(count('addPhotoPose') === 0, 'a save went out');
+    return 'undecodable files get the message on both steps and the page works; 6000x4000 is worked on at 900x600';
+  },
 };
 
 // Before the app starts.
@@ -1207,8 +1555,20 @@ export async function run(name) {
 // The app module itself failed (a load error, or an error escaping its start).
 export function fail(name, why) { if (name) report(name, `FAIL ${why}`); }
 
-// Screenshot states (tools/app-preview.html?shot=<name>).
+// Choose a fixture file the way the Add page's file picker would.
+async function pickPack(name) {
+  const bytes = await (await fetch(`../test/fixtures/packs/${name}`)).arrayBuffer();
+  const dt = new DataTransfer();
+  dt.items.add(new File([bytes], name));
+  const input = $('#pack-file');
+  input.files = dt.files;
+  input.dispatchEvent(new Event('change'));
+}
+
 const SHOTS = {
+  // Cat files: a good one added from the Add page, a hostile one refused (stays on the Add page, says why).
+  async 'pack-ok'() { await go('#/add'); await pickPack('demo-pumpkin.deskycat'); },
+  async 'pack-bad'() { await go('#/add'); await pickPack('evil-path.deskycat'); },
   // The Settings page after pressing CHECK FOR UPDATES (?update=current|available|error|slow picks the answer).
   async updates() {
     await go('#/settings');
@@ -1235,6 +1595,9 @@ const SHOTS = {
     $('.help-box').scrollIntoView();
   },
   async 'settings-top'() { await go('#/settings'); },
+  async welcome1() { await go('#/welcome'); },
+  async welcome2() { await go('#/welcome'); await wait(60); button('NEXT').click(); },
+  async welcome3() { await go('#/welcome'); await wait(60); button('NEXT').click(); await wait(30); button('NEXT').click(); },
   async 'add-make'() {
     await go('#/add');
     type($('#cat-name'), 'Domino');

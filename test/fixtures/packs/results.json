@@ -1,0 +1,49 @@
+{
+  "d65e5d60b6089fbd893ff1eb95d5f9644c3ea05a1beba37364803684eb0bf125": {
+    "file": "demo-pumpkin.deskycat",
+    "ok": true,
+    "name": "Pumpkin",
+    "pixel": {
+      "pattern": "tabby",
+      "stripes": true,
+      "coat": "#d9893a",
+      "stripe": "#9a5420",
+      "light": "#f1cf98",
+      "eyes": "#9fbf4a",
+      "tag": "#d3d7df",
+      "nose": "#d0928a",
+      "earIn": "#d9a597",
+      "patches": null,
+      "collar": "#2f7de1",
+      "white": "chest",
+      "fur": "fluffy"
+    },
+    "traits": {
+      "personality": "balanced",
+      "likesHeights": false,
+      "inspectsEdges": false,
+      "rollChance": 0.3,
+      "rollSeconds": 2.4
+    }
+  },
+  "501baa9a443ff8fc8ac3fd33c1d397bafa5b607fa0306086cbb3d35eb06a37d3": {
+    "file": "evil-path.deskycat",
+    "ok": false,
+    "why": "This file holds a path that climbs out of the folder (..): \"../../Startup/run.png\"."
+  },
+  "eefa7c8cfd32e808a4dd358fee0a30b2b58094ccaf1ef7377b7f98a8f4a2264c": {
+    "file": "evil-program.deskycat",
+    "ok": false,
+    "why": "This file holds a file that is not a png, jpg or webp picture: \"photos/helper.exe\"."
+  },
+  "2820c8891410c65d4764857cff35bc7a255d462bc4c5ff7d89c6a762ea91b0f8": {
+    "file": "evil-not-a-cat.deskycat",
+    "ok": false,
+    "why": "This isn't a DesktopPet cat file."
+  },
+  "b30e98ead54512166445385dbb3c4b2a9f34ea36a107dae9848c7aecf7bc35f7": {
+    "file": "evil-fake-picture.deskycat",
+    "ok": false,
+    "why": "The picture \"photos/sit.png\" can't be used: a .png file is not a PNG picture."
+  }
+}
