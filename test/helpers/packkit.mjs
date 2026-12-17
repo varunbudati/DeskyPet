@@ -13,10 +13,32 @@ export function png({ withMeta = false, width = 2, height = 2 } = {}) {
 }
 
 const seg = (m, data) => Buffer.concat([Buffer.from([0xff, m, (data.length + 2) >> 8, (data.length + 2) & 255]), data]);
-export function jpeg({ withMeta = false } = {}) {
-  return Buffer.concat([Buffer.from([0xff, 0xd8]), seg(0xe0, Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0')),
+
+// The payload of a real TIFF EXIF APP1 ('Exif\0\0' + header + IFD0 + data). IFD0 holds Make "SecretCam", an Orientation
+// tag (omitted when orientation is null) and, with gps, a pointer to a GPS IFD with latitude bytes. type/count/ifdOffset
+// make the Orientation entry or the IFD pointer wrong on purpose.
+export function exifPayload({ orientation = 1, endian = 'II', gps = false, type = 3, count = 1, ifdOffset = 8 } = {}) {
+  const le = endian === 'II';
+  const w16 = n => { const b = Buffer.alloc(2); le ? b.writeUInt16LE(n) : b.writeUInt16BE(n); return b; };
+  const w32 = n => { const b = Buffer.alloc(4); le ? b.writeUInt32LE(n) : b.writeUInt32BE(n); return b; };
+  const entries = 1 + (orientation === null ? 0 : 1) + (gps ? 1 : 0);
+  const dataAt = 8 + 2 + entries * 12 + 4;                     // the Make string, then the GPS IFD
+  const make = Buffer.from('SecretCam\0', 'latin1');
+  const e = [Buffer.concat([w16(0x010f), w16(2), w32(make.length), w32(dataAt)])];
+  if (orientation !== null) e.push(Buffer.concat([w16(0x0112), w16(type), w32(count), type === 3 ? Buffer.concat([w16(orientation), w16(0)]) : w32(orientation)]));
+  if (gps) e.push(Buffer.concat([w16(0x8825), w16(4), w32(1), w32(dataAt + make.length)]));
+  const gpsIfd = gps ? Buffer.concat([w16(1), w16(0x0002), w16(2), w32(4), Buffer.from('LAT\0', 'latin1'), w32(0)]) : Buffer.alloc(0);
+  return Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), Buffer.from(le ? 'II' : 'MM'), w16(42), w32(ifdOffset), w16(entries), ...e, w32(0), make, gpsIfd]);
+}
+
+// withMeta adds EXIF/XMP/comment segments. orientation (a number, or null for none) adds a real EXIF APP1 (see exifPayload);
+// cut: n returns only the first n bytes. Without these options the bytes are exactly what they always were.
+export function jpeg({ withMeta = false, orientation, endian = 'II', gps = false, cut } = {}) {
+  const out = Buffer.concat([Buffer.from([0xff, 0xd8]), seg(0xe0, Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0')),
+    ...(orientation !== undefined ? [seg(0xe1, exifPayload({ orientation, endian, gps }))] : []),
     ...(withMeta ? [seg(0xe1, Buffer.from('Exif\0\0GPS 51.5N')), seg(0xe1, Buffer.from('http://ns.adobe.com/xap/1.0/\0<x/>')), seg(0xfe, Buffer.from('secret comment'))] : []),
     seg(0xda, Buffer.from([1, 1, 0, 0, 63, 0])), Buffer.from([1, 2, 3, 0xff, 0xd9])]);
+  return cut === undefined ? out : out.subarray(0, cut);
 }
 
 export function webp({ withMeta = false } = {}) {

@@ -42,7 +42,7 @@ export function mount(root, app, route) {
   let hover = null, painting = null, raf = 0, tmr = 0, saving = false, destroyed = false;
 
   /* ---------- step 1: the photo and the paint ---------- */
-  const pick = h('input', { type: 'file', id: 'cutout-file', accept: 'image/png,image/jpeg,image/webp', class: 'cut-file', 'aria-label': 'Choose a photo of the cat' });
+  const pick = h('input', { type: 'file', id: 'cutout-file', accept: 'image/png,image/jpeg,image/webp', class: 'cut-file', tabindex: '-1', 'aria-label': 'Choose a photo of the cat' });
   const choose = h('button', { type: 'button', class: 'btn', text: 'CHOOSE A PHOTO…' });
   choose.addEventListener('click', () => pick.click());
   const drop = h('div', { class: 'cut-drop' },
@@ -124,14 +124,16 @@ export function mount(root, app, route) {
   async function load(file) {
     try { await open(file); } finally { root.dispatchEvent(new CustomEvent('cutout-loaded')); }   // the checks wait for this, not for a timer
   }
+  let loadSeq = 0;   // the newest call wins: a photo chosen later is the one shown, whichever decodes last
   async function open(file) {
     loadMsg.textContent = '';
-    if (!file) return;
+    if (!file) return;   // nothing chosen: a photo still decoding is left alone
+    const mine = ++loadSeq;
     if (file.size > 60 * 1024 * 1024) { loadMsg.textContent = 'That file is too big (60 MB at most).'; return; }
     let bmp;
     // A picture this window cannot decode (a HEIC phone photo renamed .jpg, a broken file) is told so, and the page stays as it was.
     try { bmp = await createImageBitmap(file); } catch { bmp = null; }
-    if (destroyed) { bmp?.close?.(); return; }
+    if (destroyed || mine !== loadSeq) { bmp?.close?.(); return; }
     if (!bmp || !(bmp.width > 0 && bmp.height > 0)) { bmp?.close?.(); loadMsg.textContent = CANT_OPEN; return; }
     const k = Math.min(1, WORK / Math.max(bmp.width, bmp.height));
     const w = Math.max(1, Math.round(bmp.width * k)), hh = Math.max(1, Math.round(bmp.height * k));

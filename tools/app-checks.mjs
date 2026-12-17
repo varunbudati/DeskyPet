@@ -1505,6 +1505,32 @@ const CHECKS = {
     expect(count('addPhotoPose') === 0, 'a save went out');
     return 'undecodable files get the message on both steps and the page works; 6000x4000 is worked on at 900x600';
   },
+  // Two photos chosen back to back: the page shows the second, even when the first (large) one finishes decoding last.
+  async 'cutout-twice'() {
+    const yieldTurn = () => new Promise(res => { const ch = new MessageChannel(); ch.port1.onmessage = () => res(); ch.port2.postMessage(0); });
+    const settled = async f => { for (let n = 0; n < 3_000_000 && !f(); n++) await yieldTurn(); return f(); };
+    await go('#/cutout?cat=pumpkin');
+    expect($('#cutout-file').tabIndex === -1, `the file input is a tab stop (tabIndex ${$('#cutout-file').tabIndex})`);
+    const png = async (w, h, col) => {
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const x = c.getContext('2d'); x.fillStyle = col; x.fillRect(0, 0, w, h);
+      let b = null; c.toBlob(r => { b = r; }, 'image/png');
+      await settled(() => b); c.width = c.height = 1;
+      return new File([b], 'p.png', { type: 'image/png' });
+    };
+    const bigF = await png(6000, 4000, '#4a6a9a'), smallF = await png(200, 100, '#e0842a');
+    let done = 0;
+    $('#page').addEventListener('cutout-loaded', () => { done++; });
+    for (const f of [bigF, smallF]) {
+      const dt = new DataTransfer(); dt.items.add(f);
+      $('#cutout-file').files = dt.files;
+      $('#cutout-file').dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    expect(await settled(() => done >= 2), 'the page never finished both loads');
+    await wait(200);
+    expect($('.cut-stage').dataset.work === '200x100', `working size ${$('.cut-stage').dataset.work}, expected 200x100 (the second photo)`);
+    return 'the second of two quick photos is the one shown; the file input is not a tab stop';
+  },
 };
 
 // Before the app starts.

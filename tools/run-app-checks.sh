@@ -18,7 +18,7 @@ ALL=("names" "seventh &full" "add-refused" "double-add" "add-refresh-fails" "con
      "pack" "pack-full &full"
      "personality"   # T2 personalities
      "diary"   # T6 diary
-     "cutout" "cutout-bad"
+     "cutout" "cutout-bad" "cutout-twice"
      "bed-row"   # T5 bed
      "focus-field")   # T8 focus: the last entry
 specs=()

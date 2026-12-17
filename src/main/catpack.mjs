@@ -90,7 +90,8 @@ function stripPng(b) {
 }
 
 // Which marker segments stay. APP0 only as JFIF, APP2 only as an ICC colour profile, APP14 (Adobe colour) stays;
-// every other APPn (EXIF, XMP, IPTC, MPF...) and comments go.
+// every other APPn (EXIF, XMP, IPTC, MPF...) and comments go. The one thing taken from an EXIF block is the picture's
+// rotation, and it is not kept either: stripJpeg writes it again as a segment of its own (see exifOrientation).
 function keepJpegSegment(m, b, p, len) {
   if (m === 0xfe) return false;
   if (m < 0xe0 || m > 0xef) return true;
@@ -100,11 +101,56 @@ function keepJpegSegment(m, b, p, len) {
   return m === 0xee;
 }
 
-// The picture from SOI to its first EOI, with the scans walked properly, and nothing at all after it.
+// The Orientation (2..8) of the EXIF block in the APP1 segment at b[p] (marker, length, then `len - 2` payload bytes
+// that are known to be inside b), or 0 when there is none, it is 1 (upright), or anything about the block is wrong.
+// Every read is bounds-checked against the payload and nothing here throws.
+function exifOrientation(b, p, len) {
+  const t = b.subarray(p + 4 + 6, p + 2 + len);                // the TIFF block after 'Exif\0\0'
+  if (t.length < 8) return 0;
+  const le = t[0] === 0x49 && t[1] === 0x49;
+  if (!le && !(t[0] === 0x4d && t[1] === 0x4d)) return 0;
+  const u16 = (o) => (le ? t.readUInt16LE(o) : t.readUInt16BE(o));
+  const u32 = (o) => (le ? t.readUInt32LE(o) : t.readUInt32BE(o));
+  if (u16(2) !== 42) return 0;
+  const ifd = u32(4);
+  if (ifd > t.length - 2) return 0;
+  const n = u16(ifd);
+  for (let i = 0; i < n; i++) {
+    const e = ifd + 2 + i * 12;
+    if (e + 12 > t.length) return 0;
+    if (u16(e) !== 0x0112) continue;
+    if (u16(e + 2) !== 3 || u32(e + 4) !== 1) return 0;       // SHORT, one value
+    const v = u16(e + 8);
+    return v >= 2 && v <= 8 ? v : 0;
+  }
+  return 0;
+}
+
+// The only EXIF a cat file keeps: a big-endian block holding just the Orientation tag (36 bytes, built here, never copied).
+function rotationSegment(v) {
+  return Buffer.from([0xff, 0xe1, 0x00, 0x22, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08,
+    0x00, 0x01, 0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, v, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+}
+
+// Whether the SOS segment at b[p] (marker, length `len`, payload inside b) has a sound header: 1 to 4 components,
+// the length that many components need, Ss and Se up to 63, and Ah and Al up to 15.
+function sosHeaderOk(b, p, len) {
+  if (len < 3) return false;
+  const ns = b[p + 4];
+  if (ns < 1 || ns > 4 || len !== 6 + 2 * ns) return false;
+  const q = p + 5 + 2 * ns;                                 // Ss, Se, Ah/Al: the last three bytes of the segment
+  return b[q] <= 63 && b[q + 1] <= 63 && (b[q + 2] >> 4) <= 15 && (b[q + 2] & 15) <= 15;
+}
+
+// The picture from SOI to its first EOI, with the scans walked properly, and nothing at all after it. From a JPEG's
+// metadata only the rotation stays (the first EXIF block's Orientation, as a segment we build). A picture that is cut
+// short (the bytes run out, or another picture starts) once at least one scan has been read ends after its last data
+// and gets an EOI; before the first scan there is no picture, so it is still refused.
 function stripJpeg(b) {
   if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) bad('a .jpg file is not a JPEG picture');
   const parts = [b.subarray(0, 2)];
-  let p = 2, scans = 0;
+  const EOI = Buffer.from([0xff, 0xd9]);
+  let p = 2, scans = 0, exifSeen = false;
   while (p + 2 <= b.length) {
     if (b[p] !== 0xff) bad('a JPEG picture is damaged');
     const m = b[p + 1];
@@ -114,12 +160,22 @@ function stripJpeg(b) {
       parts.push(b.subarray(p, p + 2));
       return Buffer.concat(parts);
     }
+    if (m === 0xd8 && scans) break;                          // another picture starts: this one ends here
     if (m === 0x00 || m === 0xd8 || (m >= 0xd0 && m <= 0xd7)) bad('a JPEG picture is damaged');
     if (m === 0x01) { parts.push(b.subarray(p, p + 2)); p += 2; continue; }   // TEM has no length
     if (p + 4 > b.length) break;
     const len = b.readUInt16BE(p + 2);
-    if (len < 2 || p + 2 + len > b.length) bad('a JPEG picture is cut short');
-    if (keepJpegSegment(m, b, p, len)) parts.push(b.subarray(p, p + 2 + len));
+    if (len < 2) bad('a JPEG picture is cut short');
+    if (p + 2 + len > b.length) { if (scans) break; bad('a JPEG picture is cut short'); }
+    if (m === 0xda && !sosHeaderOk(b, p, len)) {            // a scan header that does not add up is not walked: its "data" would be whatever follows
+      if (!scans) bad('a JPEG picture is damaged');
+      break;
+    }
+    if (m === 0xe1 && !exifSeen && len >= 8 && b.toString('latin1', p + 4, p + 10) === 'Exif\0\0') {
+      exifSeen = true;                                       // only the first EXIF block counts, however it turns out
+      const v = exifOrientation(b, p, len);
+      if (v) parts.push(rotationSegment(v));
+    } else if (keepJpegSegment(m, b, p, len)) parts.push(b.subarray(p, p + 2 + len));
     p += 2 + len;
     if (m !== 0xda) continue;
     // Start of scan: the entropy-coded data runs to the next real marker. 0xFF00 is a stuffed byte, RSTn is part of the scan.
@@ -133,13 +189,15 @@ function stripJpeg(b) {
       if (n === 0xff) { p++; continue; }
       break;
     }
-    if (p + 1 >= b.length) bad('a JPEG picture is cut short');
     let end = p;
     while (end > from && b[end - 1] === 0xff) end--;         // fill bytes in front of the marker are not data
     parts.push(b.subarray(from, end));
     p = end;
+    if (end === b.length || p + 1 >= b.length) break;
   }
-  bad('a JPEG picture is damaged');
+  if (!scans) bad('a JPEG picture is damaged');
+  parts.push(EOI);
+  return Buffer.concat(parts);
 }
 
 function stripWebp(b) {
@@ -398,12 +456,12 @@ export function registerPacks({ ipcMain, fromApp, dialog, parentWindow = () => u
       const win = parentWindow();
       const r = await (win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options));
       if (r.canceled || !r.filePath) return { status: 'cancelled' };
-      const tmp = r.filePath + '.tmp';
+      const tmp = `${r.filePath}.${crypto.randomBytes(4).toString('hex')}.tmp`;   // a name nobody else has, written with wx
       try {
-        fsApi.writeFileSync(tmp, bytes);
+        fsApi.writeFileSync(tmp, bytes, { flag: 'wx' });
         fsApi.renameSync(tmp, r.filePath);
       } catch (err) {
-        try { fsApi.rmSync(tmp, { force: true }); } catch { /* ignore */ }
+        if (!err || err.code !== 'EEXIST') { try { fsApi.rmSync(tmp, { force: true }); } catch { /* ignore */ } }   // EEXIST: not our file
         console.error('[catpack] save failed:', err && err.message);
         return { status: 'error', why: "Couldn't save the file there." };
       }

@@ -20,7 +20,13 @@ export function poseFile(name) { return `photos/${name}.png`; }
 
 // The first free pose name for a base: sit, sit2, sit3...
 export function freePoseName(poses, base) {
-  const taken = n => !!poses && Object.hasOwn(poses, n);
+  // Taken: a pose key equal ignoring case, or a pose whose file or frames already name photos/<name>.png (a file system may ignore case).
+  const taken = n => {
+    if (!poses) return false;
+    const want = poseFile(n).toLowerCase(), key = n.toLowerCase();
+    const same = f => typeof f === 'string' && f.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase() === want;   // hand-written paths: \ is /, a leading ./ is nothing
+    return Object.entries(poses).some(([k, p]) => k.toLowerCase() === key || same(p?.file) || (Array.isArray(p?.frames) && p.frames.some(same)));
+  };
   const root = String(base).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 28) || 'pose';
   let name = root;
   for (let n = 2; taken(name); n++) name = `${root}${n}`;
