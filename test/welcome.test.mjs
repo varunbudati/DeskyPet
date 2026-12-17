@@ -50,6 +50,11 @@ test('the tray pointer is worded for each system', () => {
   assert.equal(trayHint(undefined), trayHint('win32'));
 });
 
+test('an unexpected treat failure is not "a treat is out"', () => {
+  assert.match(treatRefusal('error'), /can't/i);
+  assert.notEqual(treatRefusal('error'), treatRefusal('out'));
+});
+
 test('every reason the treat can be refused is put in words, held first', () => {
   assert.equal(treatRefusal('held'), 'Put her down first, then try again.');
   for (const why of ['paused', 'away', 'calm', 'laser', 'nocats', 'out']) {

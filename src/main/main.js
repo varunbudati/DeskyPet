@@ -468,7 +468,7 @@ function start() {
     const num = v => (Number.isFinite(v) ? v : undefined);
     const wasHeld = !!brain.held;
     brain.input({ type: ev.type, id: typeof ev.id === 'string' ? ev.id : undefined, x: num(ev.x), y: num(ev.y) });
-    if (ev.type === 'pet') tellWelcome('pet'); else if (ev.type === 'release' && wasHeld) tellWelcome('drop');
+    if (ev.type === 'pet' && typeof ev.id === 'string') tellWelcome('pet'); else if (ev.type === 'release' && wasHeld) tellWelcome('drop');
   }));
   appIpc.handle('settings:get', () => settings);
   appIpc.handle('settings:set', async (_e, patch) => { await change(patch || {}); return settings; });
@@ -689,7 +689,7 @@ function start() {
       behaviours.start();
     } catch (err) { behaviours = null; bw = null; console.error('[DesktopPet] the Behaviours could not start; running without them', err); }
     // "Give them a treat" from the app window (the welcome's button): { ok, why } with why one of paused / away / calm / laser / nocats / held / out.
-    appIpc.handle('treat:give', () => { let res; try { res = brain.giveTreat(); } catch (err) { console.error('[DesktopPet] the treat failed', err); res = { ok: false, why: 'out' }; } rebuildTray(); return res; });
+    appIpc.handle('treat:give', () => { let res; try { res = brain.giveTreat(); } catch (err) { console.error('[DesktopPet] the treat failed', err); res = { ok: false, why: 'error' }; } rebuildTray(); return res; });
     wiring.registerHotkey();   // Ctrl+Alt+H; the tray names it only when it registered
     await hideNewCatsPastMax([]);   // none known yet: the first six shown stay out, the ones the brain picks
     serveApp();

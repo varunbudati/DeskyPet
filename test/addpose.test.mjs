@@ -39,6 +39,16 @@ test('freePoseName: the base, then base2, base3...', () => {
   assert.equal(freePoseName({}, '../x y'), 'xy');
 });
 
+test('freePoseName skips a name that differs only in case', () => {
+  assert.equal(freePoseName({ Sit: { file: 'photos/Sit.png' } }, 'sit'), 'sit2');
+});
+
+test('freePoseName skips a name whose file another pose uses', () => {
+  assert.equal(freePoseName({ lying: { file: 'photos/sit.png' } }, 'sit'), 'sit2');
+  assert.equal(freePoseName({ a: { file: 'photos/SIT.png' } }, 'sit'), 'sit2');
+  assert.equal(freePoseName({ a: { frames: ['photos/x.png', 'photos/sit.png'] } }, 'sit'), 'sit2');
+});
+
 test('appendPose: a first photo creates photos; the state is written as a plain name', () => {
   const p = appendPose(undefined, { name: 'sit', h: 110, facing: 0, states: ['sit', 'pet'] });
   assert.deepEqual(p, { poses: { sit: { file: 'photos/sit.png', h: 110, facing: 0 } }, states: { sit: 'sit', pet: 'sit' } });
@@ -295,4 +305,11 @@ test('cats:addPhotoPose: a failed reload does not hide that the pose was saved',
   const h = ipcHarness({ reloadCats: async () => { throw new Error('boom'); } });
   const r = await h.call('ok', req());
   assert.equal(r.ok, true);
+});
+
+test('freePoseName reads hand-written file paths the way the file system does', () => {
+  assert.equal(freePoseName({ a: { file: 'photos\\sit.png' } }, 'sit'), 'sit2');
+  assert.equal(freePoseName({ a: { file: './photos/sit.png' } }, 'sit'), 'sit2');
+  assert.equal(freePoseName({ a: { frames: ['.\\photos\\SIT.png'] } }, 'sit'), 'sit2');
+  assert.equal(freePoseName({ a: { file: 'photos/sitting.png' } }, 'sit'), 'sit');
 });

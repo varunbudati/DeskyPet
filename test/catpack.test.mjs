@@ -5,9 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { FORMAT, VERSION, ALLOW_STARTER_EXPORT, LIMITS, buildPack, readPack, importPack, stripMetadata, cleanImports, registerPacks } from '../src/main/catpack.mjs';
+import { FORMAT, VERSION, ALLOW_STARTER_EXPORT, LIMITS, buildPack, readPack, importPack, stripMetadata, cleanImports, registerPacks, PackError } from '../src/main/catpack.mjs';
 import { loadCats } from '../src/main/catstore.mjs';
-import { png, jpeg, webp, catObject, pack } from './helpers/packkit.mjs';
+import { png, jpeg, webp, exifPayload, catObject, pack } from './helpers/packkit.mjs';
 
 let tmp, userData, root;
 beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'catpack-')); userData = tmp; root = path.join(tmp, 'cats'); fs.mkdirSync(root); });
@@ -328,12 +328,12 @@ test('cleanImports removes leftover staging folders and nothing else', () => {
 
 /* ---------- the IPC handlers ---------- */
 
-function setup({ fromApp = () => true, dialog = {}, shown = () => true, ids } = {}) {
+function setup({ fromApp = () => true, dialog = {}, shown = () => true, ids, fsApi = fs } = {}) {
   const handlers = new Map();
   const ipcMain = { handle: (ch, fn) => handlers.set(ch, fn) };
   const out = registerPacks({
     ipcMain, fromApp, dialog, parentWindow: () => undefined, userRoot: root, userData, appVersion: '1.10.0',
-    getCatIds: () => ids ?? fs.readdirSync(root), reloadCats: async () => {}, isShown: shown,
+    getCatIds: () => ids ?? fs.readdirSync(root), reloadCats: async () => {}, isShown: shown, fsApi,
   });
   return { handlers, out };
 }
@@ -369,7 +369,7 @@ test('export: a save dialog named after the cat, the file is the pack; cancel an
   assert.equal(r.status, 'saved');
   assert.equal(asked[0][asked[0].length - 1].defaultPath, 'Pumpkin.deskycat');
   good(fs.readFileSync(answer.filePath));
-  assert.equal(fs.existsSync(answer.filePath + '.tmp'), false);
+  assert.deepEqual(fs.readdirSync(tmp).filter(n => n.endsWith('.tmp')), []);
   answer = { canceled: true };
   assert.deepEqual(await exp({}, 'pumpkin'), { status: 'cancelled' });
   assert.equal((await exp({}, 'molly')).status, 'error');
@@ -454,8 +454,7 @@ test('stripJpeg: a progressive JPEG (several scans, tables between them) keeps e
   assert.deepEqual(stripMetadata('a.jpg', Buffer.concat([dirty, SOI, jseg(0xe1, Buffer.from('GPS second')), EOI])), want);
 });
 
-test('stripJpeg: a picture with no end is refused, and so is one with no scan', () => {
-  assert.throws(() => stripMetadata('a.jpg', clean.subarray(0, clean.length - 2)), /cut short|damaged/);
+test('stripJpeg: a picture with no scan is refused (one with no end now just ends after its last data, see below)', () => {
   assert.throws(() => stripMetadata('a.jpg', Buffer.concat([SOI, JFIF, DQT, EOI])), /damaged/);
 });
 
@@ -465,4 +464,194 @@ test('picture size caps: at most 4096 a side and 16 million pixels', () => {
   refused(sized(4097, 10), /too many pixels/);
   refused(sized(4096, 4096), /too many pixels/);
   refused(sized(16384, 16), /too many pixels/);
+});
+
+/* ---- JPEG: only the rotation of the EXIF stays, as a segment we build; a cut-short picture ends after its last data ---- */
+
+const ROT = v => Buffer.from([0xff, 0xe1, 0x00, 0x22, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x01, 0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, v, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+const count = (b, part) => { let n = 0, i = 0; while ((i = b.indexOf(part, i)) >= 0) { n++; i += 1; } return n; };
+const scanOf = b => b.subarray(b.indexOf(Buffer.from([0xff, 0xda])));
+
+test('a JPEG keeps only its rotation', () => {
+  const src = jpeg({ orientation: 6, gps: true });
+  assert.ok(hasText(src, 'SecretCam') && hasText(src, 'LAT'));
+  const out = stripMetadata('a.jpg', src);
+  assert.equal(count(out, ROT(6)), 1);
+  assert.equal(out.length, jpeg().length + 36);
+  assert.ok(!hasText(out, 'SecretCam') && !hasText(out, 'LAT'));
+  assert.deepEqual(scanOf(out), scanOf(jpeg()));
+});
+
+test('a big-endian EXIF keeps its rotation', () => {
+  const out = stripMetadata('a.jpg', jpeg({ orientation: 8, endian: 'MM', gps: true }));
+  assert.equal(count(out, ROT(8)), 1);
+  assert.ok(!hasText(out, 'SecretCam') && !hasText(out, 'LAT'));
+  assert.equal(count(stripMetadata('a.jpg', jpeg({ orientation: 2, endian: 'II' })), ROT(2)), 1);
+});
+
+test('an upright JPEG gets no EXIF', () => {
+  assert.deepEqual(stripMetadata('a.jpg', jpeg({ orientation: 1, gps: true })), jpeg());
+  assert.deepEqual(stripMetadata('a.jpg', jpeg({ orientation: null, gps: true })), jpeg());
+});
+
+test('a broken EXIF is dropped, never refused', () => {
+  const noExif = b => assert.deepEqual(stripMetadata('a.jpg', b), clean);
+  const withExif = payload => baseline(jseg(0xe1, payload));
+  noExif(withExif(exifPayload({ orientation: 6, ifdOffset: 5000 })));            // IFD0 past the segment end
+  noExif(withExif(exifPayload({ orientation: 6, ifdOffset: 0xffffffff })));
+  noExif(withExif(exifPayload({ orientation: 6, type: 4 })));                    // wrong type
+  noExif(withExif(exifPayload({ orientation: 6, count: 2 })));                   // wrong count
+  noExif(withExif(exifPayload({ orientation: 9 })));                             // value out of range
+  noExif(withExif(exifPayload({ orientation: 0 })));
+  noExif(withExif(Buffer.from('Exif\0\0')));                                    // nothing after the marker
+  noExif(withExif(Buffer.from('Exif\0\0II*\0')));                               // header cut off
+  noExif(withExif(Buffer.from('Exif\0\0XX*\0\x08\0\0\0\x01\0')));              // not II or MM
+  const full = exifPayload({ orientation: 6, gps: true });
+  for (let n = 6; n < full.length; n += 3) {                                      // cut anywhere: never throws, never leaks
+    const out = stripMetadata('a.jpg', withExif(full.subarray(0, n)));
+    assert.ok(!hasText(out, 'SecretCam') && !hasText(out, 'LAT'));
+  }
+  const many = Buffer.from(exifPayload({ orientation: null, gps: true }));        // an entry count far past the data
+  many.writeUInt16LE(60000, 6 + 8);
+  noExif(withExif(many));
+});
+
+test('only the first EXIF counts', () => {
+  const out = stripMetadata('a.jpg', baseline(jseg(0xe1, exifPayload({ orientation: 3 })), jseg(0xe1, exifPayload({ orientation: 6, gps: true }))));
+  assert.equal(count(out, Buffer.from([0xff, 0xe1])), 1);
+  assert.equal(count(out, ROT(3)), 1);
+  assert.equal(count(out, ROT(6)), 0);
+  assert.ok(!hasText(out, 'LAT') && !hasText(out, 'SecretCam'));
+  // a broken first EXIF is still the first: the second does not stand in for it
+  assert.deepEqual(stripMetadata('a.jpg', baseline(jseg(0xe1, exifPayload({ orientation: 9 })), jseg(0xe1, exifPayload({ orientation: 6 })))), clean);
+});
+
+test('a cut-short JPEG ends after its last whole data', () => {
+  const whole = jpeg();
+  const scanAt = whole.indexOf(Buffer.from([0xff, 0xda])) + 10;           // the first byte of scan data
+  for (const n of [scanAt, scanAt + 1, scanAt + 2]) {
+    const out = stripMetadata('a.jpg', jpeg({ cut: n }));
+    assert.deepEqual(out, Buffer.concat([whole.subarray(0, n), EOI]));
+    assert.deepEqual(out.subarray(-2), EOI);
+  }
+  // a cut right after a lone FF: the FF is not kept
+  const ff = Buffer.concat([whole.subarray(0, scanAt + 1), Buffer.from([0xff])]);
+  assert.deepEqual(stripMetadata('a.jpg', ff), Buffer.concat([whole.subarray(0, scanAt + 1), EOI]));
+  // a marker with no length, and a segment cut in two, after a whole scan
+  const progressive = Buffer.concat([clean.subarray(0, clean.length - 2), Buffer.from([0xff, 0xc4, 0x00])]);
+  assert.deepEqual(stripMetadata('a.jpg', progressive), clean);
+  const partSeg = Buffer.concat([clean.subarray(0, clean.length - 2), DHT.subarray(0, 10)]);
+  assert.deepEqual(stripMetadata('a.jpg', partSeg), clean);
+  assert.deepEqual(stripMetadata('a.jpg', clean.subarray(0, clean.length - 2)), clean);
+  const r = readPack(pack({ files: { 'photos/sit.png': png(), 'photos/lie.jpg': jpeg({ cut: jpeg({ orientation: 6 }).indexOf(Buffer.from([0xff, 0xda])) + 11, orientation: 6 }) } }));
+  assert.equal(r.ok, true, r.why);
+});
+
+test('a JPEG cut before its first scan is still refused', () => {
+  const app0 = jpeg().indexOf(Buffer.from([0xff, 0xe0]));
+  assert.throws(() => stripMetadata('a.jpg', jpeg({ cut: app0 + 6 })), /cut short/);
+  assert.throws(() => stripMetadata('a.jpg', jpeg({ cut: jpeg().indexOf(Buffer.from([0xff, 0xda])) - 1 })), /cut short|damaged/);
+  assert.throws(() => stripMetadata('a.jpg', jpeg({ cut: 20 })), /cut short|damaged/);
+  assert.throws(() => stripMetadata('a.jpg', Buffer.concat([SOI, JFIF, DQT, SOF, DHT.subarray(0, 8)])), /cut short/);
+  assert.throws(() => stripMetadata('a.jpg', Buffer.concat([SOI, JFIF, DQT, EOI])), /damaged/);
+  assert.throws(() => stripMetadata('a.jpg', Buffer.concat([SOI, JFIF, jseg(0xdb, Buffer.alloc(65, 3)).subarray(0, 3)])), /cut short|damaged/);
+  const r = readPack(pack({ files: { 'photos/sit.png': png(), 'photos/lie.jpg': jpeg({ cut: app0 + 6 }) } }));
+  assert.equal(r.ok, false);
+  assert.match(r.why, /cut short/);
+});
+
+test('a cut JPEG followed by another JPEG keeps only the first', () => {
+  const first = jpeg({ cut: jpeg().indexOf(Buffer.from([0xff, 0xda])) + 11 });
+  const second = jpeg({ orientation: 6, gps: true });
+  const out = stripMetadata('a.jpg', Buffer.concat([first, second]));
+  assert.deepEqual(out, Buffer.concat([first, EOI]));
+  assert.ok(!hasText(out, 'SecretCam') && !hasText(out, 'LAT'));
+  assert.equal(count(out, Buffer.from([0xff, 0xe1])), 0);
+  // the same with a fill byte in front of the new SOI
+  assert.deepEqual(stripMetadata('a.jpg', Buffer.concat([first, Buffer.from([0xff]), second])), Buffer.concat([first, EOI]));
+});
+
+test('round trip keeps the rotation', () => {
+  put('turned/cat.json', JSON.stringify({ name: 'Turned', photos: { poses: { sit: { file: 'photos/sit.jpg', h: 100, facing: 0 } }, states: { sit: 'sit' } } }));
+  put('turned/photos/sit.jpg', jpeg({ orientation: 6, gps: true }));
+  const bytes = buildPack({ userRoot: root, id: 'turned', appVersion: '1.10.1' });
+  const v = good(bytes);
+  const file = [...v.files].find(([rel]) => rel.endsWith('.jpg'));
+  assert.equal(count(file[1], ROT(6)), 1);
+  assert.ok(!hasText(file[1], 'SecretCam') && !hasText(file[1], 'LAT'));
+  const { id } = importPack(v, opts());
+  const onDisk = fs.readFileSync(path.join(root, id, ...file[0].split('/')));
+  assert.equal(count(onDisk, ROT(6)), 1);
+  assert.equal(onDisk.length, jpeg().length + 36);
+  // a pack made by hand with a phone photo in it is cleaned on the way in too
+  const v2 = good(pack({ files: { 'photos/sit.png': png(), 'photos/lie.jpg': jpeg({ orientation: 6, endian: 'MM', gps: true }) } }));
+  const lie = [...v2.files].find(([rel]) => rel.endsWith('.jpg'))[1];
+  assert.equal(count(lie, ROT(6)), 1);
+  assert.ok(!hasText(lie, 'SecretCam') && !hasText(lie, 'LAT'));
+});
+
+test('export never writes over another file', async () => {
+  makeUserCat();
+  const target = path.join(tmp, 'out.deskycat');
+  const decoy = target + '.tmp';
+  fs.writeFileSync(decoy, 'someone else');
+  const calls = [];
+  const fsApi = { ...fs, writeFileSync: (p, d, o) => { calls.push([p, o]); return fs.writeFileSync(p, d, o); } };
+  const { handlers } = setup({ fsApi, dialog: { showSaveDialog: async () => ({ canceled: false, filePath: target }) } });
+  const r = await handlers.get('packs:export')({}, 'pumpkin');
+  assert.equal(r.status, 'saved');
+  assert.equal(calls.length, 1);
+  assert.match(calls[0][0], /\.deskycat\.[0-9a-f]{8}\.tmp$/);
+  assert.deepEqual(calls[0][1], { flag: 'wx' });
+  assert.equal(fs.readFileSync(decoy, 'utf8'), 'someone else');
+  good(fs.readFileSync(target));
+  assert.deepEqual(fs.readdirSync(tmp).filter(n => n.endsWith('.tmp')), ['out.deskycat.tmp']);
+});
+
+/* ---- JPEG: a scan header is checked before it is used ---- */
+
+// A whole JPEG whose EXIF holds a Make, GPS bytes and an IFD1 thumbnail (a JPEG inside the EXIF).
+const SECRET_JPEG = (() => {
+  const thumb = Buffer.concat([SOI, jseg(0xdb, Buffer.alloc(65, 3)), EOI]);
+  return Buffer.concat([SOI, jseg(0xe1, Buffer.concat([exifPayload({ orientation: 6, gps: true }), thumb])), DQT, SOF, DHT, SOS, SCAN, EOI]);
+})();
+const leaks = b => hasText(b, 'SecretCam') || hasText(b, 'LAT');
+
+test('a cut inside a scan header does not carry the next picture\'s EXIF', () => {
+  assert.ok(leaks(SECRET_JPEG));
+  const a = baseline(), sos = a.indexOf(SOS);
+  for (let n = sos + 2; n < sos + SOS.length; n++) {
+    let out = null;
+    try { out = stripMetadata('a.jpg', Buffer.concat([a.subarray(0, n), SECRET_JPEG])); } catch (e) { assert.ok(e instanceof PackError, `offset ${n}: ${e}`); }
+    if (out) assert.ok(!leaks(out), `offset ${n} carried the next picture's metadata`);
+  }
+});
+
+test('a progressive JPEG cut inside its second scan header does not carry the next picture\'s EXIF', () => {
+  const sos2 = jseg(0xda, Buffer.from([1, 1, 0, 1, 5, 0x10])), scan2 = Buffer.from([0xaa, 0xff, 0x00, 0xbb]);
+  const prog = Buffer.concat([SOI, JFIF, DQT, jseg(0xc2, Buffer.from([8, 0, 16, 0, 16, 1, 1, 0x11, 0])), DHT, SOS, SCAN, DHT, sos2, scan2, EOI]);
+  const at = prog.indexOf(sos2);
+  for (let n = at + 2; n < at + sos2.length; n++) {
+    let out = null;
+    try { out = stripMetadata('a.jpg', Buffer.concat([prog.subarray(0, n), SECRET_JPEG])); } catch (e) { assert.ok(e instanceof PackError, `offset ${n}: ${e}`); }
+    if (out) {
+      assert.ok(!leaks(out), `offset ${n} carried the next picture's metadata`);
+      assert.deepEqual(out.subarray(-2), EOI);
+    }
+  }
+});
+
+test('export does not delete a file it did not create (EEXIST)', async () => {
+  makeUserCat();
+  const target = path.join(tmp, 'out.deskycat');
+  const removed = [];
+  const fsApi = {
+    ...fs,
+    writeFileSync: () => { throw Object.assign(new Error('file already exists'), { code: 'EEXIST' }); },
+    rmSync: (p, o) => { removed.push(p); return fs.rmSync(p, o); },
+  };
+  const { handlers } = setup({ fsApi, dialog: { showSaveDialog: async () => ({ canceled: false, filePath: target }) } });
+  const r = await handlers.get('packs:export')({}, 'pumpkin');
+  assert.equal(r.status, 'error');
+  assert.deepEqual(removed, []);
 });

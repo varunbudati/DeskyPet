@@ -394,6 +394,6 @@ test('treat:give: a throw from the brain answers { ok: false, why } and the tray
   assert.deepEqual(await make({ giveTreat: () => ({ ok: true }) })(), { ok: true });
   const res = await make({ giveTreat: () => { throw new Error('boom'); } })();
   assert.equal(res.ok, false);
-  assert.equal(res.why, 'out');
+  assert.equal(res.why, 'error');
   assert.equal(rebuilt, 2);
 });
