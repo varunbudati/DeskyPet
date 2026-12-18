@@ -2,7 +2,7 @@
 // Usage: node tools/a11y-audit.mjs <cdp-port> <http-port> [out.json]
 // Start Chrome yourself first:
 //   chrome --headless=new --remote-debugging-port=<cdp-port> --user-data-dir=<scratch> --window-size=936,735 about:blank
-// and serve the repo (python -m http.server <http-port> --bind 127.0.0.1).
+// and serve the repo (python tools/serve.py <http-port>).
 // Per page it walks Tab only, then reports: focus order, whether each stop shows a focus
 // indicator, unreachable controls, keyboard traps, controls with no accessible name (from
 // Accessibility.getFullAXTree), images without alt, text contrast (computed from the live

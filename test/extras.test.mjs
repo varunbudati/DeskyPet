@@ -33,10 +33,59 @@ test('extras: loads a named module, draws after cats, drops one that throws, dis
   assert.ok(log.includes('good-dispose'));
 });
 
-test('parts: the registry names ten parts; the stubs are absent, installed parts are real', () => {
-  assert.deepEqual([...PART_NAMES], ['friends', 'personality', 'presence', 'windowplay', 'bed', 'diary', 'laser', 'focus', 'bird', 'treat']);
-  assert.equal(PART_FACTORIES.length, 10);
-  const installed = new Set(['presence', 'friends', 'personality', 'bird', 'diary', 'windowplay', 'bed', 'focus', 'laser', 'treat']);   // a feature task adds its part's name here when it replaces its stub
+test('extras: a failed import is tried once more after retryMs, then reported once', async () => {
+  const timers = [];
+  const setTimer = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+  let calls = 0; const failed = [];
+  const x = createExtras({}, ['good'], () => (++calls === 1 ? Promise.reject(new Error('x')) : Promise.resolve({ create: () => ({ draw() {} }) })),
+    { retryMs: 2000, setTimer, clearTimer: () => {}, onFail: n => failed.push(n) });
+  await tick(); await tick();
+  assert.equal(x.count, 0); assert.equal(timers.length, 1); assert.equal(timers[0].ms, 2000); assert.deepEqual(failed, []);
+  timers[0].fn(); await tick(); await tick();
+  assert.equal(x.count, 1, 'the retry loaded it');
+  // twice failing: reported, no third try
+  timers.length = 0;
+  const failed2 = [];
+  const y = createExtras({}, ['bad'], () => Promise.reject(new Error('x')), { setTimer, clearTimer: () => {}, onFail: n => failed2.push(n) });
+  await tick(); await tick(); timers[0].fn(); await tick(); await tick();
+  assert.deepEqual(failed2, ['bad']); assert.equal(timers.length, 1, 'no third attempt');
+  y.dispose(); x.dispose();
+});
+test('extras: dispose cancels a pending retry; a retry after dispose loads nothing', async () => {
+  const timers = [], cleared = [];
+  let loads = 0;
+  const x = createExtras({}, ['a'], () => { loads++; return Promise.reject(new Error('x')); },
+    { setTimer: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimer: h => cleared.push(h), onFail: () => {} });
+  await tick(); await tick();
+  assert.equal(timers.length, 1);
+  x.dispose();
+  assert.deepEqual(cleared, [1], 'clearTimer got the handle');
+  timers[0].fn(); await tick(); await tick();
+  assert.equal(loads, 1, 'the stored retry did not load again');
+  assert.equal(x.count, 0);
+});
+test('extras: drawIn reuses one view object and writes nothing while no extra is loaded', async () => {
+  const seen = [];
+  const x = createExtras({}, ['a'], () => Promise.resolve({ create: () => ({ draw: (f, v) => seen.push(v) }) }));
+  const o1 = { x: 1, y: 2 };
+  x.drawIn({}, o1, { s: 1 }, 1);                       // nothing loaded yet
+  assert.equal(seen.length, 0);
+  await tick(); await tick();
+  x.drawIn({}, o1, { s: 1 }, 1); x.drawIn({}, { x: 3, y: 4 }, { s: 2 }, 2);
+  assert.equal(seen.length, 2); assert.equal(seen[0], seen[1], 'one view object');
+  assert.deepEqual([seen[1].origin, seen[1].settings, seen[1].dpr], [{ x: 3, y: 4 }, { s: 2 }, 2]);
+});
+test('overlay.mjs draws extras through drawIn and reports a failed extra once', () => {   // source pin
+  const src = readFileSync(new URL('../src/renderer/overlay.mjs', import.meta.url), 'utf8');
+  assert.ok(src.includes('extras.drawIn(frame, origin, settings, dpr)'));
+  assert.ok(!src.includes('extras.draw(frame, {'));
+  assert.ok(/createExtras\(\{ stage, api, setStyle \}, undefined, undefined, \{[^}]*onFail/.test(src));
+});
+
+test('parts: the registry names eleven parts; the stubs are absent, installed parts are real', () => {
+  assert.deepEqual([...PART_NAMES], ['friends', 'personality', 'presence', 'windowplay', 'bed', 'diary', 'laser', 'focus', 'bird', 'treat', 'snowpile']);
+  assert.equal(PART_FACTORIES.length, 11);
+  const installed = new Set(['presence', 'friends', 'personality', 'bird', 'diary', 'windowplay', 'bed', 'focus', 'laser', 'treat', 'snowpile']);   // a feature task adds its part's name here when it replaces its stub
   PART_FACTORIES.forEach((f, i) => {
     if (PART_NAMES[i] === 'personality') assert.deepEqual(Object.keys(f({ random: () => () => 0.5 })).sort(), ['cursor', 'decide', 'mods', 'tick']);
     else if (!installed.has(PART_NAMES[i])) assert.equal(f({}), null, PART_NAMES[i]);
@@ -72,4 +121,15 @@ test('cat page and settings page carry the new mount points, as one line each', 
     const src = readFileSync(new URL(`../src/renderer/app/pages/${m}.mjs`, import.meta.url), 'utf8');
     assert.ok(/export function mount\(\{/.test(src), m + ' is installed (friends, diary), not the no-op');
   }
+});
+test('extras (main-4): the retry asks for a different URL than the first try, and the default loader builds a cache-busting one', async () => {
+  const asked = [], timers = [];
+  const x = createExtras({}, ['good'], (name, n) => { asked.push([name, n]); return n ? Promise.resolve({ create: () => ({ draw() {} }) }) : Promise.reject(new Error('x')); },
+    { setTimer: (fn, ms) => { timers.push(fn); return timers.length; }, clearTimer: () => {}, onFail: () => {} });
+  await tick(); await tick(); timers[0](); await tick(); await tick();
+  assert.deepEqual(asked, [['good', 0], ['good', 1]], 'first try plain, retry numbered');
+  assert.equal(x.count, 1);
+  x.dispose();
+  const src = readFileSync(new URL('../src/renderer/extras/index.mjs', import.meta.url), 'utf8');
+  assert.ok(src.includes('import(`./${name}.mjs?retry=${n}`)') && src.includes('import(`./${name}.mjs`)'), 'the default loader busts the module map on a retry');
 });

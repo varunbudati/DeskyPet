@@ -47,8 +47,8 @@ test('an old v0.1 settings object round-trips unchanged', () => {
     look: 'photo', display: 2779098405, size: 'L', activity: 'calm', cursorPlay: false, startWithWindows: true, paused: false,
     cats: { molly: { shown: true, collar: '#7c3fa9' }, ciggy: { shown: false, collar: '#cc2a30' } },
   };
-  assert.deepEqual(normalizeSettings(old), { ...old, fps3d: 30, seasonal: true, reduceMotion: 'auto', hideInPresentations: true, shadows: true, snow: 'auto',
-    friendship: true, bonds: {}, dayPresence: true, lastMorning: '', diary: true, bed: { on: false, x: null }, birds: true, focusMinutes: 40 });   // 1.9.0 keys at their defaults
+  assert.deepEqual(normalizeSettings(old), { ...old, fps3d: 30, seasonal: true, reduceMotion: 'auto', hideInPresentations: true, shadows: true, snow: 'auto', fallingSnow: 'all',
+    friendship: true, bonds: {}, dayPresence: true, lastMorning: '', diary: true, bed: { on: false, x: null }, birds: true, focusMinutes: 40, bondsAt: 0 });   // 1.9.0 and later keys at their defaults
 });
 
 test('isShown defaults to true', () => {
@@ -180,14 +180,20 @@ test('settings: a 1.8.0 backup restores with the new keys at their defaults, a 1
   const { settingsAfterRestore } = await import('../src/main/backup.mjs');
   const v180 = normalizeSettings({ look: 'photo', size: 'L', snow: 'off', cats: { molly: { size: 1.15 } } });   // what a 1.8.0 file holds
   const old = { ...v180 };
-  for (const k of ['friendship', 'bonds', 'dayPresence', 'lastMorning', 'diary', 'bed', 'birds', 'focusMinutes']) delete old[k];
+  for (const k of ['friendship', 'bonds', 'dayPresence', 'lastMorning', 'diary', 'bed', 'birds', 'focusMinutes', 'bondsAt']) delete old[k];
   const restored = settingsAfterRestore(normalizeSettings(old), normalizeSettings({}), ['molly']);
   assert.deepEqual([restored.friendship, restored.dayPresence, restored.diary, restored.birds, restored.focusMinutes, restored.bed, restored.bonds, restored.lastMorning],
     [true, true, true, true, 40, { on: false, x: null }, {}, '']);
   assert.equal(restored.look, 'photo');
-  const v190 = normalizeSettings({ friendship: false, bonds: { 'ciggy+molly': 61 }, dayPresence: false, lastMorning: '2026-12-14', diary: false, bed: { on: true, x: 900 }, birds: false, focusMinutes: 55 });
+  const v190 = normalizeSettings({ friendship: false, bonds: { 'ciggy+molly': 61 }, dayPresence: false, lastMorning: '2026-12-14', diary: false, bed: { on: true, x: 900 }, birds: false, focusMinutes: 55, bondsAt: 1800000000000 });
   const back = settingsAfterRestore(normalizeSettings(JSON.parse(JSON.stringify(v190))), normalizeSettings({}), ['molly', 'ciggy']);
-  for (const k of ['friendship', 'bonds', 'dayPresence', 'lastMorning', 'diary', 'bed', 'birds', 'focusMinutes']) assert.deepEqual(back[k], v190[k], k);
+  for (const k of ['friendship', 'bonds', 'dayPresence', 'lastMorning', 'diary', 'bed', 'birds', 'focusMinutes', 'bondsAt']) assert.deepEqual(back[k], v190[k], k);
+});
+
+test('settings: bondsAt defaults to 0 and only a sane epoch-ms number survives (1.11.0)', () => {
+  assert.equal(normalizeSettings({}).bondsAt, 0);
+  assert.equal(normalizeSettings({ bondsAt: 1800000000000.7 }).bondsAt, 1800000000000);
+  for (const bad of [-1, NaN, Infinity, '1800000000000', null, {}, 9e15]) assert.equal(normalizeSettings({ bondsAt: bad }).bondsAt, 0, String(bad));
 });
 
 test('settings: bonds naming an unknown cat are pruned once the cat list is known, kept when it is not', async () => {
@@ -220,4 +226,11 @@ test('settings: a cat that failed to load keeps its bonds; only a cat with no fo
   assert.deepEqual(bondsPrunePatch(s, cats, problems), { bonds: { 'ciggy+molly': 50, 'ciggy+half-saved': 30 } }, 'only the cat with no folder goes');
   assert.equal(bondsPrunePatch(s, cats, undefined), null, 'no record of failed cats: prefer not pruning');
   assert.equal(bondsPrunePatch(s, cats, 'x'), null);
+});
+
+test('fallingSnow: default all, three values, bad values -> all, old files get the default', () => {
+  assert.equal(DEFAULTS.fallingSnow, 'all');
+  for (const v of ['off', 'showers', 'all']) assert.equal(normalizeSettings({ fallingSnow: v }).fallingSnow, v);
+  for (const bad of ['snow', 'ALL', true, 1, null, undefined, {}]) assert.equal(normalizeSettings({ fallingSnow: bad }).fallingSnow, 'all');
+  assert.equal(normalizeSettings({ look: 'photo', snow: 'off' }).fallingSnow, 'all');   // a 1.10.1 file
 });

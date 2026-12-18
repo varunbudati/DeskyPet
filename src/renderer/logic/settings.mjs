@@ -3,7 +3,7 @@
 // default, so a missing, corrupt or old settings.json can never break startup.
 import { slugify, MAX_SHOWN } from './catdef.mjs';
 import { normalizeAccessory } from './accessories.mjs';
-import { SNOW_MODES } from './snow.mjs';
+import { SNOW_MODES, FALL_MODES } from './snow.mjs';
 
 export const LOOKS = ['pixel', 'photo', '3d'];
 export const FPS3D = [12, 20, 30, 60];   // frames a second while a 3D cat moves
@@ -47,6 +47,7 @@ export const DEFAULTS = Object.freeze({
   seasonal: true,            // on matching dates cats wear the season's item unless the owner picked one
   reduceMotion: 'auto',
   snow: 'auto',              // 'auto': snow in winter (Dec 1 to the end of Feb); 'off': never
+  fallingSnow: 'all',        // flakes in snow season: 'off' | 'showers' | 'all'; ignored when snow is 'off'
   hideInPresentations: true,   // step out of the way during a presentation or a full-screen game (Windows)
   // 1.9.0 behaviours (the features read these; see logic/parts/ and app/behaviours.mjs)
   friendship: true,          // cats make friends: bonds grow, they play and nap side by side
@@ -56,6 +57,7 @@ export const DEFAULTS = Object.freeze({
   diary: true,               // counts per cat per day (kept on this PC, deleted when turned off)
   bed: Object.freeze({ on: false, x: null }),   // the cat bed: on/off and the placed x (a window top keeps its place relative to the window)
   birds: true,               // a bird visits now and then
+  bondsAt: 0,                // epoch ms of the last friendship write, so the fade can count the time the app was off; 0 = unknown
   focusMinutes: 40,          // the third "Focus for..." length, 1..180
   cats: Object.freeze({}),   // per cat id: { shown?: bool, collar?: '#rrggbb', accessory?: 'none'|'santa'|..., size?: 0.7..1.3 }; absent means shown, design collar
 });
@@ -170,9 +172,11 @@ export function normalizeSettings(raw) {
     seasonal: bool(r.seasonal, DEFAULTS.seasonal),
     reduceMotion: pick(r.reduceMotion, REDUCE_MOTION, DEFAULTS.reduceMotion),
     snow: pick(r.snow, SNOW_MODES, DEFAULTS.snow),
+    fallingSnow: pick(r.fallingSnow, FALL_MODES, DEFAULTS.fallingSnow),
     hideInPresentations: bool(r.hideInPresentations, DEFAULTS.hideInPresentations),
     friendship: bool(r.friendship, DEFAULTS.friendship),
     bonds: normalizeBondMap(r.bonds),
+    bondsAt: Number.isFinite(r.bondsAt) && r.bondsAt >= 0 && r.bondsAt <= 8.64e15 ? Math.floor(r.bondsAt) : 0,
     dayPresence: bool(r.dayPresence, DEFAULTS.dayPresence),
     lastMorning: validDate(r.lastMorning),
     diary: bool(r.diary, DEFAULTS.diary),

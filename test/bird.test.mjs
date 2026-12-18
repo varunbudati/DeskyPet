@@ -4,9 +4,10 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createBrain } from '../src/renderer/logic/brain.mjs';
 import { loadCats } from '../src/main/catstore.mjs';
-import { visitDelay, visitAllowed, BIRD_DELAY, STAY, FLEE_RANGE, pickPerch, perches, birdPose } from '../src/renderer/logic/bird.mjs';
+import { visitDelay, visitAllowed, BIRD_DELAY, STAY, FLEE_RANGE, CURSOR_RANGE, pickPerch, perches, birdPose } from '../src/renderer/logic/bird.mjs';
 import { create as createBird } from '../src/renderer/logic/parts/bird.mjs';
 import { normalizeSettings, catScale } from '../src/renderer/logic/settings.mjs';
+import { create as createBirdExtra } from '../src/renderer/extras/bird.mjs';
 import { invariants } from '../src/renderer/logic/engage.mjs';
 import { BEHAVIOUR_SWITCHES } from '../src/renderer/app/behaviours.mjs';
 
@@ -117,7 +118,7 @@ test('bird: the frame carries the bird (with its display) only while one is here
   assert.ok(['flapA', 'flapB'].includes(f.bird.pose), f.bird.pose);
   assert.ok([1, 2].includes(f.bird.display), 'the display it is over rides along, for the wiring');
   assert.equal(typeof f.bird.flip, 'boolean');
-  assert.deepEqual(Object.keys(f.bird).sort(), ['display', 'flip', 'gy', 'pose', 'x', 'y']);
+  assert.deepEqual(Object.keys(f.bird).sort(), ['display', 'flip', 'gy', 'owner', 'pose', 'x', 'y']);
   assert.ok(f.rate <= 50);
   assert.equal(r.part().call(), false, 'one bird at a time');
 });
@@ -469,6 +470,87 @@ test('bird: a bird starts only on a display with a cat out, and a laser cat send
   assert.equal(v.bird()?.phase ?? 'out', 'out', 'the laser sends it off');
 });
 
+// The bird's drawing extra (a DOM overlay, one per display) on a stub document: which overlays draw the bird in each frame of a visit.
+function drawnBy(r, displays, seconds) {
+  const keep = { document: globalThis.document, innerWidth: globalThis.innerWidth, innerHeight: globalThis.innerHeight };
+  const noop = new Proxy(function () {}, { get: () => noop, set: () => true, apply: () => noop });
+  globalThis.document = { createElement: () => ({ style: {}, remove() {}, setAttribute() {}, getContext: () => noop, width: 0, height: 0 }) };
+  try {
+    const overlays = displays.map(d => {
+      const nodes = [];
+      const extra = createBirdExtra({ stage: { append: (...n) => nodes.push(...n) }, setStyle: (node, prop, val) => { node.style[prop] = val; } });
+      return { d, extra, canvas: nodes[1] };   // the stage gets the shadow, then the canvas
+    });
+    const frames = [];
+    r.run(seconds, 0.05, f => {
+      if (!f.bird) return;
+      const shown = [];
+      for (const { d, extra, canvas } of overlays) {
+        globalThis.innerWidth = d.bounds.width; globalThis.innerHeight = d.bounds.height;
+        extra.draw(f, { origin: { x: d.bounds.x, y: d.bounds.y }, settings: { look: 'pixel', size: 'M', shadows: true }, dpr: 1 });
+        if (canvas.style.display !== 'none') shown.push(d.id);
+      }
+      frames.push({ bird: f.bird, shown });
+    });
+    return frames;
+  } finally { for (const [k, v] of Object.entries(keep)) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; } }
+}
+const twoDisplayVisits = () => {
+  const frames = [];
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
+    const r = rig({ displays: [A, B], seed });
+    park(r.brain, 'ciggy', 2, 2400); park(r.brain, 'molly', 2, 2700);
+    assert.equal(r.part().call(), true, `seed ${seed}: a bird came`);
+    frames.push(...drawnBy(r, [A, B], 20));
+  }
+  return frames;
+};
+
+test('bird: on two displays the overlay of the bird\'s own display draws it, and the neighbour does not while it is well inside (M6)', () => {
+  const frames = twoDisplayVisits();
+  assert.ok(frames.length > 500, `frames with a bird: ${frames.length}`);
+  const own = frames.filter(f => f.bird.display === 2 && f.bird.x > B.bounds.x + 400 && f.bird.x < B.bounds.x + B.bounds.width - 400);
+  assert.ok(own.length > 300, `frames well inside display 2: ${own.length}`);
+  for (const f of own) assert.deepEqual(f.shown, [2], `bird at ${Math.round(f.bird.x)} on display ${f.bird.display}: drawn by ${f.shown}`);
+  // the stub drawing is real: every frame with a bird is drawn by at least one overlay (so "only display 2" above is not "nobody")
+  assert.ok(frames.every(f => f.shown.length >= 1), 'every frame is drawn by some overlay');
+});
+
+test('bird: near the seam exactly one display\'s overlay draws the bird: the one whose screen it is over (K4 todo)', () => {
+  const frames = twoDisplayVisits();
+  const twice = frames.filter(f => f.shown.length > 1);
+  assert.equal(twice.length, 0, `${twice.length} of ${frames.length} frames drawn by both overlays, e.g. bird x ${Math.round(twice[0]?.bird.x)} on display ${twice[0]?.bird.display}`);
+  assert.ok(frames.every(f => f.shown.length === 1), 'every frame with a bird is drawn by exactly one overlay');
+});
+
+test('bird: frame.bird.owner is the origin of the display the bird is over, else of its own display (C3)', () => {
+  const frames = twoDisplayVisits();
+  const origins = { 1: { x: 0, y: 0 }, 2: { x: 1920, y: 0 } };
+  for (const f of frames) {
+    const over = [A, B].find(d => f.bird.x >= d.bounds.x && f.bird.x < d.bounds.x + d.bounds.width && f.bird.y >= d.bounds.y && f.bird.y < d.bounds.y + d.bounds.height);
+    const want = origins[(over ?? { id: f.bird.display }).id];
+    assert.deepEqual(f.bird.owner, want, `bird at ${Math.round(f.bird.x)},${Math.round(f.bird.y)} on display ${f.bird.display}`);
+  }
+});
+
+test('bird: an overlay with no matching owner origin falls back to the margin rule (owner: null is never lost)', () => {
+  const keep = { document: globalThis.document, innerWidth: globalThis.innerWidth, innerHeight: globalThis.innerHeight };
+  const noop = new Proxy(function () {}, { get: () => noop, set: () => true, apply: () => noop });
+  globalThis.document = { createElement: () => ({ style: {}, remove() {}, setAttribute() {}, getContext: () => noop, width: 0, height: 0 }) };
+  try {
+    const nodes = [];
+    const extra = createBirdExtra({ stage: { append: (...n) => nodes.push(...n) }, setStyle: (node, prop, val) => { node.style[prop] = val; } });
+    globalThis.innerWidth = 1920; globalThis.innerHeight = 1080;
+    const draw = owner => extra.draw({ bird: { x: 960, y: 900, pose: 'stand', flip: false, gy: 900, display: 1, owner } }, { origin: { x: 0, y: 0 }, settings: { look: 'pixel', size: 'M', shadows: true }, dpr: 1 });
+    draw(null);
+    assert.notEqual(nodes[1].style.display, 'none', 'no owner: the old margin rule draws it');
+    draw({ x: 0, y: 0 });
+    assert.notEqual(nodes[1].style.display, 'none', 'its own origin: drawn');
+    draw({ x: 1920, y: 0 });
+    assert.equal(nodes[1].style.display, 'none', 'another display\'s origin: not drawn');
+  } finally { for (const [k, v] of Object.entries(keep)) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; } }
+});
+
 test('bird: the invariants hold through visits (finite states, no Infinity, symmetric partners)', () => {
   const r = visit({ seed: 21 });
   const ctx = {};
@@ -507,6 +589,44 @@ test('bird: pickPerch keeps off the topmost window and out of a cat\'s flee rang
     const p = pickPerch(world, seeded(i), { avoid: [{ surface: { type: 'floor', id: 1 }, x: 900, range: 300 }] });
     assert.ok(!(p.type === 'floor' && Math.abs(p.x - 900) < 300), 'not within range of the cat');
     assert.notEqual(p.id, 21, 'not the topmost window (the one being worked in)');
+  }
+});
+
+test('bird: pickPerch returns null rather than a perch inside a cat\'s flee range (C3)', () => {
+  const r = rig({ displays: [A] });
+  const world = r.brain.world;
+  assert.equal(pickPerch(world, seeded(1), { avoid: [{ surface: { type: 'floor', id: 1 }, x: 960, range: 5000 }] }), null);
+  assert.ok(pickPerch(world, seeded(1)), 'with nobody in the way there is one');
+});
+
+test('bird: pickPerch keeps CURSOR_RANGE (and a margin) from the pointer, on a floor or a ledge (C3)', () => {
+  const r = rig({ displays: [A], windows: [{ id: 21, left: 100, top: 200, right: 700, bottom: 600 }, { ...WIN }] });
+  const world = r.brain.world, floorY = world.floors.find(f => f.id === 1).y;
+  const cursor = { x: 960, y: floorY };
+  const far = p => { const y = p.type === 'floor' ? floorY : world.ledges.find(l => l.id === p.id).y; return Math.hypot(p.x - cursor.x, y - cursor.y); };
+  let near = 0, got = 0;
+  for (let i = 0; i < 200; i++) {
+    const p = pickPerch(world, seeded(i), { cursor });
+    if (p) { got++; assert.ok(far(p) >= CURSOR_RANGE + 30, `seed ${i}: perch ${Math.round(far(p))} px from the pointer`); }
+    const q = pickPerch(world, seeded(i));
+    if (q && far(q) < CURSOR_RANGE + 30) near++;
+  }
+  assert.ok(got > 150, `most draws find a perch: ${got}`);
+  assert.ok(near > 0, 'without the pointer one lands near it (so the test can fail)');
+  const ledgeCursor = { x: 600, y: world.ledges.find(l => l.id === 21).y };
+  for (let i = 0; i < 100; i++) {
+    const p = pickPerch(world, seeded(i), { cursor: ledgeCursor });
+    if (p?.type === 'ledge' && p.id === 21) assert.ok(Math.abs(p.x - 600) >= CURSOR_RANGE + 30, 'a ledge perch is measured on the ledge\'s own y');
+  }
+});
+
+test('bird: with the pointer on the floor the bird is never sent off by it (C3)', () => {
+  for (let seed = 1; seed <= 12; seed++) {
+    const r = rig({ displays: [A], seed });
+    park(r.brain, 'ciggy', 1, 200); park(r.brain, 'molly', 1, 330);
+    r.brain.setCursor(960, 1070);
+    r.part().call();
+    r.run(8, 0.05, () => assert.notEqual(r.bird()?.why, 'cursor', `seed ${seed}`));
   }
 });
 
@@ -569,7 +689,10 @@ test('bird: smooth frames exist for stand, peck, flap A, flap B, nonblank bounds
   assert.notEqual(smoothBird('stand', 3, 1, false, makeCanvas), smoothBird('stand', 4, 1, false, makeCanvas));
   // the four frames differ, flight has no legs and the peck leans
   const strokes = n => smoothBird(n, 3, 1, false, makeCanvas).rec.strokes;
-  assert.ok(strokes('stand') > strokes('flapA') - 3);
+  // legs are two extra strokes: the standing and pecking bird have them, the flying one has none (the old `> strokes('flapA') - 3` held with legs missing)
+  assert.equal(strokes('stand'), strokes('flapA') + 2, 'standing = flying + two legs');
+  assert.equal(strokes('peck'), strokes('stand'), 'a pecking bird still has its legs');
+  assert.equal(strokes('flapA'), strokes('flapB'), 'both wing beats are drawn the same way, only the wings differ');
   const boxOf = n => smoothBird(n, 3, 1, false, makeCanvas).rec.box;
   assert.notDeepEqual(boxOf('flapA'), boxOf('flapB'));
   assert.notDeepEqual(boxOf('stand'), boxOf('peck'));

@@ -215,9 +215,11 @@ const crc32 = (() => {
   return b => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = t[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
 })();
 
+const PNG_DEPTHS = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };   // colour type -> allowed bit depths
+
 // What a PNG says about itself from its first and last bytes: { width, height, alpha },
-// or throws. Only the signature, the IHDR chunk (with its checksum) and the closing
-// IEND chunk are read; nothing is decoded here.
+// or throws. Only the signature, the IHDR chunk (with its checksum), the chunk lengths and the
+// closing IEND chunk are read; nothing is decoded here.
 export function pngInfo(bytes) {
   const b = Buffer.from(bytes.buffer ? bytes.buffer : bytes, bytes.byteOffset || 0, bytes.byteLength);
   const bad = () => new Error('not a PNG picture');
@@ -226,7 +228,19 @@ export function pngInfo(bytes) {
   if (crc32(b.subarray(12, 29)) !== b.readUInt32BE(29)) throw bad();
   if (b.readUInt32BE(b.length - 12) !== 0 || b.toString('latin1', b.length - 8, b.length - 4) !== 'IEND') throw bad();
   const width = b.readUInt32BE(16), height = b.readUInt32BE(20), depth = b[24], colour = b[25];
-  if (![1, 2, 4, 8, 16].includes(depth) || ![0, 2, 3, 4, 6].includes(colour)) throw bad();
+  // The colour type must go with the bit depth (PNG spec table 11.1), and the file needs pixel data: at least one IDAT chunk between
+  // IHDR and the closing IEND (each chunk's length is checked against the file, nothing is decoded).
+  if (!PNG_DEPTHS[colour] || !PNG_DEPTHS[colour].includes(depth)) throw bad();
+  let sawIdat = false;
+  for (let p = 33; ;) {
+    if (p + 12 > b.length) throw bad();
+    const len = b.readUInt32BE(p), type = b.toString('latin1', p + 4, p + 8);
+    if (len > b.length - p - 12) throw bad();
+    if (type === 'IEND') { if (p !== b.length - 12) throw bad(); break; }
+    if (type === 'IDAT') sawIdat = true;
+    p += 12 + len;
+  }
+  if (!sawIdat) throw bad();
   return { width, height, alpha: colour === 4 || colour === 6 };
 }
 

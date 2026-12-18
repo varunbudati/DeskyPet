@@ -1,8 +1,10 @@
-// The winter layer: a drift along the floors, a thin dusting on window tops, and paw prints. All of it lies under the
+// The winter layer: a drift along the floors, a thin dusting on window tops, and paw prints. The drift and the dusting deepen as it snows
+// (frame.pile, in PILE_STEPS steps: the whole ground is redrawn only when a step changes) and a window that shed its snow puffs it away. All of it lies under the
 // cats, on two canvases that never take a click. The drift is drawn once per change of the surfaces (a dragged window
 // redraws only its own strip); the prints are redrawn at most 3 times a second, and only while there are any. The canvases
 // exist only while it is snowing (a full-window canvas is memory out of season).
-import { stepTrack, snowSurfaceY, printAlpha, addPrints, expirePrints, fadeChanged, diffSurfaces, floorSegments, driftHeight, printGap, DUST_HEIGHT } from '../logic/snow.mjs';
+import { stepTrack, snowSurfaceY, printAlpha, addPrints, expirePrints, fadeChanged, diffSurfaces, floorSegments, driftHeight, dustHeight, printGap } from '../logic/snow.mjs';
+import { PILE_STEPS } from '../logic/snowpile.mjs';
 
 const FADE_MS = 330;
 const SNOW = '#f8fbff', BANK_BACK = '#d3e1f2', BANK_MID = '#ecf3fc';
@@ -16,7 +18,7 @@ function layer(stage) {
   return c;
 }
 // The canvas at the window's size in device pixels, drawn in DIPs. Returns its context and whether it was just resized (blank).
-function context(c) {
+export function context(c) {
   const dpr = window.devicePixelRatio || 1, w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
   let resized = false;
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; c.style.width = innerWidth + 'px'; c.style.height = innerHeight + 'px'; resized = true; }
@@ -53,8 +55,8 @@ function bank(g, x0, x1, y, h, fill, phase, crest, shade) {
 }
 
 // The drift on a floor: a bluish back bank, a lighter one in front of it, and the flat front the cats walk on. `scale` is the global size scale.
-function drift(g, x0, x1, y, scale) {
-  const H = driftHeight(scale);
+function drift(g, x0, x1, y, scale, step) {
+  const H = driftHeight(scale, step);
   bank(g, x0, x1, y, H, BANK_BACK, 0.4, EDGE + '0.75)', '0.7');
   bank(g, x0 + 6, x1 - 6, y, H * 0.68, BANK_MID, 2.1, 'rgba(255,255,255,1)', '0.45');
   bank(g, x0 + 10, x1 - 10, y, H * 0.3, SNOW, 4.2, 'rgba(255,255,255,1)', '0.25');
@@ -62,12 +64,17 @@ function drift(g, x0, x1, y, scale) {
 }
 
 // A thin dusting on a window top: it lies just above the window's edge, with a cool line along its crest so it does not vanish against a near-white title bar.
-function dusting(g, x0, x1, y) {
-  bank(g, x0, x1, y + 0.5, DUST_HEIGHT, SNOW, 1.1, EDGE + '0.7)', null);
+function dusting(g, x0, x1, y, step) {
+  bank(g, x0, x1, y + 0.5, dustHeight(step), SNOW, 1.1, EDGE + '0.7)', null);
 }
+
+// A puff of snow knocked off a window: a few specks that rise, drift sideways and fade once (the CSS animation costs nothing between puffs).
+const PUFF_MAX = 24, PUFF_MS = 600;
+const NO_PILE = Object.freeze({ f: 0, w: Object.freeze({}) });   // shared, so a frame with no snow allocates nothing
 
 export function createSnow(stage) {
   let paws = null, ground = null;
+  let pile = NO_PILE, pileSeen = -1, lastPuff = 0, puffsAlive = 0;   // pile: the depth steps of the floor and of each window
   // The drift canvas exists while there is snow here. The print canvas (a second full-window canvas the compositor has to
   // blend) exists only while there are prints: it is made on the first stamp and let go when the last one fades.
   const ensure = () => { if (!ground) ground = layer(stage); };
@@ -96,14 +103,36 @@ export function createSnow(stage) {
       g.clip();
     }
     const hit = (x0, x1, y0, y1) => onScreen(x0, x1) && (all || rects.some(r => x1 >= r.x0 && x0 <= r.x1 && y1 >= r.y0 && y0 <= r.y1));
-    const reach = driftHeight(scale);
+    const reach = driftHeight(scale, PILE_STEPS), dreach = dustHeight(PILE_STEPS);
     for (const f of snow.floors) {
       if (!hit(f.x0, f.x1, f.y - reach - 2, f.y + 2)) continue;
       // Open floor gets the whole drift; where a window reaches down to the floor (a maximized one) only a dusting, so status bars and input rows stay readable.
-      for (const s of floorSegments(f, snow.covers)) { if (s.full) drift(g, s.x0 - ox, s.x1 - ox, f.y - oy, scale); else dusting(g, s.x0 - ox, s.x1 - ox, f.y - oy); }
+      for (const s of floorSegments(f, snow.covers)) { if (s.full) drift(g, s.x0 - ox, s.x1 - ox, f.y - oy, scale, pile.f); else dusting(g, s.x0 - ox, s.x1 - ox, f.y - oy, pile.f); }
     }
-    for (const l of snow.ledges) if (hit(l.x0, l.x1, l.y - DUST_HEIGHT - 2, l.y + 2)) dusting(g, l.x0 - ox, l.x1 - ox, l.y - oy);
+    for (const l of snow.ledges) if (hit(l.x0, l.x1, l.y - dreach - 2, l.y + 2)) dusting(g, l.x0 - ox, l.x1 - ox, l.y - oy, pile.w[l.id] || 0);
     g.restore();
+  }
+
+  // The puff of a window that shed its snow: specks at random places along its old top, at most PUFF_MAX alive. Round for the photo and 3D looks, 3 DIP squares for the pixel look.
+  function puff(p, size) {
+    const ox = origin.x, oy = origin.y;
+    if (p.x1 < ox || p.x0 > ox + innerWidth || p.y < oy || p.y > oy + innerHeight) return;   // this display's own windows only
+    const n = Math.min(Math.round(3 + p.step / 2), PUFF_MAX - puffsAlive);
+    for (let i = 0; i < n; i++) {
+      const el = document.createElement('div');
+      el.className = 'snow-puff';
+      el.setAttribute('aria-hidden', 'true');
+      const d = size.round ? 4 + Math.random() * 3 : 3;
+      el.style.cssText = `position:absolute;left:${(p.x0 + Math.random() * (p.x1 - p.x0) - ox).toFixed(1)}px;top:${(p.y - oy - 2).toFixed(1)}px;width:${d}px;height:${d}px;background:#f8fbff;pointer-events:none;z-index:0;${size.round ? 'border-radius:50%;' : ''}`;
+      stage.appendChild(el);
+      puffsAlive++;
+      const rise = 14 + Math.random() * 12, side = (Math.random() * 2 - 1) * 12;
+      let gone = false;
+      const done = () => { if (gone) return; gone = true; el.remove(); puffsAlive--; };
+      setTimeout(done, PUFF_MS + 150);   // never rely on the animation's own end (a window that is not painting does not finish it)
+      if (typeof el.animate !== 'function') { done(); continue; }
+      el.animate([{ transform: 'translate(0,0)', opacity: 0.9 }, { transform: `translate(${side.toFixed(1)}px,${(-rise).toFixed(1)}px)`, opacity: 0 }], { duration: PUFF_MS, easing: 'ease-out' }).onfinish = done;
+    }
   }
 
   // One print, at its own opacity (remembered in p.a so the fade timer can tell when it changes).
@@ -137,6 +166,7 @@ export function createSnow(stage) {
     prints, tracks,
     get layers() { return ground ? (paws ? [ground, paws] : [ground]) : []; },
     get surfaces() { return held; },
+    get pile() { return pile; },
     // Called with every frame. The brain sends the surfaces (frame.snow: an object, or null for no snow) only when they change,
     // with a revision (frame.snowRev); undefined means "the same as before", and the last one is kept here.
     // `size` is { scale: the global pixel scale, scaleOf(id): that cat's own scale }.
@@ -147,18 +177,23 @@ export function createSnow(stage) {
       origin = o;
       if (!held) {
         if (snow) { snow = null; prints.length = 0; tracks.clear(); stopFade(); release(); }
+        if (pileSeen !== -1) { pile = NO_PILE; pileSeen = -1; }   // the next pile frame (resent every few seconds) is applied afresh
         return;
       }
+      // The depth of the drift: sent on each change and every few seconds with a revision; a new revision redraws the whole ground once.
+      let deeper = false;
+      if (frame.pile !== undefined && frame.pileRev !== pileSeen) { pileSeen = frame.pileRev; pile = frame.pile; deeper = true; }
+      if (frame.puffs !== undefined) for (const p of frame.puffs) if (p.n > lastPuff) { lastPuff = p.n; puff(p, size); }
       if (changed || originChanged || scale !== size.scale || !snow) {
         const wasScale = scale;
         scale = size.scale;
-        const diff = !snow || originChanged || wasScale !== scale ? { full: true } : diffSurfaces(snow, held, driftHeight(scale));
+        const diff = !snow || originChanged || wasScale !== scale || deeper ? { full: true } : diffSurfaces(snow, held, driftHeight(scale, PILE_STEPS));
         snow = held;
         // An overlay whose display has no snow surfaces (another screen's floor, say) keeps no canvases at all.
         const here = onDisplay(snow);
         if (!here) { if (ground) { prints.length = 0; stopFade(); release(); } }
         else { const fresh = !ground; ensure(); if (fresh || diff.full) drawGround(null); else if (diff.rects.length) drawGround(diff.rects); }
-      }
+      } else if (deeper && ground) drawGround(null);
       if (!ground) return;
       let added = 0;
       for (const c of frame.cats) {
@@ -169,7 +204,7 @@ export function createSnow(stage) {
         if (tr.x != null && Math.abs(c.x - tr.x) < gap) continue;           // has not walked a print gap yet: nothing to do
         const y = snowSurfaceY(snow, c.x, c.y);
         if (y == null) { tr.x = null; continue; }
-        for (const p of stepTrack(tr, c.x, gap, steps)) { fresh.push({ id: c.id, x: p.x, y, side: p.side, u: Math.max(1, sc / 2) }); added++; }
+        for (const p of stepTrack(tr, c.x, gap, steps)) { fresh.push({ id: c.id, x: p.x, y: y - (c.snowLift || 0), side: p.side, u: Math.max(1, sc / 2) }); added++; }
       }
       if (added) {
         addPrints(prints, fresh, now());

@@ -75,7 +75,7 @@ async function once(n) {
 
 let server = null;
 if (!(await up())) {
-  server = spawn('python', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1'], { cwd: root, stdio: 'ignore' });
+  server = spawn('python', ['tools/serve.py', String(PORT)], { cwd: root, stdio: 'ignore' });
   for (let i = 0; i < 20 && !(await up()); i++) await sleep(500);
 }
 try {
@@ -84,7 +84,7 @@ try {
     const r = await once(i); res.push(r);
     console.log(`run ${i + 1}: renderer=${r.renderer} taskMs=${r.taskMs.toFixed(0)} scriptMs=${r.scriptMs.toFixed(0)} totalCpuS=${r.totalCpuS.toFixed(2)} ${JSON.stringify(r.byType)}`);
   }
-  console.log(JSON.stringify({ extra, look, size, cats: +cats, fps3d: +fps3d, gpu, seconds, renderer: res[0].renderer, taskMs: median(res.map(r => r.taskMs)), scriptMs: median(res.map(r => r.scriptMs)), totalCpuS: median(res.map(r => r.totalCpuS)) }));
+  console.log(JSON.stringify({ extra, look, size, cats: +cats, fps3d: +fps3d, gpu, seconds, renderer: res[0].renderer, taskMs: median(res.map(r => r.taskMs)), scriptMs: median(res.map(r => r.scriptMs)), totalCpuS: median(res.map(r => r.totalCpuS)), rendererCpuS: median(res.map(r => r.byType.renderer || 0)) }));
 } finally {
   if (server) server.kill();
 }

@@ -131,7 +131,7 @@ const withMood = (def, id, personality) => ({ ...def, id, name: id, traits: { ..
 function rig({ moods, displays = [A], windows = [], seed = 5, settings = {}, partFactories } = {}) {
   let clock = 100;
   const defs = Object.entries(moods).map(([id, p], i) => withMood(starters[i % 2], id, p));
-  const opts = { now: () => clock, random: seeded(seed), partRandom: seeded(seed + 77), pickRandom: seeded(seed + 1000), cats: defs };
+  const opts = { now: () => clock, random: seeded(seed), partRandom: seeded(seed + 77), pickRandom: seeded(seed + 1000), cats: defs, snowing: () => 0 };   // no snow: the whole registry would otherwise watch flakes whenever the real date is in winter
   if (partFactories) opts.partFactories = partFactories;
   const brain = createBrain(opts);
   brain.setSettings({ activity: 'normal', ...settings });
@@ -260,9 +260,13 @@ test('personality: zoomies never speeds up an engaged cat', () => {
     const { run, cat } = rig({ moods: { z: 'zoomies' }, settings: { activity: 'playful' }, seed: 9,
       partFactories: [create, () => ({ kind: 'birdwatch', valid: () => true })] });
     const seen = new Set();
+    // engaged from the very first frame (set before any tick): a walk's burst is rolled when the walk is chosen, so an engagement
+    // set from the frame callback would come after the first roll and the test would depend on that order
+    if (engaged) cat('z').eng = { kind: 'birdwatch', t0: 0, partner: null, max: 1e9 };
     run(240, () => {
       const c = cat('z');
-      if (c.state === 'walk') { if (engaged && !c.eng) c.eng = { kind: 'birdwatch', t0: 0, partner: null, max: 1e9 }; seen.add(c.data); }
+      if (engaged) assert.equal(c.eng?.kind, 'birdwatch', 'she stays engaged for the whole run');
+      if (c.state === 'walk') seen.add(c.data);
     });
     return { walks: seen.size, runs: [...seen].filter(d => d.run || d.burst).length };
   };
@@ -282,4 +286,20 @@ test('personality: reduce motion stops the zoomies bursts', () => {
   assert.ok(runs(false).runs > 0, 'a free zoomies cat does run');
   const calm = runs(true);
   assert.ok(calm.walks > 3 && calm.runs === 0, `reduced: ${JSON.stringify(calm)}`);
+});
+
+test('personality: the cuddle multiplier reaches the brain\'s own cuddle roll (L65: the path the brain really uses)', () => {
+  const starts = mult => {
+    let n = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      let clock = 100;
+      const brain = createBrain({ now: () => clock, random: seeded(seed), cats: starters, partFactories: [], modSources: [() => ({ cuddle: mult })] });
+      brain.setSettings({ activity: 'playful' }); brain.setWorld({ windows: [], displays: [A] });
+      let was = false;
+      for (let s = 0; s < 120; s += 0.05) { clock += 0.05; brain.tick(); const on = [...brain.cats.values()].some(c => c.state === 'cuddle'); if (on && !was) n++; was = on; }
+    }
+    return n;
+  };
+  assert.equal(starts(0), 0, 'a multiplier of 0 never cuddles');
+  assert.ok(starts(3) > starts(1), 'a higher multiplier cuddles more');
 });

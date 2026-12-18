@@ -6,12 +6,13 @@
 // The AI route (docs/ADD_A_CAT.md) cuts out better; this one needs no assistant.
 import { POSE_HEIGHT } from '../../logic/catdef.mjs';
 import { POSE_STATES, SUGGESTED_HEIGHT, freePoseName, poseFile } from '../../logic/addpose.mjs';
-import { newMask, stampLine, refineMask, trimMask, cutOut } from '../../logic/cutout.mjs';
+import { newMask, stampLine, refineMask, trimMask, cutOut, imageSize, workPlan } from '../../logic/cutout.mjs';
 import { photoUrl } from '../../logic/metrics.mjs';
 import { errorText, poseTiles } from '../catinfo.mjs';
 import { h, segmented, gonePanel } from '../ui.mjs';
 import { isPackFile } from '../importpack.mjs';
 
+const TOO_MANY = 'That picture has too many pixels (400 million at most). Shrink it first.';
 const CANT_OPEN = "This picture can't be opened here. Save it as a JPG or PNG first.";
 const WORK = 900;          // longest side of the picture the editor works on, in pixels
 const STAGE = { w: 520, h: 360 };
@@ -131,8 +132,22 @@ export function mount(root, app, route) {
     const mine = ++loadSeq;
     if (file.size > 60 * 1024 * 1024) { loadMsg.textContent = 'That file is too big (60 MB at most).'; return; }
     let bmp;
+    // The size comes from the first megabyte of the file, before anything is decoded: a picture past the limit is refused, and a big
+    // one is asked for at the working size (resizeWidth/resizeHeight). Chromium may still decode the whole picture first and scale it
+    // afterwards (not measured), so a 200 MP photo can briefly cost its full RGBA size (about 800 MB); the 400 MP refusal is what bounds
+    // it. A header this cannot read (another format, the size marker further in) keeps the plain decode below.
+    let plan = null;
+    try { const head = new Uint8Array(await file.slice(0, 1 << 20).arrayBuffer()); const size = imageSize(head); plan = size && workPlan(size.width, size.height, { work: WORK }); } catch { plan = null; }
+    if (destroyed || mine !== loadSeq) return;
+    if (plan && !plan.ok) { loadMsg.textContent = plan.why === 'size' ? CANT_OPEN : TOO_MANY; return; }
     // A picture this window cannot decode (a HEIC phone photo renamed .jpg, a broken file) is told so, and the page stays as it was.
-    try { bmp = await createImageBitmap(file); } catch { bmp = null; }
+    try { bmp = await createImageBitmap(file, plan?.resize ? { resizeWidth: plan.w, resizeHeight: plan.h, resizeQuality: 'medium' } : undefined); } catch { bmp = null; }
+    // The size asked for is the size that came back, or the picture is decoded again whole: a browser that resizes before it turns
+    // the picture (EXIF orientation), or a header that lied, would otherwise give a squeezed picture.
+    if (bmp && plan?.resize && (bmp.width !== plan.w || bmp.height !== plan.h) && !(destroyed || mine !== loadSeq)) {
+      bmp.close?.();
+      try { bmp = await createImageBitmap(file); } catch { bmp = null; }
+    }
     if (destroyed || mine !== loadSeq) { bmp?.close?.(); return; }
     if (!bmp || !(bmp.width > 0 && bmp.height > 0)) { bmp?.close?.(); loadMsg.textContent = CANT_OPEN; return; }
     const k = Math.min(1, WORK / Math.max(bmp.width, bmp.height));

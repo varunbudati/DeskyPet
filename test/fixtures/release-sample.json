@@ -1,0 +1,41 @@
+{
+  "tag_name": "v1.10.1",
+  "assets": [
+    {
+      "name": "DesktopPet-Setup-1.10.1.exe",
+      "size": 1000,
+      "digest": "sha256:8bb0e1057e654806dc9311bd40c50fa7051efbd411bf0e77c8a7635cf1c55583",
+      "browser_download_url": "https://github.com/varunbudati/DeskyPet/releases/download/v1.10.1/DesktopPet-Setup-1.10.1.exe"
+    },
+    {
+      "name": "desktoppet_1.10.1_amd64.deb",
+      "size": 1000,
+      "digest": "sha256:47df803124f7d2ff7e98a511d96861c7008787dee79583d1cda6336a563cf6be",
+      "browser_download_url": "https://github.com/varunbudati/DeskyPet/releases/download/v1.10.1/desktoppet_1.10.1_amd64.deb"
+    },
+    {
+      "name": "DesktopPet-1.10.1-arm64.dmg",
+      "size": 1000,
+      "digest": "sha256:011a100d9186f1e219cbab9b6ce35e91f095008454830a865525cab9675f8d3c",
+      "browser_download_url": "https://github.com/varunbudati/DeskyPet/releases/download/v1.10.1/DesktopPet-1.10.1-arm64.dmg"
+    },
+    {
+      "name": "DesktopPet-1.10.1-x86_64.AppImage",
+      "size": 1000,
+      "digest": "sha256:c4418a424902e0343f1604ca9d90c7e36c4f39288f1b85f6e8b085c0659654a7",
+      "browser_download_url": "https://github.com/varunbudati/DeskyPet/releases/download/v1.10.1/DesktopPet-1.10.1-x86_64.AppImage"
+    },
+    {
+      "name": "DesktopPet-1.10.1-x64.dmg",
+      "size": 1000,
+      "digest": "sha256:7496a8228d3d74c4c6705159edaaa77d2efd3ac86ecbfd9409eddfe193a57327",
+      "browser_download_url": "https://github.com/varunbudati/DeskyPet/releases/download/v1.10.1/DesktopPet-1.10.1-x64.dmg"
+    },
+    {
+      "name": "SHA256SUMS.txt",
+      "size": 1000,
+      "digest": "sha256:34585e91592e63efe358bf81a5f83e894bf9424e7a6976d25c67755dffb7cea1",
+      "browser_download_url": "https://github.com/varunbudati/DeskyPet/releases/download/v1.10.1/SHA256SUMS.txt"
+    }
+  ]
+}

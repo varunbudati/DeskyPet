@@ -24,7 +24,7 @@ const PENDING_FOR = 45;   // s a walk to a hiding place may take before it is fo
 export const create = api => {
   const rng = api.random('windowplay');
   const between = (a, b) => a + rng() * (b - a);
-  const lie = new Map();        // cat id -> { spot, pounce, lastEdge } while she lies in wait
+  const lie = new Map();        // cat id -> { spot, pounce, lastEdge, movedAt, alertAt } while she lies in wait (the last two: when the edge moved, when the pointer was near)
   const pending = new Map();    // cat id -> { spot, until } while she walks to her hiding place
   const cool = new Map();       // cat id -> not before (the same cat does not lie in wait again at once)
   const ride = W.createRideTracker();
@@ -62,7 +62,7 @@ export const create = api => {
     c.facing = spot.facing;
     api.set(c, 'loaf', between(...W.LIE));
     const w = world.wins.get(spot.id);
-    lie.set(c.id, { spot, pounce: null, lastEdge: spot.side === 'left' ? w.left : w.right });
+    lie.set(c.id, { spot, pounce: null, lastEdge: spot.side === 'left' ? w.left : w.right, movedAt: -1e9, alertAt: -1e9 });
     return true;
   }
 
@@ -101,8 +101,14 @@ export const create = api => {
   }
 
   function cursor(x, y, moved) {
-    if (!moved || !lie.size) return false;
+    if (!lie.size) return false;
     const s = api.settings(), t = api.now();
+    const near = cursorDisplay(x, y);
+    if (near) for (const [id, l] of lie) {   // a pointer close to a lying cat keeps the brain tick awake (it draws the leap), moved or not
+      const c = api.cats.get(id);
+      if (c && api.displayOf(c) === near.id && W.cursorNear({ x, y }, c, heightOf(c))) l.alertAt = t;
+    }
+    if (!moved) return false;
     if (s.cursorPlay === false || s.paused || api.calm() || api.reduced() || t - pounceAt < W.POUNCE_GAP) return false;
     const d = cursorDisplay(x, y);
     if (!d || d.covered) return false;   // the cursor is on her screen (and the screen is not given over to a full-screen app)
@@ -238,6 +244,10 @@ export const create = api => {
       const world = api.world(), t = api.now();
       const ids = ride.sample(next.windows || [], t);
       if (!world) return;
+      for (const l of lie.values()) {   // the window under a lying cat moved (any amount): the clip follows its edge at the moving rate for a while
+        const w = world.wins.get(l.spot.id), edge = w && (l.spot.side === 'left' ? w.left : w.right);
+        if (edge != null && edge !== l.lastEdge) { l.lastEdge = edge; l.movedAt = t; }
+      }
       for (const id of ids) startleOn(id);
     },
 
@@ -270,10 +280,13 @@ export const create = api => {
       }
     },
 
+    frameOverrides: ['toy'],   // the one core frame key a part may replace: a toy lying on a window top is drawn from here (L25)
     frame() { return winToy ? { toy: { x: winToy.x, y: winToy.y } } : null; },
 
-    moving() {
-      if (lie.size) return true;   // while a cat lies in wait the redraw stays at the moving rate (a dragged window must not leave her cut at the old edge for a resting tick); capped by the 40 s ambush
+    moving(t) {
+      // A cat lying in wait needs the moving rate only while the window under her moves (the clip follows its edge; for 1.5 s after), while
+      // the pointer is near enough to start a pounce (the brain tick draws the leap; 1.5 s after) and during the pounce. Otherwise it rests.
+      for (const l of lie.values()) if (l.pounce || t - l.movedAt < 1.5 || t - l.alertAt < 1.5) return true;
       for (const c of api.cats.values()) if (c.eng && (c.eng.kind === 'startle' || lie.get(c.id)?.pounce)) return true;
       return false;
     },

@@ -85,6 +85,7 @@ test('governor: battery -> SAVER limits, plug in -> NORMAL; limits changed while
   pm.fire('on-battery');
   assert.deepEqual(calls.pop(), ['limits', SAVER]);
   assert.equal(g.saver, true);
+  assert.equal(NORMAL.saver, false); assert.equal(SAVER.saver, true); assert.equal(g.limits().saver, true);
   assert.equal(SAVER.cap3d, 12); assert.equal(SAVER.movingMs, 100); assert.equal(SAVER.restMs, 250);
   pm.fire('on-ac');
   assert.deepEqual(calls.pop(), ['limits', NORMAL]);

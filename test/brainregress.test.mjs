@@ -56,7 +56,7 @@ function scenario(seed) {
     schedule.get(i)?.();
     if (i % 400 === 0) brain.setWorld({ windows: wins.map(w => ({ ...w, left: w.left + (i % 800 ? 12 : 0), right: w.right + (i % 800 ? 12 : 0) })), displays: [A, B] });
     const f = brain.tick();
-    h.update(JSON.stringify(f));
+    h.update(JSON.stringify(f, (k, v) => (k === 'snow' && v ? { floors: v.floors, ledges: v.ledges, covers: v.covers } : v)));   // 1.11.0: frame.snow also carries `fall`, which 1.8.0 had no notion of
     if (f.steered) seen.steered++;
     if (f.held) seen.held++;
     for (const c of f.cats) {

@@ -1,6 +1,6 @@
 // Day and presence (1.9.0): the cats notice the time and notice you. One setting, `dayPresence`.
 //   night (23-06)   weights and rests through `mods(c)`: sleepier, strongest in Calm, all multipliers positive (logic/presence.mjs)
-//   morning         one stretch when night turns into day (or the first reading of a morning), once per DATE: the date is
+//   morning         one stretch a day, 06:00 to 11:00 only, once per DATE and never for an older date: the date is
 //                   handed to the saveMorning callback of the presence event, so a restart or a clock change does not repeat it
 //   you left        after 6/10/15 min (Calm/Normal/Playful) without input the cats curl up (engagement `idlesleep`, durable:
 //                   weights only + the curl-up; anything higher wakes her). With two cats on one surface one sleeps and the other
@@ -20,7 +20,7 @@ const TAKEN_OVER = new Set(['sit', 'loaf', 'stretch', 'pet', 'bat', 'bellyroll',
 
 export const create = api => {
   const S = {
-    hour: null, prevHour: null, date: '', night: false, away: false, awayStarted: false, idle: 0,
+    hour: null, date: '', night: false, away: false, awayStarted: false, idle: 0,
     doneDate: '', save: null, morningDue: false, greetUntil: 0, lastMoveT: -1e9, displays: [],
   };
   const snug = new Map();       // idlesleep cat id -> the sleeper she is walking over to
@@ -67,12 +67,14 @@ export const create = api => {
 
   function reset() { S.idle = 0; S.away = false; S.awayStarted = false; S.greetUntil = 0; }
 
+  // The latest date a stretch was done for (this run, or a saved one): a stretch is for a later date only.
+  const doneDate = () => { const l = api.settings().lastMorning || ''; return S.doneDate > l ? S.doneDate : l; };
+
   function hourIn(hour, date) {
     S.hour = hour; S.date = date;
     S.night = P.isNight(hour);
     if (S.night) S.morningDue = false;
-    else if (P.morningDue({ prevHour: S.prevHour, hour, date, doneDate: S.doneDate || api.settings().lastMorning })) S.morningDue = true;
-    S.prevHour = hour;
+    else S.morningDue = P.morningDue({ hour, date, doneDate: doneDate() }) || (S.morningDue && P.inMorning(hour));   // a deferred stretch is dropped when the morning is over
   }
 
   function idleIn(idle) {
@@ -108,7 +110,7 @@ export const create = api => {
   /* ---------- the morning ---------- */
 
   function fireMorning() {
-    if (!S.date || S.date === (S.doneDate || api.settings().lastMorning)) { S.morningDue = false; return; }
+    if (!P.inMorning(S.hour) || !S.date || S.date <= doneDate()) { S.morningDue = false; return; }
     if (api.calm()) return;   // quiet or focus: she keeps sleeping, the stretch waits (it is dropped if the day turns to night)
     S.morningDue = false;
     S.doneDate = S.date;
@@ -231,8 +233,8 @@ export const create = api => {
     // Pause and the setting toggle start from a clean slate: no stale idle time, no "back" and no greeting after them (I3).
     settings(s, prev) {
       const was = prev.dayPresence !== false, is = s.dayPresence !== false;
-      if (was && !is) { wakeAll(true); reset(); S.night = false; S.morningDue = false; S.prevHour = null; return; }
-      if (!was && is) { reset(); S.prevHour = null; return; }
+      if (was && !is) { wakeAll(true); reset(); S.night = false; S.morningDue = false; return; }
+      if (!was && is) { reset(); return; }
       if (!!s.paused !== !!prev.paused) { reset(); if (s.paused) wakeAll(false); }
     },
   };

@@ -12,9 +12,10 @@ import * as laser from './laser.mjs';
 import * as focus from './focus.mjs';
 import * as bird from './bird.mjs';
 import * as treat from './treat.mjs';
+import * as snowpile from './snowpile.mjs';
 
-export const PART_NAMES = Object.freeze(['friends', 'personality', 'presence', 'windowplay', 'bed', 'diary', 'laser', 'focus', 'bird', 'treat']);
-export const PART_FACTORIES = Object.freeze([friends, personality, presence, windowplay, bed, diary, laser, focus, bird, treat].map(m => m.create));
+export const PART_NAMES = Object.freeze(['friends', 'personality', 'presence', 'windowplay', 'bed', 'diary', 'laser', 'focus', 'bird', 'treat', 'snowpile']);
+export const PART_FACTORIES = Object.freeze([friends, personality, presence, windowplay, bed, diary, laser, focus, bird, treat, snowpile].map(m => m.create));
 
 // Tendencies that come from data, not a part: functions (cat, api) -> partial mods | null (see combineMods in behavior.mjs).
 // Personalities do not need it (their part gives a `mods(cat)` hook); it stays for a source that is not a part.
@@ -31,7 +32,7 @@ export const MOD_SOURCES = [];
 //   cursor(x, y, moved) -> bool   a pointer sample (true = handled, core cursor play skipped)
 //   input(ev) -> bool      before the core input handling (bed placing)
 //   world(next)            the world input changed;  settings(s, prev)  settings changed
-//   frame(t, frameCats) -> fields   merged into the frame (part-owned keys: bird, laser, bed, focus)
+//   frame(t, frameCats) -> fields   merged into the frame (part-owned keys only: bird, laser, bed, focus; a key the core frame already has is ignored unless the part lists it in `frameOverrides`: windowplay's `toy`, bed's `placing`)
 //   decorate(c, out)       adds clip / tilt / lift to a cat's frame entry (only while engaged)
 //   moving(t) -> bool      keeps the 50 ms rate; activities() -> object (tray keys laser, focus, bed, bird, treat)
 //   mods(c) -> partial mods   tendencies (see behavior.mjs combineMods);  finish()  before quit

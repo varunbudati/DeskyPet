@@ -3,6 +3,7 @@
 #   baseline  render every cat/pose/face/t and write test/fixtures/pixel-baseline.json
 #   compare   render again and diff against the baseline (non-zero exit if any differ)
 # PIXEL_API picks the renderer API under test: design (default; kind was removed with the design refactor). Needs headless Chrome and node.
+# PIXEL_BUDGET=<ms> is the page's virtual-time budget (default 20000; the page waits on real fetches, so a slow runner needs more; it costs nothing when the page finishes early).
 # The page says how many renders to expect (<pre id="expected">); the script checks the count it got against that.
 cd "$(dirname "$0")/.." || exit 2
 MODE="$1"
@@ -15,7 +16,7 @@ BASE=test/fixtures/pixel-baseline.json
 # Serve the repo over http unless something already answers; stop only a server this script started.
 SERVER_PID=""
 if ! curl -s -o /dev/null http://127.0.0.1:$PORT/; then
-  python -m http.server $PORT --bind 127.0.0.1 >/dev/null 2>&1 &
+  python tools/serve.py $PORT >/dev/null 2>&1 &
   SERVER_PID=$!
   for _ in 1 2 3 4 5 6 7 8 9 10; do curl -s -o /dev/null http://127.0.0.1:$PORT/ && break; sleep 0.5; done
 fi
@@ -31,11 +32,16 @@ trap cleanup EXIT
 
 # Chrome's stderr goes to a log that is shown only when the run fails.
 # (Never name a temp variable TMP in a script that starts Chrome: it reads it.)
-"$CHROME" --headless=new --disable-gpu --window-size=800,600 --virtual-time-budget=20000 --dump-dom \
+# With CHECK_OUT set (CI) Chrome also logs the page's console, so a failed run shows why the page did not finish.
+LOGFLAGS=(); [[ -n "${CHECK_OUT:-}" ]] && LOGFLAGS=(--enable-logging=stderr --v=0)
+"$CHROME" --headless=new --disable-gpu --window-size=800,600 --virtual-time-budget=${PIXEL_BUDGET:-20000} "${LOGFLAGS[@]}" --dump-dom \
   "http://127.0.0.1:$PORT/tools/pixel-snapshots.html?api=$API" 2>"$CHROME_LOG" | cat > "$OUT_HTML"
 
 fail() {
   echo "$1" >&2
+  if [[ -n "${CHECK_OUT:-}" ]]; then   # CI keeps these when the run fails
+    mkdir -p "$CHECK_OUT"; cp "$OUT_HTML" "$CHECK_OUT/pixels.page.html"; tail -n 40 "$CHROME_LOG" > "$CHECK_OUT/pixels.chrome.log"
+  fi
   echo "--- chrome stderr ---" >&2
   cat "$CHROME_LOG" >&2
   exit 1

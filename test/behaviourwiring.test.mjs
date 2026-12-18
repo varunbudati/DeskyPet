@@ -39,7 +39,7 @@ function fakeBrain() {
     beginPin() { this.calls.push('pin'); },
     finish() { this.calls.push('finish'); if (this.parts.play) this.parts.play.emit({ 'a+b': 70 }); },
   };
-  b.parts.play = { onBonds(fn) { b.bondListener = fn; }, emit(x) { b.bondListener?.(x); } };
+  b.parts.play = { onBonds(fn) { b.bondListener = fn; }, emit(x) { b.bondListener?.(x); }, forgetPending() { b.calls.push('forgetBonds'); } };
   b.parts.laser = { toggle() { b.calls.push('laser'); } };
   b.parts.bed = { beginPlace() { b.calls.push('beginPlace'); return true; }, cancelPlace() { b.calls.push('cancelPlace'); }, takeSave: force => (force ? { on: true, x: 300 } : null) };
   b.parts.diary = { enabled: true, dirty: false, today: () => '2026-12-15', snapshot: () => ({ '2026-12-15': { molly: { sleep: 60 } } }), markSaved() {}, load() {} };
@@ -55,6 +55,8 @@ function rig(over = {}) {
   const state = { idle: false, presenting: false };
   const ipcMain = { handle: (ch, fn) => { (handlers[ch] ||= []).push(fn); } };
   const changes = [];
+  const pmHandlers = {};
+  const powerMonitor = { on: (ev, fn) => { (pmHandlers[ev] ||= []).push(fn); }, fire: ev => { for (const fn of pmHandlers[ev] || []) fn(); } };
   const change = over.change || (async patch => { changes.push(patch); settings = { ...settings, ...patch }; });
   class FakeNotification {
     static isSupported() { return true; }
@@ -62,14 +64,14 @@ function rig(over = {}) {
     show() { shown.push(this.o); }
   }
   const d = {
-    brain, loops, getSettings: () => settings, change, userData: over.userData || 'C:/nowhere-diary-test',
+    brain, loops, getSettings: () => settings, change, nowMs: over.nowMs || (() => 1800000000000), userData: over.userData || 'C:/nowhere-diary-test',
     ipcMain, fromApp: e => e.app === true,
     globalShortcut: { register: (k, fn) => { shortcuts.set(k, fn); return true; }, unregister: k => shortcuts.delete(k) },
-    Notification: FakeNotification, systemIdle: () => 5, pointer: () => ({ x: 1, y: 1 }),
+    powerMonitor, Notification: FakeNotification, systemIdle: () => 5, pointer: () => ({ x: 1, y: 1 }),
     idle: () => state.idle, presenting: () => state.presenting, rebuildTray: () => { tray.n++; }, log: () => {},
   };
   const b = attachBehaviours(d);
-  return { T, loops, brain, b, handlers, shown, shortcuts, tray, state, changes, setSettings: s => { settings = { ...settings, ...s }; }, settings: () => settings };
+  return { T, loops, brain, b, powerMonitor, handlers, shown, shortcuts, tray, state, changes, setSettings: s => { settings = { ...settings, ...s }; }, settings: () => settings };
 }
 
 test('wiring: diary handler registered once and refuses a non-app sender', async () => {
@@ -145,9 +147,18 @@ test('mainwiring: a restore drops friendships still waiting, so they cannot over
   r.brain.bondListener({ 'a+b': 40 });
   assert.equal(r.b.bondSaver.pending, true);
   r.b.resetBonds();
+  assert.ok(r.brain.calls.includes('forgetBonds'), 'the part forgets its own unsaved values too');
   assert.equal(r.b.bondSaver.pending, false);
   await r.b.bondSaver.flush();
   assert.equal(r.changes.filter(c => c.bonds).length, 0);
+});
+
+test('mainwiring: every bond write carries bondsAt, the moment it was written (L45)', async () => {
+  const r = rig({ nowMs: () => 1800000123456 });
+  r.b.start();
+  r.brain.bondListener({ 'a+b': 40 });
+  await r.b.bondSaver.flush();
+  assert.deepEqual(r.changes.find(c => c.bonds), { bonds: { 'a+b': 40 }, bondsAt: 1800000123456 });
 });
 
 test('mainwiring: quit never throws or hangs when a part fails', async () => {
@@ -178,8 +189,11 @@ test('mainwiring: focus clicks reach brain.startFocus and endFocus; the tooltip 
   assert.deepEqual(r.brain.calls, [['start', 25], 'end']);
   assert.equal(r.tray.n, 2, 'the tray is rebuilt after each');
   assert.equal(r.b.tooltip(), 'DesktopPet');
+  assert.equal(r.b.tooltip([{ name: 'Molly', state: 'sleep' }]), 'DesktopPet: Molly napping', 'the cats are named');
+  assert.equal(r.b.tooltip([]), 'DesktopPet');
   r.brain.activities.focus = { state: 'focus', minutesLeft: 12, presets: [25, 50], custom: 40 };
   assert.equal(r.b.tooltip(), 'Focus: 12 min left');
+  assert.equal(r.b.tooltip([{ name: 'Molly', state: 'sleep' }]), 'Focus: 12 min left', 'a running session wins');
   r.brain.activities.focus = { state: 'break', minutesLeft: 3 };
   assert.equal(r.b.tooltip(), 'DesktopPet');
   assert.ok(r.b.trayActions().placingBed === false);
@@ -267,7 +281,7 @@ test('mainwiring: laser toggle, bed placing and Esc', () => {
 test('mainwiring: main.js is wired through the new module (source pins)', () => {
   const src = readFileSync(fileURLToPath(new URL('../src/main/main.js', import.meta.url)), 'utf8');
   for (const needle of [
-    "behaviourwiring.mjs", 'behaviours.start()', 'behaviours.settingsChanged(prev)', 'behaviours.trayActions()', 'behaviours.tooltip()',
+    "behaviourwiring.mjs", 'behaviours.start()', 'behaviours.settingsChanged(prev)', 'behaviours.trayActions()', 'behaviours.tooltip(',
     'behaviours.resetBonds()', 'powerMonitor.getSystemIdleTime()', "app.on('before-quit'",
   ]) assert.ok(src.includes(needle), needle);
   assert.ok(!/getSystemIdleTime/.test(readFileSync(fileURLToPath(new URL('../src/preload.cjs', import.meta.url)), 'utf8')), 'the idle time never reaches a renderer');
@@ -275,6 +289,14 @@ test('mainwiring: main.js is wired through the new module (source pins)', () => 
   assert.ok(pre.includes("getDiary: () => invoke('diary:get')"));
   const preview = readFileSync(fileURLToPath(new URL('../tools/app-preview.html', import.meta.url)), 'utf8');
   assert.ok(preview.includes('getDiary'), 'the preview stubs the new preload call');
+});
+
+test('mainwiring: main.js sets the tray tooltip in one place, only when the text changed, at most every 2 s (C6)', () => {
+  const src = readFileSync(fileURLToPath(new URL('../src/main/main.js', import.meta.url)), 'utf8');
+  assert.equal((src.match(/setToolTip\(/g) || []).length, 1, 'one setToolTip call');
+  assert.ok(/function applyTip[\s\S]*?lastTip/.test(src), 'it compares with the last text');
+  assert.ok(/behaviours\.tooltip\([^)]+\)/.test(src), 'the cats are passed in');
+  assert.ok(/function refreshTip[\s\S]*?2000/.test(src), 'refreshed at most once per 2 s');
 });
 
 test('wiring: the 500 ms bed-save loop exists only while the bed is on or being placed', () => {
@@ -326,4 +348,63 @@ test('endPlacing: does nothing when no bed is being placed, and never throws', (
   r.brain.activities.bed = true;
   r.brain.parts.bed.cancelPlace = () => { throw new Error('x'); };
   assert.doesNotThrow(() => r.b.endPlacing());
+});
+
+test('mainwiring: a session end flushes bonds, diary and bed once, from the OS shutdown event or endSession()', async () => {
+  const r = rig();
+  r.b.start();
+  r.brain.bondListener({ 'a+b': 40 });
+  await r.b.endSession();
+  assert.deepEqual(r.changes.filter(c => c.bonds).map(c => c.bonds), [{ 'a+b': 70 }]);
+  assert.deepEqual(r.changes.at(-1), { bed: { on: true, x: 300 } });
+  const r2 = rig(); r2.b.start();
+  r2.powerMonitor.fire('shutdown');          // Linux and macOS
+  await new Promise(res => setImmediate(res));
+  assert.deepEqual(r2.changes.at(-1), { bed: { on: true, x: 300 } });
+});
+test('mainwiring: endSession never throws and the Windows session-end is wired in main.js', async () => {
+  const r = rig({ change: async () => { throw new Error('disk'); } });
+  r.b.start(); await r.b.endSession();
+  const src = readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  assert.ok(/on\('session-end'/.test(src) && src.includes('behaviours.endSession()') && /powerMonitor,\s*\n?.*attachBehaviours|attachBehaviours\(\{[^}]*powerMonitor/s.test(src));
+});
+test('mainwiring: a session end followed by before-quit finishes the brain and writes everything exactly once', async () => {
+  const r = rig();
+  r.b.start();
+  r.brain.bondListener({ 'a+b': 40 });
+  const first = r.b.endSession();
+  assert.equal(r.b.ended, true);
+  await first; await r.b.beforeQuit(); await r.b.endSession();
+  assert.equal(r.brain.calls.filter(c => c === 'finish').length, 1);
+  assert.equal(r.changes.filter(c => c.bonds).length, 1);
+  assert.equal(r.changes.filter(c => c.bed).length, 1);
+});
+test('mainwiring (main-2): after a cancelled OS shutdown, a quit 31 s later flushes again; a quit right after the session end does not', async () => {
+  let now = 1800000000000;
+  const r = rig({ nowMs: () => now });
+  r.b.start();
+  r.powerMonitor.fire('shutdown');               // Shut Down chosen, then cancelled in another app
+  await new Promise(res => setImmediate(res));
+  assert.equal(r.b.ended, true, 'right after the flush the session counts as ended');
+  now += 5000; r.brain.bondListener({ 'a+b': 40 });
+  await r.b.beforeQuit();                        // a quit seconds later joins the same flush
+  assert.equal(r.brain.calls.filter(c => c === 'finish').length, 1, 'a quit soon after is not flushed twice');
+  now += 31000;
+  assert.equal(r.b.ended, false, 'the session did not end: the flush is spent');
+  r.brain.bondListener({ 'c+d': 10 });
+  const before = r.changes.filter(c => c.bonds).length;
+  await r.b.beforeQuit();
+  assert.equal(r.brain.calls.filter(c => c === 'finish').length, 2, 'finish ran again');
+  assert.equal(r.changes.filter(c => c.bonds).length, before + 1, 'the late friendship change was written');
+});
+test('mainwiring (main-2): a flush releases Esc, so a bed placement is not left holding it', async () => {
+  const r = rig();
+  r.b.start();
+  r.brain.activities.bed = true; r.b.activityChanged();
+  assert.ok(r.shortcuts.has('Escape'));
+  await r.b.endSession();
+  assert.ok(!r.shortcuts.has('Escape'));
+  r.brain.activities.bed = false; r.brain.activities.bed = true;
+  r.b.activityChanged();
+  assert.ok(r.shortcuts.has('Escape'), 'Esc registers again (escOn was cleared)');
 });

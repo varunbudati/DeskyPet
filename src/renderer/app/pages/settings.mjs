@@ -162,6 +162,14 @@ export function mount(root, app) {
   const help = helpBox();
   const behaviours = mountBehaviours(app);   // null until a behaviour is installed
   const field = (id, title, ...kids) => h('div', { class: 'field' }, h('h2', { class: 'lbl', id, text: title }), ...kids);
+  // Falling snow sits right under Snow in winter and is hidden while that is Off.
+  const fallSeg = segmented('fallingSnow', [['off', 'OFF', 'Off: no falling snow'], ['showers', 'SHOWERS', 'Showers: now and then a shower'], ['all', 'ALL WINTER', 'All winter: light snow all winter']], v => set({ fallingSnow: v }), { labelledBy: 'fall-h' });
+  const fallField = h('div', { class: 'switch-row fall-row' },
+    h('b', { id: 'fall-h', text: 'Falling snow' }),
+    h('small', { text: 'Flakes drift down behind the cats and melt into the drift. They stop with the cats, in presentations and full-screen games, while the PC runs on battery and with Reduce motion on. Let it snow in the tray gives a heavier fall for two minutes (nothing shows on battery or with Reduce motion).' }),
+    fallSeg.el);
+  const behaviourRows = switches.map(s => s.el);
+  behaviourRows.splice(snowAt + 1, 0, fallField);
   root.append(h('section', { class: 'page settings-page' },
     h('h1', { class: 'sr', text: 'SETTINGS' }),   // the page has no visible title; its sections are h2
     h('div', { class: 'settings-grid' },
@@ -171,7 +179,7 @@ export function mount(root, app) {
         field('size-h', 'SIZE', looks.size.el),
         field('activity-h', 'ACTIVITY', looks.activity.el)),
       h('div', { class: 'box' },
-        h('h2', { class: 'lbl', text: 'BEHAVIOUR' }), ...switches.map(s => s.el),
+        h('h2', { class: 'lbl', text: 'BEHAVIOUR' }), ...behaviourRows,
         h('p', { class: 'note energy', text: ENERGY }),
         field('motion-h', 'REDUCE MOTION', motion.el, h('p', { class: 'note', text: "Slower, calmer cats that stay on their own screen and ignore the pointer. Auto follows your system's reduce-motion setting." }))),
       h('div', { class: 'box wide' },
@@ -186,6 +194,7 @@ export function mount(root, app) {
     motion.set(s.reduceMotion ?? 'auto');
     smooth.set(s.fps3d ?? 30);
     smoothField.hidden = s.look !== '3d';
+    fallSeg.set(s.fallingSnow ?? 'all'); fallField.hidden = s.snow === 'off';
     // A saved screen that isn't plugged in counts as all screens (main does the same).
     screens.set(state.displays.some(d => d.id === s.display) ? s.display : '');
     for (const { key, sw, auto } of switches) sw.checked = auto ? s[key] !== 'off' : !!s[key];

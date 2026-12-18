@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createBrain } from '../src/renderer/logic/brain.mjs';
 import { loadCats } from '../src/main/catstore.mjs';
@@ -162,6 +163,49 @@ test('presence: clock jump 23->07 and 06->05 behave', () => {
   assert.equal(g.saved.length, 0);
 });
 
+test('presence: morning stretch (L56) a resume begun before 23:00 still gets the morning; (L57) a clock set back never repeats or writes an older date; (L58) a stretch deferred by quiet is dropped when the morning is over', () => {
+  const stretched = r => ['molly', 'ciggy'].some(id => r.cat(id).state === 'stretch' && r.cat(id).data?.morning);
+  // L56: asleep from 22:30, back at 07:15 the next day
+  const a = rig();
+  a.presence(0, 22.5, '2026-12-14'); a.run(1);
+  a.presence(0, 7.25, '2026-12-15');
+  let seen = false; a.run(3, () => { if (stretched(a)) seen = true; });
+  assert.equal(seen, true, 'a morning stretch after a resume that began before 23:00');
+  assert.deepEqual(a.saved, ['2026-12-15']);
+  // L57: the clock set back a day at 08:00: no stretch, nothing older is written
+  const b = rig({ settings: { lastMorning: '2026-12-15' } });
+  b.presence(0, 8, '2026-12-14'); b.run(3);
+  assert.equal(stretched(b), false);
+  assert.deepEqual(b.saved, []);
+  const c = rig();
+  c.presence(0, 8, '2026-12-15'); c.run(1); c.presence(0, 8.5, '2026-12-14'); c.run(3);
+  assert.deepEqual(c.saved, ['2026-12-15'], 'the older date is never written after the newer one');
+  // L58: quiet at 08:00 defers it; at 14:00 quiet ends: still no stretch, nothing saved
+  const d = rig();
+  d.brain.toggleQuiet();
+  d.presence(0, 8, '2026-12-15'); d.run(2);
+  assert.deepEqual(d.saved, [], 'deferred by quiet');
+  d.presence(0, 14, '2026-12-15'); d.run(1);
+  d.brain.toggleQuiet(); d.run(3);
+  assert.equal(stretched(d), false);
+  assert.deepEqual(d.saved, []);
+  // a deferral that ends inside the morning still fires
+  const e = rig();
+  e.brain.toggleQuiet(); e.presence(0, 8, '2026-12-15'); e.run(1); e.presence(0, 9, '2026-12-15'); e.brain.toggleQuiet();
+  let late = false; e.run(3, () => { if (stretched(e)) late = true; });
+  assert.equal(late, true); assert.deepEqual(e.saved, ['2026-12-15']);
+});
+
+test('presence: P.morningDue and P.inMorning pure rules', () => {
+  assert.equal(P.inMorning(6), true); assert.equal(P.inMorning(10.99), true);
+  assert.equal(P.inMorning(11), false); assert.equal(P.inMorning(5.9), false); assert.equal(P.inMorning(NaN), false);
+  assert.equal(P.morningDue({ hour: 7, date: '2026-12-15', doneDate: '' }), true);
+  assert.equal(P.morningDue({ hour: 7, date: '2026-12-15', doneDate: '2026-12-15' }), false, 'once per date');
+  assert.equal(P.morningDue({ hour: 7, date: '2026-12-14', doneDate: '2026-12-15' }), false, 'a date before the done one');
+  assert.equal(P.morningDue({ hour: 14, date: '2026-12-16', doneDate: '2026-12-15' }), false, 'afternoon');
+  assert.equal(P.morningDue({ hour: 7, date: 'tomorrow', doneDate: '' }), false, 'not a date');
+});
+
 /* ---------- away: the curl-up and the return ---------- */
 
 test('presence: you left: one cat sleeps and the other cuddles; by Activity thresholds', () => {
@@ -175,7 +219,12 @@ test('presence: you left: one cat sleeps and the other cuddles; by Activity thre
   assert.ok(s.every(c => c.dur === Infinity), 'until you are back');
   assert.ok(s.every(c => c.state === 'sleep' || c.state === 'cuddle'));
   const surfaces = new Set(s.map(c => c.surface.type + c.surface.id));
-  if (surfaces.size === 1) assert.deepEqual(s.map(c => c.state).sort(), ['cuddle', 'cuddle'], 'two cats on one surface end up cuddled');
+  assert.equal(surfaces.size, 1, 'one display, no windows: both cats are on the same floor (so the cuddle below is not skipped)');
+  assert.deepEqual(s.map(c => c.state).sort(), ['cuddle', 'cuddle'], 'two cats on one surface end up cuddled');
+  assert.equal(s[0].data.partner, s[1].id); assert.equal(s[1].data.partner, s[0].id);
+  assert.equal(s[0].facing, -s[1].facing, 'they lie facing each other');
+  assert.equal(s[0].x < s[1].x ? s[0].facing : s[1].facing, 1, 'the left cat faces right');
+  assert.ok(Math.abs(s[0].x - s[1].x) < 200, `snug, not apart: ${Math.abs(s[0].x - s[1].x)} px`);
   for (const c of s) assert.equal(c.eng.partner, null);
   assert.deepEqual([P.awayAfter('calm'), P.awayAfter('normal'), P.awayAfter('playful')], [360, 600, 900]);
   const calm = rig({ settings: { activity: 'calm' } }); settleIn(calm); calm.presence(361); calm.run(20);
@@ -190,7 +239,7 @@ test('presence: back by pointer: wake stretch, then the first move is greeted by
   const r = rig(); settleIn(r); away(r);
   r.pointerReturn(900, 400);
   const states = ['molly', 'ciggy'].map(id => r.cat(id).state);
-  assert.ok(states.every(s => s === 'stretch' || s === 'stand' || s === 'walk' || s === 'sit' || s === 'loaf'), `woke: ${states}`);
+  assert.deepEqual(states, ['stretch', 'stretch'], 'both wake with the short stretch');
   assert.ok(['molly', 'ciggy'].every(id => r.eng(id) !== 'idlesleep'));
   r.cursor(910, 400);
   const greeters = ['molly', 'ciggy'].filter(id => r.eng(id) === 'greet');
@@ -459,4 +508,17 @@ test('presence: a lock longer than the away threshold counts as a return (curl-u
   const o = rig({ settings: { dayPresence: false } }); settleIn(o);
   lockPresence(o, 3600);
   assert.ok(['molly', 'ciggy'].every(id => o.cat(id).state !== 'stretch'));
+});
+
+test('brain: asking for a cat\'s mods allocates (almost) nothing once the sources are frozen, and the call site builds no arrays', () => {
+  const frozen = Object.freeze({ speed: 1.1 }), frozen2 = Object.freeze({ gap: 1.3 });
+  const r = rig({ modSources: [() => frozen, () => frozen2] });
+  const c = r.cat('molly');
+  const run = () => { for (let i = 0; i < 50_000; i++) r.api().modsOf(c); };
+  run();   // warm up
+  const deltas = [];
+  for (let k = 0; k < 3; k++) { global.gc?.(); const h0 = process.memoryUsage().heapUsed; run(); deltas.push(process.memoryUsage().heapUsed - h0); }
+  assert.ok(Math.min(...deltas) < 1_000_000, `heap grew ${deltas.join(', ')} bytes`);
+  const brainSrc = readFileSync(new URL('../src/renderer/logic/brain.mjs', import.meta.url), 'utf8');
+  assert.ok(!/combineMods\(\.\.\.list\)/.test(brainSrc), 'modsFor does not spread a fresh list into combineMods');
 });

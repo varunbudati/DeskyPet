@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { FORMAT, VERSION, ALLOW_STARTER_EXPORT, LIMITS, buildPack, readPack, importPack, stripMetadata, cleanImports, registerPacks, PackError } from '../src/main/catpack.mjs';
 import { loadCats } from '../src/main/catstore.mjs';
-import { png, jpeg, webp, exifPayload, catObject, pack } from './helpers/packkit.mjs';
+import { png, pngWithChunks, jpeg, webp, exifPayload, catObject, pack } from './helpers/packkit.mjs';
 
 let tmp, userData, root;
 beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'catpack-')); userData = tmp; root = path.join(tmp, 'cats'); fs.mkdirSync(root); });
@@ -413,6 +413,7 @@ const SOI = Buffer.from([0xff, 0xd8]), EOI = Buffer.from([0xff, 0xd9]);
 const JFIF = jseg(0xe0, Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0'));
 const DQT = jseg(0xdb, Buffer.alloc(65, 3)), DHT = jseg(0xc4, Buffer.alloc(20, 1)), SOF = jseg(0xc0, Buffer.from([8, 0, 16, 0, 16, 1, 1, 0x11, 0]));
 const SOS = jseg(0xda, Buffer.from([1, 1, 0, 0, 63, 0]));
+const SOS_DC = jseg(0xda, Buffer.from([1, 1, 0, 0, 0, 0x01]));   // the first scan of a progressive picture: a DC scan
 // scan data with stuffed 0xFF00 bytes and RSTn markers inside it (they are not the end of the scan)
 const SCAN = Buffer.from([0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56, 0xff, 0x00, 0xff, 0xd7, 0x78]);
 const baseline = (...extra) => Buffer.concat([SOI, JFIF, ...extra, DQT, SOF, DHT, SOS, SCAN, EOI]);
@@ -447,11 +448,43 @@ test('stripJpeg: a baseline scan with 0xFF00 stuffing and RSTn markers keeps its
 test('stripJpeg: a progressive JPEG (several scans, tables between them) keeps every scan, drops metadata between them, and ends at its EOI', () => {
   const sos2 = jseg(0xda, Buffer.from([1, 1, 0, 1, 5, 0x10])), sos3 = jseg(0xda, Buffer.from([1, 1, 0, 6, 63, 0x21]));
   const scan2 = Buffer.from([0xaa, 0xff, 0x00, 0xbb]), scan3 = Buffer.from([0xcc, 0xff, 0xd3, 0xdd]);
-  const prog = (mid) => Buffer.concat([SOI, JFIF, DQT, jseg(0xc2, Buffer.from([8, 0, 16, 0, 16, 1, 1, 0x11, 0])), DHT, SOS, SCAN, mid, DHT, sos2, scan2, sos3, scan3, EOI]);
+  const prog = (mid) => Buffer.concat([SOI, JFIF, DQT, jseg(0xc2, Buffer.from([8, 0, 16, 0, 16, 1, 1, 0x11, 0])), DHT, SOS_DC, SCAN, mid, DHT, sos2, scan2, sos3, scan3, EOI]);
   const want = prog(Buffer.alloc(0));
   const dirty = prog(Buffer.concat([jseg(0xe1, Buffer.from('Exif\0\0GPS')), jseg(0xfe, Buffer.from('hidden'))]));
   assert.deepEqual(stripMetadata('a.jpg', want), want);
   assert.deepEqual(stripMetadata('a.jpg', Buffer.concat([dirty, SOI, jseg(0xe1, Buffer.from('GPS second')), EOI])), want);
+});
+
+test('PNG colour-profile, pixel-size and significant-bit chunks are dropped, and the docs say so', () => {
+  const withChunks = pngWithChunks(['iCCP', 'pHYs', 'sBIT']);
+  const before = withChunks.toString('latin1');
+  assert.match(before, /iCCP/); assert.match(before, /pHYs/); assert.match(before, /sBIT/);   // the fixture really has them
+  const out = stripMetadata('a.png', withChunks).toString('latin1');
+  assert.doesNotMatch(out, /iCCP|pHYs|sBIT/);
+  assert.match(out, /sRGB/); assert.match(out, /IDAT/);   // the colour chunks that are kept are still there
+  for (const f of ['docs/ARCHITECTURE.md', 'docs/PRIVACY.md']) assert.match(fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), /iCCP/, f);
+});
+
+test('stripJpeg: a baseline scan must have Ah = Al = 0 and Ss/Se = 0/63; a progressive scan follows the progressive rules', () => {
+  const sosOf = (...b) => jseg(0xda, Buffer.from(b));
+  const base = sos => Buffer.concat([SOI, JFIF, DQT, SOF, DHT, sos, SCAN, EOI]);
+  assert.deepEqual(stripMetadata('a.jpg', base(sosOf(1, 1, 0, 0, 63, 0))), base(sosOf(1, 1, 0, 0, 63, 0)));
+  for (const bad of [[1, 1, 0, 0, 63, 0x01], [1, 1, 0, 0, 63, 0x10], [1, 1, 0, 0, 62, 0], [1, 1, 0, 1, 63, 0]]) assert.throws(() => stripMetadata('a.jpg', base(sosOf(...bad))), /damaged/, bad.join());
+  const FRAME = jseg(0xc2, Buffer.from([8, 0, 16, 0, 16, 1, 1, 0x11, 0]));
+  const P = (...scans) => Buffer.concat([SOI, JFIF, DQT, FRAME, DHT, SOS_DC, SCAN, ...scans, EOI]);
+  const tail = (...b) => Buffer.concat([DHT, sosOf(...b), Buffer.from([0xaa, 0xbb])]);
+  const good = P(tail(1, 1, 0, 1, 5, 0x10), tail(1, 1, 0, 6, 63, 0x21));
+  assert.deepEqual(stripMetadata('a.jpg', good), good);
+  // a bad later scan header ends the picture after the scans already read (and gets an EOI), it is not walked
+  for (const bad of [[1, 1, 0, 5, 1, 0], [1, 1, 0, 0, 5, 0], [2, 1, 0, 2, 0, 1, 5, 0], [1, 1, 0, 1, 5, 0x30], [1, 1, 0, 1, 5, 0xee]]) {
+    const out = stripMetadata('a.jpg', P(tail(...bad)));
+    assert.deepEqual(out, Buffer.concat([SOI, JFIF, DQT, FRAME, DHT, SOS_DC, SCAN, DHT, EOI]), bad.join());   // the table segment before the bad scan is kept
+  }
+});
+test('stripJpeg: with no frame header yet the scan header only needs Ah and Al of at most 13', () => {
+  assert.doesNotThrow(() => stripMetadata('a.jpg', jpeg()));                      // the shared fixture has none
+  assert.throws(() => stripMetadata('a.jpg', Buffer.concat([SOI, jseg(0xda, Buffer.from([1, 1, 0, 0, 63, 0xe0])), SCAN, EOI])), /damaged/);
+  assert.throws(() => stripMetadata('a.jpg', Buffer.concat([SOI, jseg(0xda, Buffer.from([1, 1, 0, 9, 3, 0])), SCAN, EOI])), /damaged/, 'Ss past Se');
 });
 
 test('stripJpeg: a picture with no scan is refused (one with no end now just ends after its last data, see below)', () => {
@@ -629,7 +662,7 @@ test('a cut inside a scan header does not carry the next picture\'s EXIF', () =>
 
 test('a progressive JPEG cut inside its second scan header does not carry the next picture\'s EXIF', () => {
   const sos2 = jseg(0xda, Buffer.from([1, 1, 0, 1, 5, 0x10])), scan2 = Buffer.from([0xaa, 0xff, 0x00, 0xbb]);
-  const prog = Buffer.concat([SOI, JFIF, DQT, jseg(0xc2, Buffer.from([8, 0, 16, 0, 16, 1, 1, 0x11, 0])), DHT, SOS, SCAN, DHT, sos2, scan2, EOI]);
+  const prog = Buffer.concat([SOI, JFIF, DQT, jseg(0xc2, Buffer.from([8, 0, 16, 0, 16, 1, 1, 0x11, 0])), DHT, SOS_DC, SCAN, DHT, sos2, scan2, EOI]);
   const at = prog.indexOf(sos2);
   for (let n = at + 2; n < at + sos2.length; n++) {
     let out = null;

@@ -9,8 +9,9 @@ import { createRequire } from 'node:module';
 import { addPhotoPose, pngInfo, loadCats, POSE_PNG } from '../src/main/catstore.mjs';
 import { normalizeCat } from '../src/renderer/logic/catdef.mjs';
 
-// A real (tiny) PNG: colour type 6 = RGBA, 4 = grey+alpha, 2 = RGB (no alpha).
-function makePng(w, h, colour = 6) {
+// A real (tiny) PNG: colour type 6 = RGBA, 4 = grey+alpha, 2 = RGB (no alpha), 0 = grey, 3 = palette; `depth` is the bit depth,
+// idat: false leaves the pixel data out.
+function makePng(w, h, colour = 6, { depth = 8, idat = true } = {}) {
   const crcTable = n => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; };
   const table = Array.from({ length: 256 }, (_, n) => crcTable(n));
   const crc = buf => { let c = 0xffffffff; for (const b of buf) c = table[(c ^ b) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
@@ -19,10 +20,11 @@ function makePng(w, h, colour = 6) {
     len.writeUInt32BE(data.length); cr.writeUInt32BE(crc(Buffer.concat([t, data])));
     return Buffer.concat([len, t, data, cr]);
   };
-  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = colour;
-  const bpp = { 6: 4, 4: 2, 2: 3 }[colour];
-  const raw = Buffer.alloc((w * bpp + 1) * h);
-  return new Uint8Array(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = depth; ihdr[9] = colour;
+  const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[colour] ?? 1;
+  const raw = Buffer.alloc((Math.ceil(w * channels * depth / 8) + 1) * h);
+  return new Uint8Array(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr),
+    ...(colour === 3 ? [chunk('PLTE', Buffer.alloc(3))] : []), ...(idat ? [chunk('IDAT', zlib.deflateSync(raw))] : []), chunk('IEND', Buffer.alloc(0))]));
 }
 
 let tmp, root;
@@ -99,6 +101,13 @@ test('pngInfo reads size and alpha from the header, and refuses anything else', 
   const bad = makePng(30, 20); bad[20] ^= 1;   // a flipped bit in the width: the header's CRC no longer matches
   assert.throws(() => pngInfo(bad), /not a PNG/);
   assert.throws(() => pngInfo(makePng(30, 20).slice(0, -12)), /not a PNG/, 'cut off before IEND');
+});
+
+test('pngInfo: the colour type must go with the bit depth, and there must be pixel data', () => {
+  for (const [colour, depth] of [[0, 1], [0, 16], [2, 8], [2, 16], [3, 1], [3, 8], [4, 8], [4, 16], [6, 8], [6, 16]]) assert.doesNotThrow(() => pngInfo(makePng(8, 8, colour, { depth })), `${colour}/${depth}`);
+  for (const [colour, depth] of [[2, 4], [2, 1], [3, 16], [4, 4], [6, 1], [6, 2]]) assert.throws(() => pngInfo(makePng(8, 8, colour, { depth })), /not a PNG/, `${colour}/${depth}`);
+  assert.throws(() => pngInfo(makePng(8, 8, 6, { idat: false })), /not a PNG/, 'no IDAT');
+  assert.equal(pngInfo(makePng(30, 20, 6)).alpha, true, 'the existing result is unchanged');
 });
 
 const ID_CAT = () => writeCat('pumpkin', { schemaVersion: 1, name: 'Pumpkin', pixel: { coat: '#d9893a' }, mystery: { keep: 'me' },

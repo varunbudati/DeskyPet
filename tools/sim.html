@@ -33,7 +33,7 @@
 </style>
 </head>
 <body>
-<!-- Serve the repo root over http (python -m http.server 8765 --bind 127.0.0.1) and open /tools/sim.html.
+<!-- Serve the repo root over http (python tools/serve.py 8765, 127.0.0.1 only) and open /tools/sim.html.
      ?look=photo&size=L&activity=playful pick settings; drag the fake windows by their title bars.
      ?scenario=hover-hold|lost-mouseup|roam runs a scripted check (see tools/run-scenarios.sh).
      ?stage=clean is a tidy one-screen desktop for recording media (best at a 1000x560 window, size L, only Molly and Ciggy);
@@ -49,7 +49,8 @@
   import { normalizeCat, normalizePairs, pairKey } from '../src/renderer/logic/catdef.mjs';
   import { resolvePose, poseList } from '../src/renderer/logic/metrics.mjs';
   import { SIZE } from '../src/renderer/logic/settings.mjs';
-  import { driftHeight } from '../src/renderer/logic/snow.mjs';
+  import { driftHeight, dustHeight } from '../src/renderer/logic/snow.mjs';
+  import { PILE_STEPS, pileLift, driftExtra } from '../src/renderer/logic/snowpile.mjs';
   const q = new URLSearchParams(location.search);
   // Sim-only switches for the 3D look's fallback (the app never sets either):
   // ?nowebgl=1 makes every canvas refuse a WebGL context, as on a machine without WebGL;
@@ -158,7 +159,9 @@
   // ?seed=N makes the brain's randomness repeatable (the main stream and the parts' own streams); without it Math.random as before.
   const seededRandom = n => { let a = n >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
   const seed = q.get('seed') ? +q.get('seed') : null;
+  // ?snowing=0|1|2 makes api.snowing() (what the behaviour parts read) say that, whatever the real fall is.
   const brain = createBrain({ cats, now: () => performance.now() / 1000 + clockSkew, today: () => new Date(simNow()),
+    ...(q.has('snowing') ? { snowing: () => +q.get('snowing') } : {}),
     ...(seed != null ? { random: seededRandom(seed), partRandom: seededRandom(seed ^ 0x9e3779b9) } : {}) });
   brain.setPairs(Object.fromEntries(Object.entries(pairs).map(([k, p]) => [k, p.cuddles.length])));
   const settings = { look: q.get('look') || 'pixel', size: q.get('size') || 'M', activity: q.get('activity') || 'playful', fps3d: +(q.get('fps3d') || 30),
@@ -186,7 +189,11 @@
   // ?bed=<x> puts the cat bed on the floor at that global x (settings.bed); add &bedwin=<window id> to drop it on that window's top (&bedx=<x> where on it).
   if (q.has('bed')) settings.bed = { on: true, x: +q.get('bed') || null };
   /* end T5 bed */
+  // Falling snow: ?fall=off|showers|all|heavy (heavy = all plus Let it snow at once), ?reduce=1 (Reduce motion), ?saver=1 (on battery).
+  if (['off', 'showers', 'all', 'heavy'].includes(q.get('fall'))) settings.fallingSnow = q.get('fall') === 'heavy' ? 'all' : q.get('fall');
   brain.setSettings(settings);
+  if (q.get('fall') === 'heavy') brain.letItSnow();
+  if (q.get('reduce') === '1') brain.setReduceMotion(true);
   /* T1 friends */
   for (const mode of ['play', 'nap']) if (q.get(mode)) {
     const go = () => {
@@ -250,7 +257,7 @@
     setTimeout(() => { drop(); setInterval(drop, 25000); }, Math.max(0, +q.get('treat')) * 1000);
   }
   // Energy-governor experiments (tools/measure-cpu.mjs): restms / movems / cap3d set its limits; sleepall keeps every cat asleep.
-  brain.setGovernor({ restMs: +q.get('restms') || 0, movingMs: +q.get('movems') || 0, cap3d: +q.get('cap3d') || 0 });
+  brain.setGovernor({ restMs: +q.get('restms') || 0, movingMs: +q.get('movems') || 0, cap3d: +q.get('cap3d') || 0, saver: q.get('saver') === '1' });   // ?saver=1: on battery (no falling snow)
   // ?photocat=1: Pumpkin gets the photo pose the in-app cut-out page makes (test/fixtures/photocat/cat), to see a cut-out cat in the Photo look (?look=photo).
   if (q.get('photocat')) {
     const fx = new URL('../test/fixtures/photocat/cat/', location.href);
@@ -302,12 +309,28 @@
   const STEER_KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Shift: 'shift', ' ': 'space', s: 's', l: 'l', z: 'z', Escape: 'esc' };
   const keyOf = e => STEER_KEYS[e.key] ?? STEER_KEYS[e.key.toLowerCase?.()];
   const legend = document.getElementById('legend');
+  // The legend is built from text nodes (textContent), never innerHTML: a cat's name is the owner's own text.
+  // The app starts steering with a global hotkey (Ctrl+Alt+K, or Cmd+Option+K on a Mac); here the page's K stands in, and the legend says both.
+  // ?platform=darwin shows the Mac wording, as the app's Settings page does on a Mac.
+  const hotkeyText = q.get('platform') === 'darwin' ? '\u2318\u2325K' : 'Ctrl+Alt+K';
+  const nameOf = id => cats.find(c => c.id === id)?.name ?? id;
+  const legendLines = lines => legend.replaceChildren(...lines.flatMap((parts, i) => [
+    ...(i ? [document.createElement('br')] : []),
+    ...parts.map(p => {
+      if (typeof p === 'string') return document.createTextNode(p);
+      const node = document.createElement(p.tag);
+      node.textContent = p.text;
+      return node;
+    })]));
+  const kb = text => ({ tag: 'b', text });
   const showLegend = () => {
     const on = brain.steering;
     legend.hidden = !steerId && !on;
-    legend.innerHTML = on
-      ? `Steering ${on}. Click the page first if the keys do nothing.<br><b>&larr;</b><b>&rarr;</b> walk (<b>Shift</b> runs) &nbsp; <b>&uarr;</b> jump or climb &nbsp; <b>&darr;</b> hop down &nbsp; <b>Space</b> pounce<br><b>S</b> sit &nbsp; <b>L</b> loaf &nbsp; <b>Z</b> sleep &nbsp; <b>Esc</b> stop &nbsp; <small>or just move the mouse</small>`
-      : `Not steering. <b>K</b> steers ${steerId} again.`;
+    legendLines(on
+      ? [[`Steering ${nameOf(on)} (the app starts this with ${hotkeyText}). Click the page first if the keys do nothing.`],
+         [kb('\u2190'), kb('\u2192'), ' walk (', kb('Shift'), ' runs) \u00a0 ', kb('\u2191'), ' jump or climb \u00a0 ', kb('\u2193'), ' hop down \u00a0 ', kb('Space'), ' pounce'],
+         [kb('S'), ' sit \u00a0 ', kb('L'), ' loaf \u00a0 ', kb('Z'), ' sleep \u00a0 ', kb('Esc'), ' stop \u00a0 ', { tag: 'small', text: 'or just move the mouse' }]]
+      : [['Not steering. ', kb('K'), ` steers ${nameOf(steerId)} again (in the app: ${hotkeyText}).`]]);
   };
   const held = new Set();
   const sendKeys = pressed => { brain.steerInput({ down: [...held], pressed }); };
@@ -1042,6 +1065,73 @@
           `peak=${peak} prints-at-stillness=${before} after-30s=${sn.prints.length} layers=${layers.length} inert=${inert} snow=${hasSnow} onSurfaces=${surfaces} drift-tallest=${tall.toFixed(1)} mean=${(sum / cols).toFixed(1)} want>=${want.toFixed(1)} dust-edge=${edge}`);
       });
     },
+    // Needs &date=2026-12-24&snowing=1 (or snowing=0 for the second run). The pile deepens: the drift reaches its cap and never covers the taskbar's icons,
+    // the dusting on a window top is deeper but stays under 8 DIP, the cats on the drift stand higher by half the extra depth (the brain and the overlay
+    // agree), a window that is moved sheds its snow in one puff (and the puffs are gone again), and the paw prints sit on the snow. With snowing=0
+    // nothing is sent, lifted or drawn deeper.
+    async 'snow-pile'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const o = globalThis.__petOverlay, sn = o.snow, part = brain.part('snowwatch');
+      const scale = SIZE[settings.size].scale;
+      while (!sn.surfaces || !sn.layers.length) await sleep(50);
+      const surf = sn.surfaces, fl = surf.floors[0], ground = sn.layers[0], gctx = ground.getContext('2d'), dpr = ground.width / innerWidth;
+      const colH = (x, y, up) => {   // opaque pixels in a column from the base line y upwards, in DIPs
+        const col = gctx.getImageData(Math.round(x * dpr), Math.max(0, Math.round((y - up) * dpr)), 1, Math.round((up + 1) * dpr)).data;
+        let n = 0; for (let i = col.length - 4; i >= 0; i -= 4) { if (col[i + 3] > 128) n++; else break; }
+        return n / dpr;
+      };
+      const tallest = (x0, x1, y, up) => { let t = 0; for (let x = x0; x < x1; x += 5) t = Math.max(t, colH(x, y, up)); return t; };
+      const lg = surf.ledges.find(l => l.x1 - l.x0 > 100);
+      const ledgeTall = () => tallest(lg.x0 + 15, lg.x1 - 15, lg.y, 20);
+      const below = () => { const d = gctx.getImageData(0, Math.ceil((fl.y + 2.5) * dpr), ground.width, Math.max(1, Math.round(6 * dpr))).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) return true; return false; };
+      let sentPile = false;
+      const watchFrames = setInterval(() => { if (o.frame && 'pile' in o.frame) sentPile = true; }, 50);
+      if (q.get('snowing') === '0') {
+        await sleep(12000);
+        clearInterval(watchFrames);
+        const t = tallest(fl.x0 + 60, fl.x1 - 60, fl.y, 40), want = driftHeight(scale, 0), p = part.pile;
+        const lifted = (o.frame?.cats || []).some(c => c.snowLift !== undefined);
+        report('snow-pile', p.f === 0 && Object.keys(p.w).length === 0 && !sentPile && !lifted && t >= want * 0.8 && t <= want + 1, `pile=${JSON.stringify(p)} pile-frames=${sentPile} lifted=${lifted} drift=${t.toFixed(1)} want=${want.toFixed(1)}`);
+        return;
+      }
+      await sleep(1500);
+      const t0 = tallest(fl.x0 + 60, fl.x1 - 60, fl.y, 40), want0 = driftHeight(scale, 0), dust0 = ledgeTall();
+      part.seed({ f: 1, w: { [lg.id]: 1 } });
+      await sleep(2500);
+      const cap = driftHeight(scale, PILE_STEPS), t1 = tallest(fl.x0 + 60, fl.x1 - 60, fl.y, 60), under = below(), dust1 = ledgeTall();
+      const dcap = dustHeight(PILE_STEPS);
+      // the cats on the floor stand higher by the same amount the brain computed
+      const want = pileLift(driftExtra(PILE_STEPS, scale));
+      let lifts = 0, wrong = 0, sprites = 0;
+      for (let i = 0; i < 100 && lifts < 3; i++) {
+        await sleep(60);
+        for (const c of o.frame?.cats || []) {
+          if (Math.abs(c.y - fl.y) > 1.5 || ['jump', 'fall', 'climb', 'held'].includes(c.state) || c.leaving) continue;
+          lifts++;
+          if (c.snowLift !== want) wrong++;
+          if (o.sprites.get(c.id)?.dLift >= want) sprites++;
+        }
+      }
+      // shedding: move the window under the dusting
+      const win = fake.find(w => w.id === lg.id), fBefore = sn.pile.f;
+      const hadDust = (sn.pile.w[lg.id] || 0) > 0;
+      win.left += 60; sendWorld();
+      let puffs = 0, shed = false;
+      for (let i = 0; i < 20; i++) { await sleep(50); puffs = Math.max(puffs, document.querySelectorAll('.snow-puff').length); shed = shed || !(lg.id in sn.pile.w); }
+      await sleep(1500);
+      const puffsAfter = document.querySelectorAll('.snow-puff').length, fAfter = sn.pile.f;
+      // the paw prints still sit on the snow (within the lift of a surface line)
+      let printsOk = true, printed = 0;
+      for (let i = 0; i < 160 && printed < 3; i++) {
+        await sleep(100); printed = Math.max(printed, sn.prints.length);
+        const s2 = sn.surfaces;
+        for (const p of sn.prints) if (![...s2.floors, ...s2.ledges].some(l => p.y - l.y <= 0.5 && p.y - l.y >= -5)) printsOk = false;
+      }
+      clearInterval(watchFrames);
+      const ok = Math.abs(t0 - want0) <= want0 * 0.2 + 1 && t1 >= cap * 0.8 && t1 <= cap + 1 && !under && dust1 <= dcap + 1.5 && dust1 > dust0 && lifts >= 1 && wrong === 0 && sprites === lifts
+        && hadDust && shed && puffs > 0 && puffsAfter === 0 && fAfter === fBefore && printed >= 1 && printsOk;
+      report('snow-pile', ok, `before=${t0.toFixed(1)} want0=${want0.toFixed(1)} deep=${t1.toFixed(1)} cap=${cap.toFixed(1)} below-floor=${under} dust=${dust0.toFixed(1)}->${dust1.toFixed(1)} dust-cap=${dcap.toFixed(1)} lifted=${lifts} wrong=${wrong} sprites=${sprites} want-lift=${want} shed=${shed} had-dust=${hadDust} puffs=${puffs} puffs-after=${puffsAfter} floor=${fBefore}->${fAfter} prints=${printed} prints-on-snow=${printsOk}`);
+    },
     // Needs &date=2026-06-15 (summer) or &snow=off: no snow, no prints, no canvases, whatever the cats do.
     async 'snow-off'() {
       const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1052,8 +1142,36 @@
         if ([...brain.cats.values()].some(c => c.state === 'walk')) walked++;
         if (o.snow.surfaces) snowSeen++;
       }
-      const canvases = document.querySelectorAll('canvas.snow-layer').length;
-      report('snow-off', walked > 5 && snowSeen === 0 && o.snow.prints.length === 0 && canvases === 0, `walking-samples=${walked} frames-with-snow=${snowSeen} prints=${o.snow.prints.length} canvases=${canvases}`);
+      const canvases = document.querySelectorAll('canvas.snow-layer').length, flakeCanvases = document.querySelectorAll('canvas.snow-fall').length;
+      report('snow-off', walked > 5 && snowSeen === 0 && o.snow.prints.length === 0 && canvases === 0 && flakeCanvases === 0, `walking-samples=${walked} frames-with-snow=${snowSeen} prints=${o.snow.prints.length} canvases=${canvases} flake-canvases=${flakeCanvases}`);
+    },
+    // Needs &date=2026-12-24. Flakes fall on every overlay, behind the cats, never take a click, melt into the drift or the dusting;
+    // let-it-snow makes more of them and 120 s later it is back to the light fall.
+    async 'snow-fall'() {
+      const o = globalThis.__petOverlay, f = o.fall, sleep = ms => new Promise(r => setTimeout(r, ms));
+      let drawn = 0, melts = 0, light = 0;
+      for (let i = 0; i < 300; i++) {
+        await sleep(100);
+        const fl = f.flakes(); drawn = Math.max(drawn, fl.filter(x => x.a > 0).length); light = Math.max(light, f.count);
+        const s = o.snow.surfaces; if (s) for (const x of fl) if (x.melting && [...s.floors, ...s.ledges].some(l => x.y < l.y && l.y - x.y <= 20)) melts++;
+      }
+      const cv = [...document.querySelectorAll('canvas.snow-fall')], c = cv[0];
+      const inert = cv.length === 1 && getComputedStyle(c).pointerEvents === 'none';
+      const sprite = document.querySelector('#stage .cat, #stage img, #stage canvas:not(.snow-layer):not(.snow-fall)');   // first cat element
+      const behind = !sprite || (c && (c.compareDocumentPosition(sprite) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+      let ink = 0;
+      if (c) { const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < px.length; i += 4) if (px[i] > 0) ink++; }
+      brain.letItSnow(); await sleep(1500); const heavy = f.count;
+      clockSkew += 125; await sleep(10000); const back = f.count;
+      report('snow-fall', drawn >= 8 && melts > 0 && inert && behind && ink > 50 && heavy > light && back === light,
+        `drawn=${drawn} melts=${melts} canvases=${cv.length} inert=${inert} behind-cats=${behind} ink=${ink} light=${light} heavy=${heavy} after-120s=${back}`);
+    },
+    // Needs &date=2026-12-24&fall=off, or &fall=showers, or &reduce=1, or &saver=1, or &date=2026-06-15: no flake canvas, no flakes, for 25 s.
+    async 'snow-fall-off'() {
+      const o = globalThis.__petOverlay, sleep = ms => new Promise(r => setTimeout(r, ms));
+      let canv = 0, flakes = 0, samples = 0;
+      for (let i = 0; i < 250; i++) { await sleep(100); samples++; canv += document.querySelectorAll('canvas.snow-fall').length; flakes += o.fall.flakes().length; }
+      report('snow-fall-off', samples === 250 && canv === 0 && flakes === 0 && o.fall.level === 0, `canvases=${canv} flakes=${flakes} level=${o.fall.level}`);
     },
     /* T2 personalities */
     // Needs ?personalities=molly:zoomies,ciggy:shy&pumpkin=0&seed=3. A zoomies cat sometimes runs; a shy cat with the cursor beside her backs
@@ -1169,12 +1287,18 @@
       if (!part || !m || !c) return report('friends-play', false, 'no friends part or no Molly and Ciggy');
       const v0 = part.friendship('molly', 'ciggy');
       const airborne = x => x.surface.type === 'air' || ['jump', 'fall', 'climb', 'held'].includes(x.state);
-      const until = async (cond, ms) => { for (let t = 0; t < ms; t += 50) { if (cond()) return true; await sleep(50); } return false; };
+      // The waits count the page's own clock (the brain's, so simulated time), not the number of 50 ms sleeps: under load
+      // a sleep takes longer than 50 ms, and the three waits could then add up to more than the run's virtual-time budget.
+      const until = async (cond, ms) => { for (const t0 = performance.now(); performance.now() - t0 < ms;) { if (cond()) return true; await sleep(50); } return cond(); };
+      // Both cats are put on the first floor each time, and the play-fight is offered at once: where they wander before that
+      // (a ledge, another floor, in the air) depends on the frame timing of the run, and the check is about the play-fight.
+      const floor = brain.world.floors.find(f => f.id === 1) || brain.world.floors[0];
+      const place = (cat, x) => Object.assign(cat, { x, y: floor.y, surface: { type: 'floor', id: floor.id }, state: 'stand', dur: 1e6, t0: performance.now() / 1000, data: {}, eng: null });
       const bad = [];
       const watch = setInterval(() => { for (const x of [m, c]) if (!Number.isFinite(x.dur) && x.eng && x.eng.kind === 'play') bad.push(`${x.id} ${x.state} dur ${x.dur}`); }, 50);
       let started = false;
-      await until(() => { if (!airborne(m) && !airborne(c) && part.playTogether('molly', 'ciggy')) started = true; return started; }, 40000);
-      if (!started) { clearInterval(watch); return report('friends-play', false, 'the play-fight never started'); }
+      await until(() => { place(m, floor.x0 + 160); place(c, floor.x0 + 310); if (part.playTogether('molly', 'ciggy')) started = true; return started; }, 40000);
+      if (!started) { clearInterval(watch); return report('friends-play', false, `the play-fight never started (${[m, c].map(x => `${x.id} ${x.state} on ${x.surface.type}`).join(', ')})`); }
       const phases = [];
       const seen = await until(() => { const e = part.episode('molly'); if (e && phases.at(-1) !== e.phase) phases.push(e.phase); return !e && phases.length > 0; }, 30000);
       const released = !m.eng || m.eng.kind !== 'play';

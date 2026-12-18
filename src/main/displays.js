@@ -99,9 +99,16 @@ function frameTouches(frame, b, margin = FRAME_MARGIN) {
     frame.floaties.some(f => near(f.x, f.y));
 }
 
+// Does this frame carry snow news that every visible screen needs, with or without a cat on it? The surfaces (an object, or null for their end),
+// the pile depths (they are resent every few seconds, so a screen that was covered or just created catches up) and a puff (the window it fell off
+// can be on a screen with no cat).
+function frameCarriesSnow(frame) {
+  return frame.snow !== undefined || frame.pile !== undefined || (Array.isArray(frame.puffs) && frame.puffs.length > 0);
+}
+
 function displayLabel(d, primaryId) {
   const w = Math.round(d.size.width * d.scaleFactor), h = Math.round(d.size.height * d.scaleFactor);
   return `${d.label || 'Display'} · ${w}×${h}${d.id === primaryId ? ' (main)' : ''}`;
 }
 
-module.exports = { pickDisplay, toLocalDip, pixelBounds, physToDip, dipToPhys, isFullscreen, displayIsCovered, loginItemOptions, frameTouches, displayLabel };
+module.exports = { pickDisplay, toLocalDip, pixelBounds, physToDip, dipToPhys, isFullscreen, displayIsCovered, loginItemOptions, frameTouches, frameCarriesSnow, displayLabel };

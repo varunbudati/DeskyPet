@@ -449,6 +449,7 @@ label.lbl { display: block; }
 .diag-text { margin: 12px 0 0; padding: 10px 12px; max-height: 220px; overflow: auto; background: var(--bg); border: 3px solid var(--edge); color: var(--text); font: 11.5px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; user-select: text; }
 .diag-text[hidden], .help-box .btn[hidden], .help-box .note[hidden] { display: none; }
 .switch-row[hidden] { display: none; }
+.switch-row.fall-row { flex-direction: column; align-items: stretch; gap: 6px; cursor: default; }
 .settings-page .energy { margin: 12px 0 0; }
 .settings-page .energy + .field { margin-top: 20px; }
 .help-box #reset-q + .row { margin-top: 10px; }

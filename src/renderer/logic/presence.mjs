@@ -48,10 +48,13 @@ export const localHour = d => (d instanceof Date && Number.isFinite(d.getTime())
 // A number of seconds from an untrusted source: finite and >= 0, else 0.
 export const cleanSeconds = v => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
 
-// Does the clock now say a morning stretch is due? `prevHour` null = the first reading since the app started.
-// Night turning into day, or the first reading of a morning, and never twice for one date (`doneDate`).
-export function morningDue({ prevHour, hour, date, doneDate }) {
-  if (!Number.isFinite(hour) || !date || date === doneDate || isNight(hour)) return false;
-  if (prevHour == null) return hour >= MORNING.from && hour < MORNING.to;
-  return isNight(prevHour);
+// Is the clock inside the morning window (06:00 to 11:00)?
+export const inMorning = hour => Number.isFinite(hour) && hour >= MORNING.from && hour < MORNING.to;
+
+// Does the clock now say a morning stretch is due? Only inside the morning window, only for a valid date that sorts after the
+// latest done date (one stretch per date, never for an older one), and never at night.
+export function morningDue({ hour, date, doneDate }) {
+  if (!inMorning(hour) || isNight(hour)) return false;
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  return date > (doneDate || '');
 }

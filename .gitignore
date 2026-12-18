@@ -10,3 +10,4 @@ __pycache__/
 ci-out/
 /cutout/
 /tools/model-renders/
+ci-checks/

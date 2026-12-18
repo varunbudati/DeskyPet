@@ -34,6 +34,51 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # Production dependencies only: a high or critical advisory fails the job. The full list below is for the log.
+      - name: npm audit (production dependencies, high and above)
+        run: npm audit --omit=dev --audit-level=high
+      - name: npm audit (everything, report only)
+        shell: bash
+        run: npm audit || true
+      # The page checks drive headless Chrome for 30 minutes or more, which a private repository's free Windows minutes
+      # count twice: public repository only. Each step has its own port; each script starts and stops its own server.
+      # CHECK_OUT: what a person needs to see why a check failed (the failing lines, the page dump, the end of Chrome's log).
+      - name: Pixel snapshots
+        if: github.repository == 'varunbudati/DeskyPet'
+        shell: bash
+        env:
+          PORT: '8761'
+          PIXEL_BUDGET: '180000'
+          CHECK_OUT: ci-checks
+        run: |
+          mkdir -p ci-checks
+          bash tools/check-pixels.sh compare 2>&1 | tee ci-checks/pixels.log
+      - name: App window checks
+        if: github.repository == 'varunbudati/DeskyPet'
+        shell: bash
+        env:
+          PORT: '8762'
+          CHECK_OUT: ci-checks
+        run: |
+          mkdir -p ci-checks
+          bash tools/run-app-checks.sh 2>&1 | tee ci-checks/app-checks.log
+      - name: Cat behaviour scenarios
+        if: github.repository == 'varunbudati/DeskyPet'
+        shell: bash
+        env:
+          PORT: '8763'
+          CHECK_OUT: ci-checks
+        run: |
+          mkdir -p ci-checks
+          bash tools/run-scenarios.sh 2>&1 | tee ci-checks/scenarios.log
+      - name: Keep the failing checks
+        if: failure() && github.repository == 'varunbudati/DeskyPet'
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-failures
+          path: ci-checks/
+          retention-days: 7
+          if-no-files-found: ignore
       # The installer builds and the update click-through take minutes, which a private
       # repository's free Windows minutes count twice: public repository only.
       - name: Install, then update through Download and install

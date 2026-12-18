@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createBrain } from '../src/renderer/logic/brain.mjs';
 import { loadCats } from '../src/main/catstore.mjs';
@@ -41,9 +42,9 @@ test('engage: PRIORITY and CLASS cover every kind; equal priority never interrup
   assert.deepEqual([...KINDS].sort(), Object.keys(MAX).sort());
   assert.deepEqual([...KINDS].sort(), Object.keys(E.INTERRUPTIBLE).sort());
   // the table of the plan, verbatim
-  assert.deepEqual({ ...PRIORITY }, { idlesleep: 1, bed: 1, cuddle: 1, 'nap-beside': 1, play: 2, ambush: 2, startle: 2, birdwatch: 2, greet: 3, laser: 3, treat: 3, toy: 4 });
-  assert.deepEqual({ ...CLASS }, { idlesleep: 'durable', bed: 'durable', cuddle: 'transient', 'nap-beside': 'transient', play: 'transient', ambush: 'transient', startle: 'transient', birdwatch: 'transient', greet: 'transient', laser: 'transient', treat: 'transient', toy: 'transient' });
-  assert.deepEqual({ ...MAX }, { idlesleep: Infinity, bed: Infinity, cuddle: 30, 'nap-beside': 30, play: 25, ambush: 40, startle: 2, birdwatch: 45, greet: 12, laser: 150, treat: 40, toy: 3 });
+  assert.deepEqual({ ...PRIORITY }, { idlesleep: 1, bed: 1, cuddle: 1, 'nap-beside': 1, snowwatch: 1, play: 2, ambush: 2, startle: 2, birdwatch: 2, greet: 3, laser: 3, treat: 3, toy: 4 });
+  assert.deepEqual({ ...CLASS }, { idlesleep: 'durable', bed: 'durable', cuddle: 'transient', 'nap-beside': 'transient', play: 'transient', ambush: 'transient', startle: 'transient', birdwatch: 'transient', greet: 'transient', laser: 'transient', treat: 'transient', toy: 'transient', snowwatch: 'transient' });
+  assert.deepEqual({ ...MAX }, { idlesleep: Infinity, bed: Infinity, cuddle: 30, 'nap-beside': 30, play: 25, ambush: 40, startle: 2, birdwatch: 45, greet: 12, laser: 150, treat: 40, toy: 3, snowwatch: 25 });
   assert.deepEqual({ ...E.LEVEL }, { calm: 5, user: 6, away: 7 });
   for (const held of KINDS) for (const want of KINDS) {
     const c = mk('a', { eng: { kind: held, t0: 100, partner: null, max: MAX[held] } });
@@ -186,6 +187,36 @@ test('engage: partner missing/asymmetric/airborne ends both (pure)', () => {
   }
 });
 
+test('engage: an airborne, held or steered partner frees the other cat finite, whatever she was doing, and her own state stays with whoever owns it (pure)', () => {
+  // (1.9.0 ruling: the airborne/held/steered partner's own break is reported as 'partner', not 'world'/'held'/'steer'; only 'sit' was tried)
+  const cases = [
+    ['airborne', (b) => { b.state = 'fall'; b.surface = { type: 'air' }; }, null],
+    ['airborne by state only', (b) => { b.state = 'jump'; }, null],
+    ['held', (b) => { b.state = 'held'; b.surface = { type: 'air' }; }, null],
+    ['held by the context', (b, ctx) => { ctx.held = 'b'; }, null],
+    ['steered', (b, ctx) => { ctx.steered = 'b'; }, null],
+  ];
+  for (const leader of ['sit', 'stand', 'walk', 'bat', 'bellyroll', 'loaf']) {
+    for (const [name, mutate] of cases) {
+      const a = mk('a', { state: leader, dur: Infinity }), b = mk('b', { state: 'sit', dur: Infinity });
+      start(a, 'play', { partner: 'b', now: 100 }); start(b, 'play', { partner: 'a', now: 100 });
+      const ctx = mkCtx([a, b]);
+      const hooks = [];
+      ctx.onBreak = (c, kind, reason) => hooks.push(`${c.id}:${kind}:${reason}`);
+      mutate(b, ctx);
+      const bState = [b.state, b.dur, b.surface.type];
+      const out = sweep([a, b], ctx);
+      const label = `${leader} leader, ${name} partner`;
+      assert.deepEqual(out.map(x => `${x.id}:${x.reason}`), ['a:partner'], `${label}: she is released as 'partner' and nothing else is reported`);
+      assert.deepEqual(hooks.sort(), ['a:play:partner', 'b:play:partner'], `${label}: the partner's own break is 'partner' too`);
+      assert.equal(a.eng, null, label); assert.equal(b.eng, null, `${label}: nobody keeps a stale engagement`);
+      assert.ok(Number.isFinite(a.dur), `${label}: she is not left in an Infinity state`);
+      assert.deepEqual(ctx.settled.map(x => x[0]), ['a'], `${label}: only the free cat is settled`);
+      assert.deepEqual([b.state, b.dur, b.surface.type], bState, `${label}: the airborne/held/steered cat's own state is not touched`);
+    }
+  }
+});
+
 test('engage: ceiling interrupts an Infinity state after max seconds (pure) and a durable kind never times out', () => {
   const a = mk('a', { state: 'sleep', dur: Infinity }), b = mk('b', { state: 'sleep', dur: Infinity });
   start(a, 'play', { partner: 'b', now: 100 }); start(b, 'play', { partner: 'a', now: 100 });
@@ -282,6 +313,27 @@ test('engage: a steered cat is not eligible, so no part can pick her', () => {
   assert.equal(r.t.api.engage.eligible(r.cat('molly')), false);
   assert.equal(r.t.api.engage.canStart(r.cat('ciggy'), 'play', r.cat('molly')), false);
   assert.equal(r.t.api.engage.eligible(r.cat('ciggy')), true);
+});
+
+test('engage: a partner knocked airborne mid-play frees the leader finite, both are released, nothing points at a cat who has moved on', () => {
+  for (const leader of ['molly', 'ciggy']) {
+    const other = leader === 'molly' ? 'ciggy' : 'molly';
+    const r = rig();
+    const [m, c] = r.pair('play', leader, other);
+    const lead = r.cat(leader), prey = r.cat(other);
+    r.run(0.1);
+    assert.ok(lead.eng && prey.eng);
+    r.t.log.length = 0;
+    r.t.api.startFall(prey);   // her window went, a drag, a launch: she is in the air
+    r.run(0.1);
+    assert.equal(lead.eng, null, `${leader} leading: released`); assert.equal(prey.eng, null, 'and so is the one who fell');
+    assert.ok(finite(lead) && ['sit', 'loaf'].includes(lead.state), `${lead.state} ${lead.dur}`);
+    assert.ok(['fall', 'land', 'stand', 'sit'].includes(prey.state) && finite(prey), `the faller falls and lands on her own: ${prey.state} ${prey.dur}`);
+    assert.ok(r.t.log.some(x => x[0] === leader && x[1] === 'play' && x[2] === 'partner'), JSON.stringify(r.t.log));
+    r.run(8);
+    assert.equal(invariants(r.brain.cats.values(), {}).length, 0);
+    assert.ok(finite(lead) && finite(prey));
+  }
 });
 
 test('engage: held cat released partner decides within 5 s', () => {
@@ -530,6 +582,101 @@ test('engage: a cuddle ends by itself for both, nobody keeps a stale engagement'
   r.run(25);
   assert.equal(m.eng, null); assert.equal(c.eng, null);
   assert.notEqual(m.state, 'cuddle'); assert.notEqual(c.state, 'cuddle');
+});
+
+test('engage: no cat ever ends a tick holding a cuddle engagement while her state is not cuddle (L18)', () => {
+  let stale = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    let clock = 100;
+    const brain = createBrain({ now: () => clock, random: seeded(seed), cats: starters, partFactories: [] });
+    brain.setSettings({ activity: 'playful' }); brain.setWorld({ windows: [], displays: [A] });
+    const m = brain.cats.get('molly'), c = brain.cats.get('ciggy');
+    c.x = m.x + 60; c.y = m.y; c.surface = { ...m.surface };
+    for (let s = 0; s < 60; s += 0.05) {
+      clock += 0.05; brain.tick();
+      for (const k of [m, c]) if ((k.eng?.kind === 'cuddle' || k.eng?.kind === 'nap-beside') && k.state !== 'cuddle') stale++;
+    }
+  }
+  assert.equal(stale, 0);
+});
+
+test('engage: a cat the settings have hidden is not eligible, even through a reference taken before (L22)', () => {
+  const r = rig();
+  const c = r.cat('ciggy');
+  assert.equal(r.t.api.engage.eligible(c), true);
+  r.brain.setSettings({ cats: { pumpkin: { shown: false }, ciggy: { shown: false } } });
+  assert.equal(r.brain.cats.has('ciggy'), false, 'she left the map');
+  assert.equal(r.t.api.engage.eligible(c), false, 'and the stale reference is refused');
+});
+
+test('engage: start() takes a max, and never replaces a higher-level engagement with a lower one (L23)', () => {
+  const c = mk('a');
+  assert.equal(start(c, 'play', { now: 5, max: 7 }).max, 7);
+  for (const bad of [0, -1, NaN, Infinity, '9', null]) assert.equal(start(mk('b'), 'play', { max: bad }).max, MAX.play, String(bad));
+  const t = mk('c'); start(t, 'toy', { now: 1 });
+  assert.equal(start(t, 'bed', { now: 2 }), null, 'a bed (level 1) cannot take a cat who is batting a toy (level 4)');
+  assert.equal(t.eng.kind, 'toy', 'her engagement is left alone');
+  const q = mk('d'); start(q, 'cuddle', { now: 1 });
+  assert.equal(start(q, 'nap-beside', { now: 2 }).kind, 'nap-beside', 'equal level: the cuddle grows into a nap, as friends does');
+  const l = mk('e'); start(l, 'idlesleep', { now: 1 });
+  assert.equal(start(l, 'toy', { now: 2 }).kind, 'toy', 'a higher level replaces');
+});
+
+test('brain: a part cannot overwrite a core frame key, and its own keys still arrive (L25)', () => {
+  const brain = createBrain({ now: () => 100, random: seeded(3), cats: starters, partFactories: [() => ({ kinds: ['x'], frame: () => ({ cats: 'x', rate: -1, snow: 'x', toy: 'x', bird: { x: 1 } }) })] });
+  brain.setSettings({ activity: 'playful' }); brain.setWorld({ windows: [], displays: [A] });
+  const f = brain.tick();
+  assert.ok(Array.isArray(f.cats), 'cats is the core one');
+  assert.ok(f.rate > 0, 'rate is the core one');
+  assert.notEqual(f.snow, 'x'); assert.notEqual(f.toy, 'x');
+  assert.deepEqual(f.bird, { x: 1 });
+});
+
+test('brain: a part may replace a core frame key only by declaring it in frameOverrides (windowplay\'s toy on a window)', () => {
+  const mk2 = over => createBrain({ now: () => 100, random: seeded(3), cats: starters, partFactories: [() => ({ kinds: ['x'], frame: () => ({ toy: { x: 9, y: 9 } }), ...over })] });
+  const plain = mk2({}), declared = mk2({ frameOverrides: ['toy'] });
+  for (const b of [plain, declared]) { b.setSettings({ activity: 'playful' }); b.setWorld({ windows: [], displays: [A] }); }
+  assert.equal(plain.tick().toy, null, 'undeclared: the core value stays');
+  assert.deepEqual(declared.tick().toy, { x: 9, y: 9 }, 'declared: the part\'s value wins');
+});
+
+test('brain: api.part(kind) hands out flags only, never the part (L137)', () => {
+  let seen = null;
+  const brain = createBrain({ now: () => 100, random: seeded(3), cats: starters, partFactories: [
+    () => ({ kinds: ['laser'], on: true, toggle() { throw new Error('reached'); }, secret: 1 }),
+    api => { seen = api; return null; },
+  ] });
+  const v = seen.part('laser');
+  assert.deepEqual(Object.keys(v).sort(), ['on', 'out', 'sleepy']);   // [P] out added, P-1
+  assert.equal(v.on, true); assert.equal(v.sleepy, false); assert.equal(v.out, false);
+  assert.equal(v.toggle, undefined); assert.equal(v.secret, undefined);
+  assert.ok(Object.isFrozen(v));
+  assert.equal(seen.part('laser'), v, 'one cached view per kind: no allocation per call');
+  assert.equal(seen.part('nope'), null);
+  assert.equal(brain.part('laser').secret, 1, 'the app wiring (brain.part) still gets the part');
+});
+
+test('engage: the brain API\'s finish leaves a finite state even for an endless idlesleep cat (L17: the no-ctx path is not reachable from the app)', () => {
+  const r = rig({ hide: ['pumpkin', 'ciggy'] });
+  const c = r.cat('molly');
+  r.t.api.set(c, 'sleep', Infinity); r.t.api.engage.start(c, 'idlesleep');
+  r.t.api.engage.finish(c);
+  assert.equal(c.eng, null);
+  assert.ok(finite(c));
+});
+
+test('engage: a toss does not take a cuddling pair, and ARCHITECTURE rule 8 says who it does take (L21)', () => {
+  const r = rig({ hide: ['pumpkin'] });
+  const [m, c] = cuddlePair(r);                                  // a real cuddle, state 'cuddle'
+  r.brain.setCursor(m.x + 100, m.y - 50); r.brain.tossToy();
+  const batters = new Set();
+  r.run(10, () => { for (const x of r.brain.cats.values()) if (x.state === 'bat') batters.add(x.id); });
+  assert.equal(batters.size, 0, 'a cuddle (level 1) is not interrupted by a toss');
+  const doc = readFileSync(new URL('../docs/ARCHITECTURE.md', import.meta.url), 'utf8');
+  const rule8 = doc.split('\n').find(l => l.startsWith('8. **The toy**'));
+  assert.ok(rule8, 'rule 8 exists');
+  assert.ok(/bed/.test(rule8) && /cuddl/.test(rule8) && /idlesleep/.test(rule8), 'it names the exceptions: the bed, a cuddle, idlesleep');
+  assert.ok(!/not the laser, not calm/.test(rule8), 'the old wording is gone');
 });
 
 test('engage: steering or petting a cuddling cat ends it for both; a grabbed one too', () => {

@@ -2,13 +2,14 @@
 // every display. No DOM: the main process runs it and sends each frame to the
 // per-display overlays, which only draw. Coordinates are global DIPs.
 import { computeWorld, surfaceUnder, clampToFloor, floorById, floorAt } from './surfaces.mjs';
-import { chooseAction, wantsCuddle, spanOf, ledgesAbove, ledgeAboveAt, surfaceBelowAt, climbOption, planRoam, floorBeside, HOP_DX, HOP_DY, IDENTITY, combineMods } from './behavior.mjs';
+import { chooseAction, wantsCuddle, spanOf, ledgesAbove, ledgeAboveAt, surfaceBelowAt, climbOption, planRoam, floorBeside, HOP_DX, HOP_DY, IDENTITY, combineModsList } from './behavior.mjs';
 import { attachTo, followAttachment, walkStep } from './attach.mjs';
 import { normalizeSettings, isShown, catSize, catScale } from './settings.mjs';
 import { MAX_SHOWN, DEFAULT_TRAITS } from './catdef.mjs';
 import { metrics, resolvePose, poseList } from './metrics.mjs';
 import { findPairs } from './pairing.mjs';
 import { winterActive, surfacesEqual } from './snow.mjs';
+import { createFallClock } from './snowfall.mjs';
 import { cushionPosition, cushionSpot, rollMouse, TOY } from './props.mjs';
 import * as E from './engage.mjs';
 import { PART_FACTORIES, MOD_SOURCES } from './parts/index.mjs';
@@ -32,12 +33,13 @@ const EXIT_GAP = 0.7;          // s between one cat leaving (or returning) and t
 // `now` is the brain's own clock (main freezes it while the PC is locked or asleep); `wall` is the clock for
 // things that must end on time anyway (Settle down), by default the same as `now`.
 // `partRandom` feeds the behaviour parts' own random streams (api.random(kind)), so the main `random` sequence of a cat who
-// takes part in nothing new is untouched. `partFactories` / `modSources` default to the registry (logic/parts/index.mjs); tests pass their own.
-export function createBrain({ now = () => performance.now() / 1000, wall = now, random = Math.random, pickRandom = Math.random, partRandom = Math.random,
+// takes part in nothing new is untouched. `fallRandom` is the falling-snow clock's own random (never the three above, so seeded runs are unchanged);
+// `snowing` (tests, the simulator) replaces the value api.snowing() returns, not frame.snow.fall. `partFactories` / `modSources` default to the registry (logic/parts/index.mjs); tests pass their own.
+export function createBrain({ now = () => performance.now() / 1000, wall = now, random = Math.random, pickRandom = Math.random, partRandom = Math.random, fallRandom = Math.random, snowing = null,
   cats: defs = [], today = () => new Date(), partFactories = PART_FACTORIES, modSources: extraMods = MOD_SOURCES } = {}) {
   let catDefs = defs;
   let settings = normalizeSettings(undefined);
-  let gov = { restMs: 250, movingMs: 50, cap3d: 60 };   // the energy governor's limits (main sets them; never saved)
+  let gov = { restMs: 250, movingMs: 50, cap3d: 60, saver: false };   // the energy governor's limits (main sets them; never saved)
   let reduced = false;   // reduce motion (main decides from the setting and the OS): calm, no screen-to-screen walks, no pointer chasing
   let awayWanted = false;   // main's away model: the cats are off the desktop (hidden, or a presentation); they walk out, and stroll back when this clears
   let world = null;
@@ -63,15 +65,16 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
   /* ---------- engagements and parts (see engage.mjs and parts/index.mjs) ---------- */
 
   // The parts' hooks, grouped by name (filled once, at the end of createBrain; empty = no part, no cost).
-  const hooks = { decide: [], update: [], tick: [], cursor: [], input: [], world: [], settings: [], frame: [], decorate: [], moving: [], activities: [], finish: [], breakAll: [] };
+  const hooks = { decide: [], update: [], tick: [], cursor: [], input: [], world: [], settings: [], frame: [], decorate: [], moving: [], activities: [], finish: [], breakAll: [], steer: [] };
   const ownerOf = new Map();     // engagement kind -> the part that owns it
   const modSources = [];         // (cat) -> partial mods | null
   const speedOf = c => (modSources.length ? modsFor(c).speed : 1);
+  const modsScratch = [];        // modsFor's list, reused every call: combineModsList keeps nothing of it, and no source asks for another cat's mods
   function modsFor(c) {
     if (!modSources.length) return IDENTITY;
-    let list = null;
-    for (const src of modSources) { const m = src(c); if (m) (list ??= []).push(m); }
-    return list ? combineMods(...list) : IDENTITY;
+    modsScratch.length = 0;
+    for (const src of modSources) { const m = src(c); if (m) modsScratch.push(m); }
+    return modsScratch.length ? combineModsList(modsScratch) : IDENTITY;
   }
   // The context engage.mjs asks about, one object refreshed in place (no allocation per tick).
   const eng = {
@@ -80,6 +83,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     blocked: id => !!world && world.blocked.has(id),
     displayOf: c => (world ? displayOf(c) : null),
     cat: id => cats.get(id),
+    isShown: c => isShown(settings, c.id),   // a cat the settings hid leaves `cats` in the same call; this covers a reference held across it (L22)
     settle(c, mode) {   // how a released cat carries on: she stands (and decides next tick) or rests a few seconds
       if (mode === 'stand') return set(c, 'stand', 0);
       if (mode === 'rest') set(c, random() < 0.5 ? 'sit' : 'loaf', rand(2, 4));
@@ -110,6 +114,8 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
   // so an overlay that opened late catches up; the frame is structured-cloned to every overlay, so this is worth it.
   let snowSent, snowRev = 0, snowSentAt = -1e9;   // snowSent: what the last revision said (undefined: nothing sent yet; null: no snow)
   const SNOW_RESEND = 5;
+  const fall = createFallClock({ random: fallRandom });   // falling snow: when and how hard; `level` is 0 none, 1 light, 2 heavy, as of the last tick
+  let level = 0;
   let winterAt = -1e9, winter = false;
   const snowSeason = t => {
     if (settings.snow === 'off') return false;
@@ -670,9 +676,12 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
         if (r.fall) { startFall(c); break; }
         c.x = r.x; c.y = r.y;
         if (el >= c.dur) {
+          const e = c.eng;
           if (c.state === 'pet' || c.state === 'bellyroll') set(c, 'sit', rand(2, 4));
           else if (c.state === 'sleep') set(c, 'stretch', 1.5);
           else decide(c);
+          // L18: a cuddle that ends by its own timer leaves no engagement behind (cleared AFTER the transition, so no hook loses her)
+          if (e && c.eng === e && (e.kind === 'cuddle' || e.kind === 'nap-beside') && c.state !== 'cuddle') c.eng = null;
         }
       }
     }
@@ -772,12 +781,24 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     }
     return st;
   };
+  // api.part(kind): one frozen, cached view per kind with only the flags other parts may read (L137).
+  const flagViews = new Map();
+  function flagsOf(kind) {
+    const have = flagViews.get(kind);
+    if (have) return have;
+    if (!ownerOf.get(kind)) return null;
+    const view = Object.freeze({
+      get on() { return !!ownerOf.get(kind)?.on; }, get out() { return !!ownerOf.get(kind)?.out; }, get sleepy() { return !!ownerOf.get(kind)?.sleepy; },
+    });
+    flagViews.set(kind, view);
+    return view;
+  }
   const api = {
     now, rand, random: partStream, cats, view, set, walkTo, jumpTo, land, startFall, spaced, halfWidth, sizeOf, floaty,
     displayOf: c => (world ? displayOf(c) : null), world: () => world, settings: () => settings, calm: () => !!quietUntil, wall,
     // The calm engine, for the focus part: begin a focus session's calm / end it (the cats wake with a stretch) / the break's Playful.
     quiet: { begin: () => beginQuiet(Infinity, true), end: () => endQuiet(), playful: on => { breakPlay = !!on; } },
-    reduced: () => reduced, steeredId: () => steered, modsOf: modsFor, part: kind => ownerOf.get(kind) || null,   // part(kind): another part's public object (the laser session flag), read lazily
+    reduced: () => reduced, snowing: () => (snowing ? snowing() : level), snowSeason: () => snowSeason(now()), steeredId: () => steered, modsOf: modsFor, part: kind => flagsOf(kind),   // part(kind): flags of another part (`on`, `out`, `sleepy`), read lazily; never the part itself
     toy: { get: () => toy, set: t => { toy = t; } },   // the toy is core state; windowplay takes one that lands on a window top and hands it back to fall
     engage: {
       PRIORITY: E.PRIORITY, CLASS: E.CLASS, MAX: E.MAX,
@@ -881,11 +902,16 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
 
     // The energy governor's limits (main sets them; never saved). Defaults are the normal rates.
     setGovernor(g = {}) {
-      gov = { restMs: g.restMs > 0 ? g.restMs : 250, movingMs: g.movingMs > 0 ? g.movingMs : 50, cap3d: g.cap3d > 0 ? g.cap3d : 60 };
+      gov = { restMs: g.restMs > 0 ? g.restMs : 250, movingMs: g.movingMs > 0 ? g.movingMs : 50, cap3d: g.cap3d > 0 ? g.cap3d : 60, saver: !!g.saver };
     },
 
     // Reduce motion (main decides from the setting and the OS): the 'reduced' activity, no chasing the pointer. Steering is the user's own.
     setReduceMotion(on) { reduced = !!on; },
+    // Falling snow. snowLevel(): 0 none, 1 light, 2 heavy, as of the last tick (0 before any tick, out of season, Off, Reduce motion,
+    // on battery, no cat out). letItSnow(): a heavy fall for HEAVY_SECONDS of brain time; false (nothing changed) out of season or Off.
+    snowLevel() { return level; },
+    snowSeason() { return snowSeason(now()); },
+    letItSnow() { if (!snowSeason(now()) || settings.fallingSnow === 'off') return false; fall.letItSnow(now()); return true; },
 
     // Main always sends whole settings, so `cats` (when given) replaces the
     // per-cat entries outright: a cat main forgot (removed) is forgotten here too.
@@ -989,6 +1015,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       if (!AIRBORNE.has(c.state)) set(c, 'stand', 0);   // a held cat stays held; an airborne one finishes her move
       steered = id;
       steer = { mode: 'key', down: new Set(), lastInput: now(), cursorAtKey: cursor && { ...cursor }, nextPlan: 0 };
+      for (const p of hooks.steer) p.steer(id);   // a part that must end when steering starts (the laser) says so here
     },
 
     // Held keys and newly pressed ones (see the plan); any key counts as input and switches to keys.
@@ -1054,9 +1081,10 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       });
       // Winter only, and only while a cat is out: the floors and window tops the overlay lays snow on.
       const snowWanted = !!(world && frameCats.length && snowSeason(t));
+      level = snowWanted ? fall.level(t, { mode: settings.fallingSnow, season: true, calm: reduced || gov.saver }) : 0;
       let snowField;
-      if (snowSent === undefined || (snowWanted ? !surfacesEqual(snowSent, world) : snowSent !== null)) {
-        snowRev++; snowSent = snowWanted ? { floors: world.floors, ledges: world.ledges, covers: world.covers } : null; snowField = snowSent; snowSentAt = t;
+      if (snowSent === undefined || (snowWanted ? (!surfacesEqual(snowSent, world) || snowSent.fall !== level) : snowSent !== null)) {
+        snowRev++; snowSent = snowWanted ? { floors: world.floors, ledges: world.ledges, covers: world.covers, fall: level } : null; snowField = snowSent; snowSentAt = t;
       } else if (t - snowSentAt > SNOW_RESEND) { snowField = snowSent; snowSentAt = t; }
       // One cuddle picture per pair, chosen here so every display draws the same one: a new one,
       // never the last, each time a pair starts cuddling, kept while it stays together.
@@ -1099,7 +1127,8 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
         rate: Math.min(held ? 16 : moving ? Math.min(settings.look === '3d' ? Math.round(1000 / Math.min(settings.fps3d || 30, gov.cap3d)) : gov.movingMs, steered ? 33 : Infinity) : gov.restMs, loopRate()),
       };
       // Part-owned frame keys (bird, laser, bed, focus): absent unless a part is active.
-      if (hooks.frame.length) for (const p of hooks.frame) { const extra = p.frame(t, frameCats); if (extra) Object.assign(frame, extra); }
+      // A part may add only keys the core frame does not have (L25), plus the ones it declares in `frameOverrides` (windowplay's toy on a window).
+      if (hooks.frame.length) for (const p of hooks.frame) { const extra = p.frame(t, frameCats); if (extra) for (const k of Object.keys(extra)) if (!(k in frame) || p.frameOverrides?.includes(k)) frame[k] = extra[k]; }
       return frame;
     },
   };

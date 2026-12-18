@@ -1,5 +1,5 @@
 // Re-records the README media (docs/images/hero.gif, looks-*.gif, do-*.gif) from the simulator's scripted scenes.
-//   python -m http.server 8765 --bind 127.0.0.1       (from the repo root, in another terminal)
+//   python tools/serve.py 8765                           (from the repo root, in another terminal)
 //   node tools/make-showcase.mjs [--base http://127.0.0.1:8765] [--out docs/images] [--only hero|looks|clips] [--tmp dir]
 // Needs Chrome (see tools/record-gif.mjs; its own encoder writes the GIFs, so no ffmpeg). The scenes are scripted (tools/showcase-director.mjs),
 // so every run shows the same thing. The clips are cut from the hero recording using the scene's own beat times.

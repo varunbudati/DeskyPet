@@ -6,14 +6,16 @@
 // The session is part state (`activities().laser` is its one authoritative flag; the tray checkbox follows it). Each chasing cat holds the
 // engagement `laser` (priority 3, transient, max 150 s, released with a short rest). A hop up or down is airborne, so the engagement
 // ends at take-off and a landed cat takes it up again from `decide` (no new crouch within 4 s). Everything that ends a session is one of:
-// the core's breakAll (pause, away, hide, calm start, no screen), steering starting (watched in `tick`: there is no start hook), calm
-// being on, no cat left on screen, the 2 minute cap, or `stop()`.
+// the core's breakAll (pause, away, hide, calm start, no screen), steering starting (the `steer` hook), no cat left on screen, the 2
+// minute cap, or `stop()`. A treat that is out refuses a start (and the treat's own tick would end the biscuit otherwise).
 //
 // Clicks: the cats stop `half-width + 16 px` short of the dot (logic/laser.mjs bodyBox, the widest picture she can be showing), so a
 // click the user makes at the pointer never lands on a cat. The dot is an overlay extra (extras/laser.mjs) and is never hit-tested.
 // Reduce motion: the dot shows, nobody chases. Shy cats (modsOf(c).flees) watch from where they are. Her `laser` multiplier is the
 // chance she notices each check (below 1) and the speed of her crouch. Sleeping, cuddling, bed and idlesleep cats ignore it; a cat in a
-// play fight or lying in wait is taken out of it (the core's priority rule), her partner released finite.
+// play fight or lying in wait is taken out of it (the core's priority rule), her partner released finite. Cats that are not engaged (still
+// pointer, shy gazers, muted for 4 s, play, ambush, airborne) can stand under a parked pointer, as for any click on a cat (by design: she
+// can always be petted).
 import { spanOf, climbOption, planRoam } from '../behavior.mjs';
 import { surfaceUnder, floorById, clampToFloor } from '../surfaces.mjs';
 import * as L from '../laser.mjs';
@@ -47,6 +49,7 @@ export const create = api => {
     if (api.settings().paused) return 'paused';
     if (api.steeredId() != null) return 'steering';
     if (api.calm()) return 'calm';
+    if (api.part('treat')?.out) return 'treat';   // the biscuit and the dot never run together (the tray disables each while the other is on)
     if (!api.engage.eligible(PROBE)) return 'away';   // hidden or presenting: the cats are leaving, whatever a held cat on screen might make of it
     for (const c of api.cats.values()) if (present(c)) return null;
     return 'away';                       // nobody is out
@@ -113,6 +116,9 @@ export const create = api => {
     return l ? Math.min(Math.max(x, l.x0 + hw), Math.max(l.x0 + hw, l.x1 - hw)) : null;
   }
 
+  // Is what a hop would land on (a surfaceUnder result) on a screen a full-screen app covers?
+  const blockedUnder = (world, under) => !!world.blocked?.has(under.type === 'floor' ? under.id : world.ledges.find(l => l.id === under.id)?.display);
+
   function cross(c, tg) {
     const world = api.world(), q = rec(c), hw = api.halfWidth(c);
     if (q.hops >= L.MAX_HOPS) return gaze(c);
@@ -133,7 +139,7 @@ export const create = api => {
     const want = placeOn(c, tg, span) ?? sess.x;
     const x = L.downX(c, want);
     const under = surfaceUnder(world, x, c.y + 1);
-    if (world.blocked?.has(under.type === 'floor' ? under.id : world.ledges.find(l => l.id === under.id)?.display)) return gaze(c);
+    if (blockedUnder(world, under)) return gaze(c);
     const landX = landOn(under, x, hw);
     if (landX == null) return gaze(c);
     return leave(c, () => api.jumpTo(c, landX, under.y, under, 'hop'));
@@ -159,20 +165,22 @@ export const create = api => {
         const stopD = box(c).half + L.GAP, lo = span.x0 + hw, hi = span.x1 - hw;
         q.mute = t + 4;
         api.engage.interrupt(c, 'nospace');
-        const clear = [lo, hi, sess.x - stopD, sess.x + stopD].map(x => Math.min(hi, Math.max(lo, x))).filter(x => Math.abs(x - sess.x) >= stopD - 1)
-          .sort((a, b) => Math.abs(a - c.x) - Math.abs(b - c.x))[0];
+        const held = takenOn(c, tg), heldGap = hw * 1.2 * 0.9;   // the places other chasing cats hold are not clear
+        const cands = [lo, hi, sess.x - stopD, sess.x + stopD].map(x => Math.min(hi, Math.max(lo, x)))
+          .filter(x => Math.abs(x - sess.x) >= stopD - 1 && !held.some(o => Math.abs(o - x) < heldGap))
+          .sort((a, b) => Math.abs(a - c.x) - Math.abs(b - c.x));
+        const sameSide = cands.find(x => (x >= sess.x) === (c.x >= sess.x));   // a dash never crosses the dot
+        const clear = dash ? (sameSide ?? cands[0]) : cands[0];   // no same-side place: she walks across instead of dashing
         if (clear != null) {
-          if (Math.abs(clear - c.x) > 6) {
-            if (dash) { q.pounce = { t0: t, x0: c.x, tx: clear, dur: L.SKITTER_SECONDS }; api.set(c, 'stand', L.SKITTER_SECONDS); }
-            else { api.walkTo(c, clear); if (c.state === 'walk') c.data.run = true; }
-          }
+          // She walks (running) there: the engagement is already interrupted, and only an engaged cat's update hook plays a skitter.
+          if (Math.abs(clear - c.x) > 6) { api.walkTo(c, clear); if (c.state === 'walk') c.data.run = true; }
           return true;
         }
         if (c.surface.type === 'ledge') {   // a window top too short for her to stand clear on: she hops down beside it
           const x = L.downX(c, sess.x + (c.x >= sess.x ? 1 : -1) * (stopD + hw));
-          const under = surfaceUnder(world, x, c.y + 1), landX = landOn(under, x, hw);
+          const under = surfaceUnder(world, x, c.y + 1), landX = blockedUnder(world, under) ? null : landOn(under, x, hw);
           if (landX != null) return leave(c, () => api.jumpTo(c, landX, under.y, under, 'hop'));
-        } else {   // a floor with no room (a very narrow screen): to another screen if there is one
+        } else {   // a floor with no room beside the pointer (a very narrow screen): to another screen if there is one
           const plan = planRoam(api.view(c), world, rng, null, 1);
           if (plan) { q.hops++; return api.walkTo(c, plan.edgeX, { then: 'roam', plan }), true; }
         }
@@ -216,6 +224,7 @@ export const create = api => {
     if (c.eng) api.engage.interrupt(c, 'laser');   // a play fight or an ambush gives way; her partner is released finite
     api.engage.start(c, 'laser');
     const q = rec(c);
+    q.pounce = null;   // a leftover from an earlier chase never replays
     if (!quick && t - q.lastT > L.REGARD) {
       const dur = L.CROUCH / Math.min(1.4, Math.max(0.5, m));
       face(c); api.set(c, 'loaf', dur);
@@ -257,7 +266,7 @@ export const create = api => {
       const world = api.world();
       let someone = false;
       for (const c of api.cats.values()) if (present(c)) { someone = true; break; }
-      if (!world || !someone || api.calm() || api.settings().paused || api.steeredId() != null || t - sess.t0 >= L.SESSION) { stop(); return; }
+      if (!world || !someone || t - sess.t0 >= L.SESSION) { stop(); return; }
       if (!live(t)) {   // the dot has stood still: they lose interest (moving it brings them back)
         for (const c of api.cats.values()) if (c.eng?.kind === 'laser') api.engage.interrupt(c, 'bored');
         return;
@@ -307,6 +316,9 @@ export const create = api => {
     // Away, pause, calm, no screen: the core has ended every engagement; the session goes with them.
     breakAll() { stop(); },
 
+    // Steering starts (brain.steer(id) with an id): the session ends in the same call.
+    steer() { stop(); },
+
     decorate(c, out) {
       if (c.eng?.kind !== 'laser') return;
       const q = recs.get(c.id), t = api.now();
@@ -328,7 +340,7 @@ export const create = api => {
     },
 
     // `laser` is the session flag (what the tray checkbox shows, authoritative); `laserAvailable` is false while the item must be disabled and
-    // `laserWhy` says why ('pointer' | 'paused' | 'steering' | 'calm' | 'away', else null): the tray label names 'pointer'.
+    // `laserWhy` says why ('pointer' | 'paused' | 'steering' | 'calm' | 'treat' | 'away', else null): the tray label names 'pointer'.
     activities() {
       if (sess) return { laser: true, laserAvailable: true, laserWhy: null };
       const why = unavailable();

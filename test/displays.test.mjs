@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { pickDisplay, toLocalDip, isFullscreen, displayLabel } = require('../src/main/displays.js');
+const { pickDisplay, toLocalDip, isFullscreen, displayLabel, frameCarriesSnow } = require('../src/main/displays.js');
 
 const primary = { id: 1, label: 'Generic Monitor', bounds: { x: 0, y: 0, width: 1920, height: 1080 }, size: { width: 1920, height: 1080 }, scaleFactor: 2 };
 const side = { id: 2, label: 'Side Monitor', bounds: { x: 1920, y: 0, width: 2560, height: 1440 }, size: { width: 2560, height: 1440 }, scaleFactor: 1 };
@@ -207,4 +207,14 @@ test('displays: frameTouches includes bird, laser dot and bed', () => {
   assert.equal(frameTouches(ring, screenA), false);
   // absent keys and an empty ring list change nothing
   assert.equal(frameTouches(frameWith({ focus: { frac: 1, rings: [] } }), screenA), false);
+});
+
+test('frameCarriesSnow: a frame with snow (an object or null), a pile or a puff goes to every screen; an empty one does not', () => {
+  assert.equal(frameCarriesSnow({ cats: [], snow: { floors: [] } }), true);
+  assert.equal(frameCarriesSnow({ cats: [], snow: null }), true);
+  assert.equal(frameCarriesSnow({ cats: [], pile: { f: 3, w: {} }, pileRev: 2 }), true);
+  assert.equal(frameCarriesSnow({ cats: [], puffs: [{ n: 1, x0: 0, x1: 5, y: 9, step: 4 }] }), true);
+  assert.equal(frameCarriesSnow({ cats: [] }), false);
+  assert.equal(frameCarriesSnow({ snow: undefined, pile: undefined }), false);
+  assert.equal(frameCarriesSnow({ puffs: [] }), false);
 });
