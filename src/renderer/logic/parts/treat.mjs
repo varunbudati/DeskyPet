@@ -8,7 +8,7 @@
 // an engagement: she is invited again once she has landed), but not under reduced motion. Only the screen the treat is on is invited.
 //
 // It ends (a 'gone' event, the cats released finite) on anything the core's breakAll ends (pause, hide, presentation, calm, no screen), on
-// a blocked or unplugged display, on a laser session, with nobody left on screen, or 45 s after it landed if nobody ate it. Its y follows
+// a blocked or unplugged display, on a laser session (defensive: a laser start is refused while it is out), with nobody left on screen, or 45 s after it landed if nobody ate it. Its y follows
 // the floor every tick (the taskbar can move). It is not counted in the diary and never runs with the laser (the tray disables each while the
 // other is on). `listen(fn)` callbacks get { type: 'eaten' } or { type: 'gone' }.
 import { floorById, clampToFloor } from '../surfaces.mjs';
@@ -113,7 +113,7 @@ export const create = api => {
   function slotFor(c, f) {
     const hw = api.halfWidth(c);
     if (tr.side === 0) tr.side = c.x < tr.x ? -1 : 1;
-    const n = recs.size;
+    const n = [...recs.keys()].filter(id => id !== c.id && api.cats.get(id)?.eng?.kind === 'treat').length;   // the OTHER cats holding it now (a released cat's old record does not count)
     const out = hw * (1.5 + 1.4 * Math.floor(n / 2));
     const side = n % 2 === 0 ? tr.side : -tr.side;
     return clampToFloor(f, tr.x + side * out, hw);

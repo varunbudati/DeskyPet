@@ -10,7 +10,7 @@ import { bedHalf, bedSpot, bedPosition, bedPlan, bedLift, slotX, BED_RAISE, TWEE
 import { normalizeSettings } from '../src/renderer/logic/settings.mjs';
 import { findPairs } from '../src/renderer/logic/pairing.mjs';
 import { invariants } from '../src/renderer/logic/engage.mjs';
-import { create as createBed } from '../src/renderer/logic/parts/bed.mjs';
+import { create as createBed, PLACE_MAX_S } from '../src/renderer/logic/parts/bed.mjs';
 import { create as createFriends } from '../src/renderer/logic/parts/friends.mjs';
 import { create as createFocus } from '../src/renderer/logic/parts/focus.mjs';
 import { create as createBird } from '../src/renderer/logic/parts/bird.mjs';
@@ -153,7 +153,7 @@ test('bed: no pixel of the bed is ever reported as a hit (frame.bed has no hit p
   assert.ok(catAt.includes('TOY') && catAt.includes('sprites.get') && catAt.includes('cuddleSprites') && !/bed/i.test(catAt), 'catAt knows cats, pairs and the toy only');
   assert.ok(!/\bbed\b/i.test(overlay.replace(/\(bed, bird, laser dot, focus ring\)|bed, bird/g, '')), 'the overlay knows nothing of the bed');
   assert.ok(/pointerEvents: 'none'/.test(look), 'the canvases take no pointer events');
-  const main = readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  const main = readFileSync(new URL('../src/main/petinput.js', import.meta.url), 'utf8');   // the pet:input whitelist lives here since 1.11.0
   assert.ok(/\['pet', 'grab', 'release', 'pin', 'cancelPin'\]/.test(main), 'the input channel has no bed event');
   const r = rig({ seed: 11 });
   const f = runUntil(r, f => f.bed && f.bed.lip);
@@ -440,6 +440,18 @@ test('bed: placing on a window top, Esc cancels, pause cancels placing', () => {
   r.part().cancelPlace();
 });
 
+test('bed: placing ends by itself after PLACE_MAX_S, and the tray key follows', () => {
+  const r = rig({ bed: { on: false, x: null } });
+  assert.equal(r.part().beginPlace(), true);
+  r.run(PLACE_MAX_S - 2);
+  assert.equal(r.part().placing, true, 'still armed just before the limit');
+  r.run(4);
+  assert.equal(r.part().placing, false);
+  assert.equal(r.brain.activities.bed, false);
+  assert.equal(r.frame().placing, false);
+  assert.equal(r.part().beginPlace(), true, 'it can be armed again');
+});
+
 test('bed: a cat grab during placing ends placing first, then the grab goes ahead', () => {
   const r = rig({ bed: { on: true, x: 1200 } });
   r.run(1);
@@ -606,6 +618,32 @@ test('bed: away hides the bed and restores it; the sleepers walk out with the ca
   r.run(240);
   assert.ok(r.frame().bed.x === 1200);
   for (const id of ['molly', 'ciggy']) assert.ok(Number.isFinite(r.cat(id).x));
+  assert.equal(invariants(r.brain.cats, {}).length, 0);
+});
+
+test('bed: calm marks every occupant, so one whose nap was already endless wakes with a stretch when calm ends (L124)', () => {
+  const r = rig({ seed: 11 });
+  assert.ok(runUntil(r, () => ['molly', 'ciggy'].some(id => curled(r.cat(id))), 400));
+  const c = ['molly', 'ciggy'].map(r.cat).find(curled);
+  Object.assign(c, { state: 'sleep', dur: Infinity, t0: r.now() });
+  r.brain.toggleQuiet(); r.run(1);
+  assert.equal(curled(c), true, 'calm keeps her');
+  r.brain.toggleQuiet(); r.run(0.3);
+  assert.equal(c.eng, null, 'released');
+  assert.equal(c.state, 'stretch', 'with a stretch');
+  assert.ok(Number.isFinite(c.dur));
+});
+
+test('bed: a loaf that calm kept wakes with a stretch too, not straight into a decision (L124)', () => {
+  const r = rig({ seed: 11 });
+  assert.ok(runUntil(r, () => ['molly', 'ciggy'].some(id => curled(r.cat(id))), 400));
+  const c = ['molly', 'ciggy'].map(r.cat).find(curled);
+  Object.assign(c, { state: 'loaf', dur: 8, t0: r.now() });
+  r.brain.toggleQuiet(); r.run(1);
+  assert.equal(c.dur, Infinity);
+  r.brain.toggleQuiet(); r.run(0.3);
+  assert.equal(c.eng, null);
+  assert.equal(c.state, 'stretch');
   assert.equal(invariants(r.brain.cats, {}).length, 0);
 });
 

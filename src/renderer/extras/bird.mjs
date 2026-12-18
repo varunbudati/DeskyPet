@@ -31,6 +31,7 @@ export function create({ stage, setStyle }) {
       if (!b) return hide();
       const x = b.x - origin.x, y = b.y - origin.y;
       if (!(x > -MARGIN && y > -MARGIN && x < innerWidth + MARGIN && y < innerHeight + MARGIN)) return hide();
+      if (b.owner && (b.owner.x !== origin.x || b.owner.y !== origin.y)) return hide();   // another display's overlay draws it (near a seam both would)
       const look = settings.look, size = SIZE[settings.size] || SIZE.M;
       const crisp = look === 'pixel';
       const scale = crisp ? size.scale : size.photo * 3;

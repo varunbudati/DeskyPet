@@ -50,12 +50,41 @@ export function normalizeBonds(raw, knownIds = null) {
   return pruneBonds(normalizeSettings({ bonds: raw }).bonds, knownIds);
 }
 
-// The cat page's line for `cat`: "♥♥♥ Friends with Ciggy" for each cat she has bonded with (strongest first); '' when friendships are
-// off or nobody is a friend yet. `settings.bonds` is the saved map (numbers).
-export function fondLine(settings, cats, cat) {
-  if (settings?.friendship === false) return '';
-  const friends = cats.filter(o => o.id !== cat.id)
-    .map(o => ({ o, n: hearts(settings?.bonds?.[pairKey(cat.id, o.id)]) }))
-    .filter(f => f.n > 0).sort((a, b) => b.n - a.n);
-  return friends.map(f => `${'♥'.repeat(f.n)} Friends with ${f.o.name}`).join('   ');
+// Pairs faded by `seconds` of time the app was off (same rate as bondValue), rounded like toSaved, values at or under 0 dropped.
+export function fadeSaved(bonds, seconds) {
+  const loss = DECAY_PER_DAY * Math.max(0, Number.isFinite(seconds) ? seconds : 0) / DAY_S;
+  const out = {};
+  for (const [key, v] of Object.entries(bonds && typeof bonds === 'object' ? bonds : {})) {
+    const n = Math.round(Math.min(MAX_BOND, v - loss) * 100) / 100;
+    if (n > 0) out[key] = n;
+  }
+  return out;
 }
+
+// The settings patch that fades the saved friendships by the time since they were last written (`settings.bondsAt`, epoch ms), or null.
+// No stamp (an upgrade from 1.10.x) = only a stamp; a stamp in the future (clock set back) = restamp, no fade; under an hour = no write.
+export const FADE_MIN_S = 3600;
+export function bondsFadePatch(settings, nowMs) {
+  if (!Number.isFinite(nowMs)) return null;
+  const bonds = settings?.bonds && typeof settings.bonds === 'object' ? settings.bonds : {};
+  if (!Object.keys(bonds).length) return null;
+  const at = settings?.bondsAt;
+  if (!Number.isFinite(at) || at <= 0 || at > nowMs) return { bondsAt: Math.floor(nowMs) };
+  const seconds = (nowMs - at) / 1000;
+  if (seconds < FADE_MIN_S) return null;
+  return { bonds: fadeSaved(bonds, seconds), bondsAt: Math.floor(nowMs) };
+}
+
+// The cat page's friends, for `cat`: [{ hearts: "♥♥♥", name: "Ciggy" }] for each cat she has bonded with (strongest first); [] when
+// friendships are off or nobody is a friend yet. `settings.bonds` is the saved map (numbers). The page draws the hearts apart from the
+// words (the hearts are hidden from screen readers, "Friends with X" is read).
+export function fondParts(settings, cats, cat) {
+  if (settings?.friendship === false) return [];
+  return cats.filter(o => o.id !== cat.id)
+    .map(o => ({ o, n: hearts(settings?.bonds?.[pairKey(cat.id, o.id)]) }))
+    .filter(f => f.n > 0).sort((a, b) => b.n - a.n)
+    .map(f => ({ hearts: '♥'.repeat(f.n), name: f.o.name }));
+}
+
+// The same as one line: "♥♥♥ Friends with Ciggy" for each friend; '' when there is none.
+export const fondLine = (settings, cats, cat) => fondParts(settings, cats, cat).map(p => `${p.hearts} Friends with ${p.name}`).join('   ');

@@ -12,6 +12,14 @@ export function png({ withMeta = false, width = 2, height = 2 } = {}) {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), ...meta, chunk('IDAT', idat), chunk('IEND', Buffer.alloc(0))]);
 }
 
+// A 2x2 PNG with an sRGB chunk plus empty-ish chunks of the given types (for example 'iCCP', 'pHYs', 'sBIT'), each with a valid CRC.
+export function pngWithChunks(types) {
+  const base = png();
+  const at = 8 + 12 + 13;   // right after IHDR
+  const extra = [chunk('sRGB', Buffer.from([0])), ...types.map(t => chunk(t, Buffer.alloc(9, 1)))];
+  return Buffer.concat([base.subarray(0, at), ...extra, base.subarray(at)]);
+}
+
 const seg = (m, data) => Buffer.concat([Buffer.from([0xff, m, (data.length + 2) >> 8, (data.length + 2) & 255]), data]);
 
 // The payload of a real TIFF EXIF APP1 ('Exif\0\0' + header + IFD0 + data). IFD0 holds Make "SecretCam", an Orientation

@@ -79,7 +79,7 @@ const windowsFor = displays => displays.map((d, i) => ({ id: 100 + d.id, left: d
 
 function rig(displays, { seed = 7, windows = windowsFor(displays) } = {}) {
   let clock = 100;
-  const brain = createBrain({ now: () => clock, random: seeded(seed), partRandom: seeded(seed + 500), cats: starters });
+  const brain = createBrain({ now: () => clock, random: seeded(seed), partRandom: seeded(seed + 500), cats: starters, snowing: () => 0 });   // no snow: the run is the same in every season
   brain.setSettings({ activity: 'playful' });
   const state = { displays, windows };
   const push = () => brain.setWorld({ windows: state.windows, displays: state.displays.map(view) });

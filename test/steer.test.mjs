@@ -313,6 +313,28 @@ test('the first shortcut callback of a hold is a press edge even if a poll alrea
   assert.deepEqual(r.brain.inputs.at(-1).pressed, []);
 });
 
+test('stopping and starting again carries no key state over: an unpolled press, a held flag or a repeat from the last session are gone', () => {
+  const r = rig({ keys: () => new Set(['right']) });   // the key stays physically down across the stop
+  r.s.start('molly');
+  r.reg.get('Right')(); r.tick();
+  assert.deepEqual(r.brain.inputs.at(-1), { down: ['right'], pressed: ['right'] });
+  r.reg.get('Up')(); r.reg.get('Right')();   // presses fired but not yet polled when steering stops
+  r.s.stop();
+  assert.equal(r.reg.size, 0);
+  r.s.start('molly');
+  r.tick();
+  assert.deepEqual(r.brain.inputs.at(-1), { down: [], pressed: [] }, 'nothing carried over: no stale edge, and the still-down key needs a new shortcut press');
+  r.reg.get('Right')(); r.tick();
+  assert.deepEqual(r.brain.inputs.at(-1), { down: ['right'], pressed: ['right'] }, 'a new press is a press edge again (the old repeat record is gone)');
+  // the same by the repeat rule (no key state): the old session's repeat record must not make the first new press look like a repeat
+  const q = rig({ forceRepeat: true });
+  q.s.start('molly');
+  q.reg.get('Up')(); q.tick(10);
+  q.s.stop(); q.s.start('molly');
+  q.reg.get('Up')(); q.tick(10);
+  assert.deepEqual(q.brain.inputs.at(-1).pressed, ['up'], 'a press right after a restart is a fresh press, not a repeat of the last session\'s');
+});
+
 test('uses performance.now by default (monotonic)', async () => {
   const src = (await import('node:fs')).readFileSync(new URL('../src/main/steer.js', import.meta.url), 'utf8');
   assert.match(src, /perf_hooks/);

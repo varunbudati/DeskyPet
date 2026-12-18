@@ -1,7 +1,10 @@
 // Winter scene helpers (pure; no DOM). The season window, where a cat stands on snow, how far apart
 // paw prints fall and how they fade, how thick the drift is. looks/snow.mjs draws.
 
+import { driftExtra, dustExtra } from './snowpile.mjs';
+
 export const SNOW_MODES = ['auto', 'off'];
+export const FALL_MODES = ['off', 'showers', 'all'];   // falling snow: never, now and then, all winter
 
 // Winter is December 1 to the end of February (February 29 included in a leap year, so the window needs
 // no leap-year special case). 'off' never snows.
@@ -16,7 +19,9 @@ export function winterActive(date, mode = 'auto') {
 export const DRIFT_AT_M = 18;     // DIP of drift on the floor at size M (scale 3); it grows and shrinks with the size
 export const DUST_HEIGHT = 3;     // DIP of dusting on a window top: thin, so it never hides a title bar
 // The drift's visible height for a global pixel scale (S 2, M 3, L 4).
-export const driftHeight = scale => Math.round(DRIFT_AT_M * (scale / 3) * 10) / 10;
+export const driftHeight = (scale, step = 0) => Math.round((DRIFT_AT_M * (scale / 3) + driftExtra(step, scale)) * 10) / 10;
+// The dusting on a window top at a pile step (0 = the thin 1.8.0 one).
+export const dustHeight = (step = 0) => DUST_HEIGHT + dustExtra(step);
 
 /* ---- paw prints ---- */
 

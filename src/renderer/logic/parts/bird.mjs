@@ -6,7 +6,9 @@
 // The cats' side is the engagement kind `birdwatch` (priority 2, transient, max 45 s, released standing): `valid` ends it the moment the bird
 // is not perched on her screen any more, so when the bird goes she stands within a tick. She keeps the states she already has (loaf while
 // frozen, walk while creeping); the frame's face (wide eyes, a chattering jaw) comes from `decorate`.
-// The bird is not a cat: it lives here, its frame key is `frame.bird = { x, y, pose, flip, gy, display } | null`, and nothing ever hit-tests it.
+// The bird is not a cat: it lives here, its frame key is `frame.bird = { x, y, pose, flip, gy, display, owner } | null` (`owner`: the origin
+// { x, y } of the display whose overlay draws it, so two overlays never both draw it near a seam; null: the old margin rule), and nothing
+// ever hit-tests it. A perch is never chosen within the pointer's range, and none at all (retry in 30 s) is better than a clashing one.
 //
 // It never spawns or stays while paused, away, calm (quiet or focus), the laser is on, the setting is off or no cat is out on its screen;
 // its window closing, moving more than 3 px or being covered sends it off; it ignores cats in play, bed, idlesleep, steered or held.
@@ -82,7 +84,7 @@ export function create(api) {
       const c = typeof opts.nearCat === 'string' ? api.cats.get(opts.nearCat) : [...api.cats.values()].find(k => present(k) && api.engage.eligible(k) && displaysWith.has(display(k)));
       if (c && present(c) && c.surface.type !== 'air' && displaysWith.has(display(c))) near = { x: c.x, surface: api.view(c).surface, gap: FLEE_RANGE * hw(c) * 1.3 };
     }
-    const perch = pickPerch(world, rng, { near, displays: displaysWith, avoid });
+    const perch = pickPerch(world, rng, { near, displays: displaysWith, avoid, cursor });
     if (!perch) return false;
     const b = createBird(world, perch, rng, api.now(), displays);
     if (!b) return false;
@@ -251,7 +253,8 @@ export function create(api) {
 
     frame(t) {
       if (!bird) return null;
-      return { bird: { x: bird.x, y: bird.y, pose: birdPose(bird, t), flip: bird.facing < 0, gy: bird.gy, display: bird.display } };
+      const d = displays.find(k => bird.x >= k.bounds.x && bird.x < k.bounds.x + k.bounds.width && bird.y >= k.bounds.y && bird.y < k.bounds.y + k.bounds.height) || displays.find(k => k.id === bird.display);
+      return { bird: { x: bird.x, y: bird.y, pose: birdPose(bird, t), flip: bird.facing < 0, gy: bird.gy, display: bird.display, owner: d ? { x: d.bounds.x, y: d.bounds.y } : null } };
     },
 
     /* ---------- for the simulator, the tray and the tests ---------- */

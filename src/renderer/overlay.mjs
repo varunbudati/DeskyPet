@@ -13,6 +13,7 @@ import { findPairs } from './logic/pairing.mjs';
 import { TOY } from './logic/props.mjs';
 import { shadowGeometry } from './logic/shadow.mjs';
 import { createSnow } from './looks/snow.mjs';
+import { createFall } from './looks/snowfall.mjs';
 import { spriteHit, clipBoundary, clipInsets } from './logic/hit.mjs';
 import { createExtras } from './extras/index.mjs';
 
@@ -25,8 +26,9 @@ const cushion = document.createElement('div');
 cushion.className = 'cushion';
 stage.append(cushion, mouse);
 const snow = createSnow(stage);   // winter drift and paw prints (canvases exist only in season): under everything, never takes a click
+const fall = createFall(stage);   // falling snow: one canvas while it snows, above the drift, below every cat
 const api = window.pet;
-const extras = createExtras({ stage, api, setStyle });   // what behaviours draw besides cats (bed, bird, laser dot, focus ring); none are installed yet
+const extras = createExtras({ stage, api, setStyle }, undefined, undefined, { onFail: n => console.warn('[DesktopPet] extra not loaded:', n) });   // what behaviours draw besides cats (bed, bird, laser dot, focus ring); none are installed yet
 
 let settings = normalizeSettings(undefined);
 let origin = { x: 0, y: 0 };     // this display's top-left, in global DIPs
@@ -207,7 +209,7 @@ function cuddleIndex(key, n) {
 function applyDecor(sprite, cat) {
   sprite.clip = cat.clip || null;
   sprite.dTilt = cat.tilt || 0;
-  sprite.dLift = cat.lift || 0;
+  sprite.dLift = (cat.lift || 0) + (cat.snowLift || 0);   // the bed's lift and the snow's: she stands on the drift
 }
 
 function place(sprite, x, y, mirror) {
@@ -289,7 +291,7 @@ function render() {
     applyDecor(s, c);
     place(s, x + c.facing * sniff * 3, y + sniff * 2, s.lookName === 'pixel' ? c.facing < 0 : s.lookName === '3d' ? false : s.mirror);
     setStyle(s.el, 'zIndex', c.state === 'held' ? '10' : '1');
-    drawShadow(c.id, s.lookName, c.state, x, y, c.gy == null ? null : c.gy - origin.y, s.width, s.height);
+    drawShadow(c.id, s.lookName, c.state, x, y, c.gy == null ? null : c.gy - origin.y - (c.snowLift || 0), s.width, s.height);   // the shadow lies on the snow, under her raised feet
     const steering = frame.steered === c.id;
     if (steering || hovered === c.id) {
       const t = tagFor(c.id, steering);
@@ -327,9 +329,10 @@ function render() {
     photo.draw(cs, { cat: cs.combined, pose: 'cuddle', pick: cuddleIndex(key, info.cuddles.length), t: a.t, since: a.since, facing: 1,
       // The brain spaces a pair by the larger half width (brain.mjs spaced/cuddle): the combined picture is sized by the larger factor, the same rule.
       photoFactor: sz.photo * Math.max(catSize(settings, a.id), catSize(settings, b.id)) });
+    cs.dLift = a.snowLift || 0;   // the pair stands on the drift like a single cat
     place(cs, x, y, false);
     // One shadow under the pair, a little wider than a single cat's; the other cat of the pair has none of her own.
-    if (nearby(x, y)) drawShadow(a.id, 'photo', 'cuddle', x, y, y, cs.width * 1.1, cs.height); else hideShadow(a.id);
+    if (nearby(x, y)) drawShadow(a.id, 'photo', 'cuddle', x, y, y - cs.dLift, cs.width * 1.1, cs.height); else hideShadow(a.id);
     hideShadow(b.id);
   }
   for (const cs of cuddleSprites.values()) if (cs.seen !== renderNo) setStyle(cs.el, 'display', 'none');
@@ -352,7 +355,7 @@ function render() {
     setStyle(el, 'opacity', (1 - Math.max(0, u)).toFixed(2));
   }
   for (const [k, el] of floatEls) if (!keys.has(k)) { el.remove(); floatEls.delete(k); }
-  extras.draw(frame, { origin, settings, dpr });
+  extras.drawIn(frame, origin, settings, dpr);
 }
 
 /* ---------------- mouse ---------------- */
@@ -463,8 +466,8 @@ setInterval(() => {
 
 /* ---------------- wiring ---------------- */
 
-api.onOrigin(o => { origin = o; snow.resize(o); render(); });
-window.addEventListener('resize', () => snow.resize());
+api.onOrigin(o => { origin = o; snow.resize(o); fall.resize(o); render(); });
+window.addEventListener('resize', () => { snow.resize(); fall.resize(); });
 
 api.onSettings(raw => {
   const was = settings.look;
@@ -492,10 +495,11 @@ api.onCats(({ cats: list, pairs: p }) => {
   render();
 });
 
-const snowSize = { get scale() { return SIZE[settings.size].scale; }, scaleOf: id => catScale(settings.size, catSize(settings, id)) };
+const snowSize = { get scale() { return SIZE[settings.size].scale; }, get round() { return settings.look !== 'pixel'; }, scaleOf: id => catScale(settings.size, catSize(settings, id)) };
 api.onFrame(f => {
   frame = f;
   snow.update(f, origin, snowSize);
+  fall.update(f, origin, snowSize, settings.look, snow.surfaces);
   if (!!f.placing !== placing) {
     placing = !!f.placing;
     setStyle(document.body, 'cursor', placing ? 'crosshair' : '');
@@ -507,6 +511,6 @@ api.onFrame(f => {
 window.addEventListener('contextmenu', e => e.preventDefault());
 
 // Read-only peek for the dev simulator (tools/sim.html).
-globalThis.__petOverlay = { sprites, cuddleSprites, shadowEls, snow, get frame() { return frame; }, get model3d() { return model3d; } };
+globalThis.__petOverlay = { sprites, cuddleSprites, shadowEls, snow, fall, get frame() { return frame; }, get model3d() { return model3d; } };
 
 api.ready();

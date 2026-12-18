@@ -40,12 +40,15 @@ export function perches(world, displays = null, withTop = false) {
 
 // Choose a perch. `near` ({ x, surface, gap }) prefers the surface a cat is on, at least `gap` px from her (her flee range, with
 // room to spare) and at most about 380, so the visit is where she can see it; else any perch, uniformly, but never within
-// `avoid` ([{ surface, x, range }]: a cat and how close the bird may sit to her).
-export function pickPerch(world, rng, { near = null, displays = null, avoid = [] } = {}) {
+// `avoid` ([{ surface, x, range }]: a cat and how close the bird may sit to her) or within CURSOR_RANGE (and a margin) of `cursor`
+// ({ x, y }: a bird that lands by the pointer would be sent off at once). Null when every try clashes: the visit is tried again later.
+export function pickPerch(world, rng, { near = null, displays = null, avoid = [], cursor = null } = {}) {
   const all = perches(world, displays);
   if (!all.length) return null;
   const withTop = near ? perches(world, displays, true) : all;   // a bird may land by a cat on the topmost window; it just does not pick that window by itself
-  const clash = (p, x) => avoid.some(a => a.surface.type === p.type && a.surface.id === p.id && Math.abs(a.x - x) < a.range);
+  const perchY = p => (p.type === 'floor' ? world.floors.find(f => f.id === p.id) : world.ledges.find(l => l.id === p.id))?.y;
+  const clash = (p, x) => avoid.some(a => a.surface.type === p.type && a.surface.id === p.id && Math.abs(a.x - x) < a.range) ||
+    (!!cursor && Math.hypot(cursor.x - x, cursor.y - (perchY(p) ?? cursor.y)) < CURSOR_RANGE + 30);
   if (near) {
     const spot = withTop.find(p => p.type === near.surface.type && p.id === near.surface.id &&
       (p.type === 'floor' || near.x >= p.x0 - 20 && near.x <= p.x1 + 20));
@@ -66,7 +69,7 @@ export function pickPerch(world, rng, { near = null, displays = null, avoid = []
   }
   for (let i = 0; i < 12; i++) {
     const p = all[Math.floor(rng() * all.length) % all.length], x = p.x0 + rng() * Math.max(0, p.x1 - p.x0);
-    if (!clash(p, x) || i === 11) return { ...p, x };
+    if (!clash(p, x)) return { ...p, x };
   }
   return null;
 }

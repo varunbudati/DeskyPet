@@ -86,7 +86,7 @@ test('main.js: the brain hands overlays one last frame (snow: null) when the las
   // the frame is sent to overlays that had content before syncIdle(false) can hide them
   assert.ok(step.indexOf("send('frame', frame)") > 0 && step.indexOf("send('frame', frame)") < step.indexOf('wiring.syncIdle(false);   // the last cat'));
   assert.match(step, /o\.hadContent \|\| frame\.placing \|\| snowNews/);
-  assert.match(step, /const snowNews = frame\.snow !== undefined;/);
+  assert.match(step, /const snowNews = frameCarriesSnow\(frame\);/);   // snow surfaces, the pile depths or a puff (1.11.0)
   assert.ok(!src.includes('snowClearedRev'));
 });
 
@@ -121,4 +121,10 @@ test('appOnly: the app window is served, an overlay sender gets null and the han
   assert.equal(await handlers.get('settings:set')({ sender: app }, { shadows: false }), 'ok');
   assert.equal(await handlers.get('settings:set')({ sender: overlay }, { shadows: true }), null);
   assert.deepEqual(ran, [{ shadows: false }]);
+});
+
+test('snow: main.js hands the tray Let it snow and the season (1.11.0); no new IPC channel', () => {
+  const src = read('../src/main/main.js');
+  assert.match(src, /letItSnow: \(\) => \{ try \{ brain\.letItSnow\(\); \} catch/);
+  assert.match(src, /snowSeason: brain\.snowSeason\(\)/);
 });

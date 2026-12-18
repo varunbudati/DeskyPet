@@ -501,18 +501,51 @@ test('windowplay: fuzz: windows, cursor, steering, quiet, away and screens at ra
   }
 });
 
-test('windowplay: the brain keeps the 50 ms rate while a cat lies in wait and drops back within 2 s after the ambush ends', () => {
+test('windowplay: lying in wait rests at 250 ms until the window moves or the cursor comes near (L105)', () => {
+  const w = TALL(), r = rig({ windows: [w] });
+  r.floorCat('molly', 1000); r.run(2);
+  assert.ok(r.lie('molly', { id: 1, side: 'left' }));
+  r.brain.setCursor(100, 1050); r.rest(3);                        // far away, the window still
+  assert.equal(r.frame().rate, 250, 'a quiet ambush rests');
+  r.move(w, 1);                                                    // under 3 px: still valid, but it moved
+  assert.equal(r.frame().rate, 50, 'a moving window is followed at 50 ms');
+  r.rest(2);
+  assert.equal(r.frame().rate, 250, 'and rests again 1.5 s after it stops');
+  r.brain.setCursor(600, 1050);                                    // 200 px out on her open side, within W.WATCH
+  assert.equal(r.frame().rate, 50, 'the cursor near her wakes the tick');
+  r.brain.setCursor(100, 1050); r.run(2);
+  assert.equal(r.frame().rate, 250);
+});
+
+test('windowplay: the brain drops back to the resting rate within 2 s after the ambush ends', () => {
   const r = rig({ windows: [TALL()] });
   r.floorCat('molly', 1000);
   r.run(2);
   assert.equal(r.frame().rate, 250, 'resting rate before');
   assert.ok(r.lie('molly', { id: 1, side: 'left' }));
-  for (let i = 0; i < 40; i++) { r.run(0.5); assert.equal(r.frame().rate, 50, 'lying in wait: 50 ms'); if (!r.part().lying('molly')) break; }
   r.brain.input({ type: 'pet', id: 'molly' }); r.run(0.1);
   r.cat('molly').state = 'sit'; r.cat('molly').dur = 600; r.cat('molly').t0 = r.clock.t; r.cat('molly').data = {};
   r.run(2);
   assert.equal(r.part().lying('molly'), null);
   assert.equal(r.frame().rate, 250, 'back to the resting rate');
+});
+
+test('windowplay: the rate stays at 50 ms through the pounce itself', () => {
+  const r = rig({ windows: [TALL()] });
+  r.floorCat('molly', 1000); r.run(1);
+  assert.ok(r.lie('molly', { id: 1, side: 'left' }));
+  r.brain.setCursor(100, 1050); r.rest(3);
+  r.brain.setCursor(640, 1050);                                    // close, out on her open side: she pounces
+  r.run(0.05);
+  assert.ok(r.part().lying('molly')?.pounce, 'she is mid-pounce');
+  assert.equal(r.frame().rate, 50);
+});
+
+test('windowplay: W.cursorNear says whether the pointer is close enough to start a pounce soon', () => {
+  assert.equal(W.cursorNear({ x: 600, y: 1050 }, { x: 800, y: 1080 }, 40), true);
+  assert.equal(W.cursorNear({ x: 100, y: 1050 }, { x: 800, y: 1080 }, 40), false, '700 px away');
+  assert.equal(W.cursorNear({ x: 600, y: 300 }, { x: 800, y: 1080 }, 40), false, 'far above her');
+  assert.equal(W.WATCH, 600);
 });
 
 test('windowplay: every exit in the middle of a pounce clears the clip at once and leaves her standing somewhere with a finite state', () => {

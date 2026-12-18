@@ -127,9 +127,12 @@ test('treat: floor cats walk to it and sniff; a cat on a window hops down first,
   q.putOn('molly', 500, 'w'); q.put('ciggy', 1500);
   give(q);
   let hopped = false;
-  q.run(20, () => { if (q.cat('molly').state === 'jump' || q.cat('molly').surface.type !== 'ledge') hopped = true; });
+  const ciggySeen = new Set();
+  q.run(20, () => { ciggySeen.add(q.cat('ciggy').state); if (q.cat('molly').state === 'jump' || q.cat('molly').surface.type !== 'ledge') hopped = true; });
   assert.ok(!hopped, 'she did not hop down');
+  assert.ok(ciggySeen.has('walk') && ciggySeen.has('sniff'), `the floor cat walked to it and reached the sniff: ${[...ciggySeen].join()}`);
   assert.ok(q.events.some(e => e.type === 'eaten') || engaged(q.cat('ciggy')), 'the floor cat came');
+  assert.equal(q.cat('molly').surface.type, 'ledge', 'the window cat is still on her window');
 });
 
 /* ---------- eaten ---------- */
@@ -190,6 +193,17 @@ for (const [why, fn] of Object.entries(GONE)) {
   });
 }
 
+test('treat: a re-invited cat gets the slot she had, not one further out (t1-02)', () => {
+  const r = rig(); two(r); give(r);
+  const both = () => engaged(r.cat('molly')) && engaged(r.cat('ciggy')) && r.cat('molly').state === 'sniff' && r.cat('ciggy').state === 'sniff';
+  assert.ok(r.until(both, 15), 'both are sniffing');
+  const first = [r.cat('molly').x, r.cat('ciggy').x].sort((a, b) => a - b);
+  for (const id of ['molly', 'ciggy']) Object.assign(r.cat(id), { eng: null, state: 'sit', t0: r.now(), dur: 9999, data: {} });   // both lose it, as after a hop
+  assert.ok(r.until(both, 15), 'both are invited again');
+  const second = [r.cat('molly').x, r.cat('ciggy').x].sort((a, b) => a - b);
+  for (let i = 0; i < 2; i++) assert.ok(Math.abs(second[i] - first[i]) < 8, `slot ${i}: ${second[i]}, first ${first[i]}`);
+});
+
 test('treat: quiet time and a laser session also remove it', () => {
   const r = rig({ parts: [createTreat, createLaser] });
   two(r); give(r); r.run(1);
@@ -199,9 +213,12 @@ test('treat: quiet time and a laser session also remove it', () => {
   const q = rig({ parts: [createTreat, createLaser] });
   two(q); give(q); q.run(1);
   q.brain.setCursor(900, FLOOR - 10);
-  assert.ok(q.brain.part('laser').start(), 'a programmatic start');
+  assert.equal(q.brain.part('laser').start(), false, 'a programmatic start is refused while a treat is out');
   q.run(0.1);
-  assert.equal(q.treat(), null, 'the treat never runs with the laser');
+  assert.ok(q.treat() !== null, 'the treat stays');
+  assert.equal(q.brain.part('laser').on, false);
+  assert.ok(q.until(() => q.treat() === null, 60), 'the treat is gone in the end');
+  assert.equal(q.brain.part('laser').start(), true, 'and then the laser can start');
 });
 
 test('treat: its y follows the floor when the work area changes', () => {

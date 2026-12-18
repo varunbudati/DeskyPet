@@ -1,6 +1,6 @@
 # Contributing to DesktopPet
 
-Thanks for looking. DesktopPet is a small personal project, so replies are best effort, but bug reports, cat submissions and fixes are all welcome. For a security problem, don't open an issue: see [SECURITY.md](SECURITY.md).
+Thanks for looking. DesktopPet is a small personal project, so replies are best effort, but bug reports, cat submissions and fixes are all welcome. For a security problem, don't open an issue: see [SECURITY.md](SECURITY.md). Everyone taking part is asked to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Reporting a problem or an idea
 
@@ -23,7 +23,7 @@ npm start
 Most work doesn't need the real app. The simulator draws the same cats on a fake two-screen desktop in a browser:
 
 ```bash
-python -m http.server 8765 --bind 127.0.0.1
+python tools/serve.py 8765
 # then open http://127.0.0.1:8765/tools/sim.html?look=pixel   (also look=photo, look=3d, size=L, activity=playful)
 # add &steer=molly to steer her with the keys (click the page first)
 # add &treat=4 to drop a treat for the cats 4 seconds in
@@ -40,11 +40,23 @@ bash tools/check-pixels.sh compare # pixel-art snapshots must stay identical
 npm run validate-cat -- <folder>   # check one cat folder
 ```
 
-The three shell scripts need `bash` (Git Bash on Windows), Python on PATH (they start a local `python -m http.server`) and Chrome. Their default Chrome path is the Windows one, so on macOS and Linux always set `CHROME=<path to Chrome>`. `PORT=<n>` changes the port. `bash tools/run-app-checks.sh pack cutout` runs just the checks you name.
+The three shell scripts need `bash` (Git Bash on Windows), Python on PATH (they start a local web server, `tools/serve.py`) and Chrome. Their default Chrome path is the Windows one, so on macOS and Linux always set `CHROME=<path to Chrome>`. `PORT=<n>` changes the port. `bash tools/run-app-checks.sh pack cutout` runs just the checks you name.
 
 Run `npm test` before every pull request. Run the scenarios if you touched the brain, the overlay or a look, and the app checks if you touched the app window.
 
 Some tests only run on one system (`DP_X11_TESTS=1` for the Linux window tracker, `DP_MAC_TESTS=1` for macOS) and are skipped elsewhere. CI runs them on Windows, Linux and macOS, so you don't need all three machines. Steering reads held keys on Windows through `tools/keys-check.mjs`, a small live check you can run by hand there.
+
+### What CI runs
+
+`.github/workflows/test.yml` runs on pushes and pull requests to `main`, and by hand (Actions, Run workflow). The pixel, app and scenario scripts start and stop their own check server (`tools/serve.py`) on `$PORT`.
+
+It runs:
+
+- **Windows** (`test`): `npm ci`, `npm test`, `npm audit --omit=dev --audit-level=high` (a high or critical advisory in a production dependency fails the job; a full `npm audit` is printed for information), then the pixel snapshots (`check-pixels.sh compare`), the app window checks (`run-app-checks.sh`) and the cat scenarios (`run-scenarios.sh`) in headless Chrome, then the installer build and the update click-through.
+- **Linux** (`linux`): `npm test` and the X11 window checks under Xvfb.
+- **macOS** (`mac`, Apple Silicon and Intel): `npm test` and the macOS window checks.
+
+A private repository's free minutes count Windows twice and macOS ten times, so the pixel, app and scenario steps, the installer test and the macOS jobs run only on the public repository (`varunbudati/DeskyPet`). On a fork or a private copy you get the Windows `npm test` and audit steps and the Linux job. When a check fails there, the run uploads a `check-failures` artifact with the failing lines, the page dump and the end of Chrome's log.
 
 ## Where things live
 
@@ -89,4 +101,4 @@ Make the cat with the app (Add a cat), or follow [docs/ADD_A_CAT.md](docs/ADD_A_
 
 ## Pull requests
 
-Fork the repository, branch from `main`, keep a pull request to one idea, and fill in the template. CI runs the tests on all three systems.
+Fork the repository, branch from `main`, keep a pull request to one idea, and fill in the template. CI runs the tests on all three systems (on pull requests to `main`) (see "What CI runs" above).

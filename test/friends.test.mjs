@@ -5,7 +5,7 @@ import { createBrain } from '../src/renderer/logic/brain.mjs';
 import { loadCats } from '../src/main/catstore.mjs';
 import { create as createFriends } from '../src/renderer/logic/parts/friends.mjs';
 import * as F from '../src/renderer/logic/friendship.mjs';
-const { fondLine } = F;
+const { fondLine, fondParts } = F;
 import { createBondSaver } from '../src/main/bonds.mjs';
 import { invariants } from '../src/renderer/logic/engage.mjs';
 import { normalizeSettings, catScale } from '../src/renderer/logic/settings.mjs';
@@ -137,25 +137,34 @@ test('friends: play moves a pair through stalk, tumble, chase, settle and both d
 });
 
 test('friends: toy tossed mid-wrestle releases the partner within 5 s', () => {
-  // Scenario A of the review: both on a window top, the toy is tossed while the stalk is on.
-  const w = { id: 55, left: 100, top: 600, right: 1500, bottom: 900 };
-  const r = rig({ windows: [w] });
-  r.run(0.2);
-  const m = r.cat('molly'), c = r.cat('ciggy');
-  for (const x of [m, c]) { x.surface = { type: 'ledge', id: 55, offset: 0 }; x.y = 600; x.state = 'stand'; x.dur = 99; x.t0 = r.now(); }
-  m.surface.offset = 400; m.x = 500; c.surface.offset = 800; c.x = 900;
-  assert.equal(r.part().playTogether('molly', 'ciggy'), true);
-  r.run(0.5);
-  assert.equal(r.part().episode('molly').phase, 'stalk');
-  r.brain.setCursor(500, 300);
-  r.brain.tossToy();
-  let released = null;
-  r.run(5, () => { if (released === null && m.eng === null && c.eng === null) released = r.now(); });
-  assert.ok(released !== null, 'both released');
-  assert.ok(r.finite(c), 'the partner is not left in an Infinity state');
-  r.run(5);
-  assert.ok(r.finite(m) && r.finite(c));
-  assert.equal(r.part().episode('molly'), null);
+  // Scenario A of the review: both on a window top, the toy is tossed while the stalk is on; and the same in the wrestle itself.
+  for (const phase of ['stalk', 'wrestle']) {
+    const w = { id: 55, left: 100, top: 600, right: 1500, bottom: 900 };
+    const r = rig({ windows: [w] });
+    r.run(0.2);
+    const m = r.cat('molly'), c = r.cat('ciggy');
+    for (const x of [m, c]) { x.surface = { type: 'ledge', id: 55, offset: 0 }; x.y = 600; x.state = 'stand'; x.dur = 99; x.t0 = r.now(); }
+    m.surface.offset = 400; m.x = 500; c.surface.offset = 800; c.x = 900;
+    assert.equal(r.part().playTogether('molly', 'ciggy'), true);
+    r.run(0.5);
+    if (phase === 'wrestle') for (let i = 0; i < 400 && r.part().episode('molly')?.phase !== 'wrestle'; i++) r.run(0.05);   // stalk over to her, pounce, then the tumble
+    assert.equal(r.part().episode('molly')?.phase, phase, `the toy comes in the ${phase}`);
+    assert.ok(['bellyroll', 'bat'].includes(m.state) || phase === 'stalk', 'in the wrestle she is tumbling');
+    r.brain.setCursor(500, 300);
+    r.brain.tossToy();
+    let released = null, batter = null, playAtBat = null;
+    r.run(5, () => {
+      if (batter === null) for (const x of [m, c]) if (x.eng?.kind === 'toy') { batter = x.id; playAtBat = r.part().episode('molly'); }
+      if (released === null && m.eng === null && c.eng === null) released = r.now();
+    });
+    assert.ok(batter !== null, `${phase}: the toss takes one of the pair as the batter`);
+    assert.ok(released !== null, `${phase}: both released`);
+    assert.equal(playAtBat, null, `${phase}: the play was already over when the batter took the toy (the toss ended it, it did not run out)`);
+    assert.ok(r.finite(c), `${phase}: the partner is not left in an Infinity state`);
+    r.run(5);
+    assert.ok(r.finite(m) && r.finite(c));
+    assert.equal(r.part().episode('molly'), null);
+  }
 });
 
 test('friends: steering a playing cat releases her partner', () => {
@@ -329,19 +338,26 @@ test('friends: off switch ends play and naps beside', () => {
 /* ---------- napping beside ---------- */
 
 test('friends: napping beside a sleeper lasts longer than a cuddle and counts', () => {
-  const r = ready();
-  assert.equal(r.part().napTogether('ciggy', 'molly'), true);
-  assert.equal(r.c.state, 'sleep');
-  let kind = null, since = null, until = null;
-  r.run(40, () => {
-    if (r.m.eng?.kind === 'nap-beside' && kind === null) { kind = 'nap-beside'; since = r.now(); assert.equal(r.m.state, 'cuddle'); assert.equal(r.c.eng.partner, 'molly'); }
-    if (kind && !r.m.eng && until === null) until = r.now();
-  });
-  assert.equal(kind, 'nap-beside');
-  assert.ok(until - since >= 13 && until - since <= 28, `nap length ${until - since}`);
-  assert.ok(until - since < 30, 'inside the ceiling');
-  assert.ok(r.part().friendship('molly', 'ciggy') > 2.9);
-  assert.ok(r.finite(r.m) && r.finite(r.c));
+  // A plain cuddle lasts 10-20 s (brain.startCuddle); a nap beside lasts 14-26 s from its start (the kind's ceiling is 30).
+  const lengths = [];
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    const r = ready({ seed });
+    assert.equal(r.part().napTogether('ciggy', 'molly'), true);
+    assert.equal(r.c.state, 'sleep');
+    let kind = null, since = null, until = null;
+    r.run(60, () => {
+      if (r.m.eng?.kind === 'nap-beside' && kind === null) { kind = 'nap-beside'; since = r.now(); assert.equal(r.m.state, 'cuddle'); assert.equal(r.c.eng.partner, 'molly'); }
+      if (kind && !r.m.eng && until === null) until = r.now();
+    });
+    assert.equal(kind, 'nap-beside', `seed ${seed}`);
+    assert.ok(until !== null, `seed ${seed}: it ended by itself`);
+    const len = until - since;
+    lengths.push(len);
+    assert.ok(len >= 13.9 && len <= 26.2, `seed ${seed}: nap length ${len}`);
+    assert.ok(r.part().friendship('molly', 'ciggy') > 2.9, 'it counted');
+    assert.ok(r.finite(r.m) && r.finite(r.c));
+  }
+  assert.ok(new Set(lengths.map(x => x.toFixed(1))).size >= 4, `the length is drawn, not fixed: ${lengths.map(x => x.toFixed(1))}`);
 });
 
 test('friends: a third cat does not take the sleeper\'s side', () => {
@@ -355,6 +371,9 @@ test('friends: a third cat does not take the sleeper\'s side', () => {
   assert.equal(m.state, 'walk');
   const tx = m.data.target;
   assert.ok(Math.abs(tx - p.x) > 20, `she does not walk onto pumpkin: target ${tx} vs ${p.x}`);
+  // ... she takes the sleeper's OTHER side (right of ciggy), not just a spot shifted away by the brain's body spacing
+  assert.ok(tx > c.x, `she settles on the free side of the sleeper: target ${tx}, sleeper ${c.x}, pumpkin ${p.x}`);
+  assert.ok(m.data.next?.partner === 'ciggy', 'and she is on her way to cuddle the sleeper');
 });
 
 /* ---------- personality, bonds saving ---------- */
@@ -425,6 +444,64 @@ test('bonds saver: debounces, one write per window, writes latest settings, flus
   assert.deepEqual(errs, ['disk']);
 });
 
+test('friends: a nap beside a sleeper always lasts at least 2 s longer than the cuddle it grew from, and stays under the ceiling (L49)', () => {
+  let checked = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    const r = ready({ seed });
+    let cuddleDur = null, napDur = null;
+    const watch = () => {
+      if (r.m.eng?.kind === 'cuddle') cuddleDur = r.m.dur;
+      if (r.m.eng?.kind === 'nap-beside' && napDur == null) napDur = r.m.dur;
+    };
+    assert.ok(r.part().napTogether('ciggy', 'molly'));
+    r.run(20, watch);
+    if (cuddleDur == null || napDur == null) continue;
+    checked++;
+    assert.ok(napDur >= cuddleDur + 2, `seed ${seed}: nap ${napDur.toFixed(1)} vs cuddle ${cuddleDur.toFixed(1)}`);
+    assert.ok(napDur <= 29, `seed ${seed}: nap ${napDur.toFixed(1)} is under the 30 s ceiling`);
+  }
+  assert.ok(checked >= 15, `${checked} of 20 seeds reached a nap`);
+});
+
+test('friends: a pair whose save has not landed stays mine however long it takes (L47), and one that has landed is released after the window', () => {
+  const r = ready();
+  const got = []; r.part().onBonds(b => got.push(b));
+  r.part().napTogether('ciggy', 'molly'); r.run(15);
+  assert.ok(got.length >= 1 && got.at(-1)['ciggy+molly'] > 2.9);
+  r.advance(200);                                              // the save failed: the file never gets the pair
+  r.brain.setSettings({ bonds: {} });                          // any later settings change carries the old, empty map
+  assert.ok(r.part().friendship('molly', 'ciggy') > 2.9, 'still hers: the saver is retrying');
+  r.brain.setSettings({ bonds: got.at(-1) });                  // the save finally lands
+  r.advance(200);
+  r.brain.setSettings({ bonds: { 'ciggy+molly': 60 } });
+  assert.ok(Math.abs(r.part().friendship('molly', 'ciggy') - 60) < 0.1, 'once saved, a later outside change is taken');
+});
+
+test('friends: forgetPending() lets a restore within the window replace the part\'s own value, and the next emit carries the restored one (L46)', () => {
+  const r = ready();
+  const got = []; r.part().onBonds(b => got.push(b));
+  r.part().napTogether('ciggy', 'molly'); r.run(15);
+  r.part().forgetPending();
+  r.brain.setSettings({ bonds: { 'ciggy+molly': 60 } });       // the restore, 15 s after a cuddle
+  assert.ok(Math.abs(r.part().friendship('molly', 'ciggy') - 60) < 0.1, 'taken at once');
+  const fin = []; r.part().onBonds(b => fin.push(b)); r.brain.finish();
+  assert.ok(Math.abs(fin.at(-1)['ciggy+molly'] - 60) < 0.1, 'quit writes the restored value, not the old one');
+});
+
+test('friends: fadeSaved and bondsFadePatch fade the saved map by the time the app was off (L45)', () => {
+  const DAY = 86400000, T0 = 1800000000000;
+  assert.deepEqual(F.fadeSaved({ 'a+b': 50, 'c+d': 0.5 }, 10 * 86400), { 'a+b': 30 }, '2 a day, faded-out pairs dropped');
+  assert.deepEqual(F.fadeSaved({ 'a+b': 50 }, 0), { 'a+b': 50 });
+  assert.deepEqual(F.fadeSaved({ 'a+b': 50 }, -5), { 'a+b': 50 }, 'a negative time never grows it');
+  assert.deepEqual(F.bondsFadePatch({ bonds: { 'a+b': 50 }, bondsAt: T0 }, T0 + 10 * DAY), { bonds: { 'a+b': 30 }, bondsAt: T0 + 10 * DAY });
+  assert.equal(F.bondsFadePatch({ bonds: { 'a+b': 50 }, bondsAt: T0 }, T0 + 1800000), null, 'under an hour: no write');
+  assert.deepEqual(F.bondsFadePatch({ bonds: { 'a+b': 50 }, bondsAt: 0 }, T0), { bondsAt: T0 }, 'no stamp yet (an upgrade): stamp only, no fade');
+  assert.deepEqual(F.bondsFadePatch({ bonds: { 'a+b': 50 }, bondsAt: T0 + DAY }, T0), { bondsAt: T0 }, 'a clock set back: restamp, no fade');
+  assert.deepEqual(F.bondsFadePatch({ bonds: { 'a+b': 5 }, bondsAt: T0 }, T0 + 30 * DAY), { bonds: {}, bondsAt: T0 + 30 * DAY }, 'all faded out');
+  assert.equal(F.bondsFadePatch({ bonds: {}, bondsAt: T0 }, T0 + 30 * DAY), null, 'nothing to fade');
+  assert.equal(F.bondsFadePatch({ bonds: { 'a+b': 50 }, bondsAt: T0 }, NaN), null);
+});
+
 test('friends: bond changes reach the app (onBonds) and saved bonds come back through settings', () => {
   const r = ready();
   const got = [];
@@ -451,6 +528,18 @@ test('friends: bond changes reach the app (onBonds) and saved bonds come back th
 });
 
 /* ---------- the hearts line and the switch ---------- */
+
+test('friends: fondParts gives the hearts and the name apart, strongest first, and fondLine is built from them (C5)', () => {
+  const cats = [{ id: 'molly', name: 'Molly' }, { id: 'ciggy', name: 'Ciggy' }, { id: 'pumpkin', name: 'Pumpkin' }];
+  const st = { bonds: { 'ciggy+molly': 70 } };
+  assert.deepEqual(fondParts(st, cats, cats[0]), [{ hearts: '♥♥♥♥', name: 'Ciggy' }]);
+  assert.deepEqual(fondParts({ friendship: false, bonds: st.bonds }, cats, cats[0]), []);
+  assert.deepEqual(fondParts({ bonds: {} }, cats, cats[0]), []);
+  const two = { bonds: { 'ciggy+molly': 45, 'molly+pumpkin': 90 } };
+  const parts = fondParts(two, cats, cats[0]);
+  assert.deepEqual(parts.map(p => p.name), ['Pumpkin', 'Ciggy'], 'strongest first');
+  assert.equal(fondLine(two, cats, cats[0]), parts.map(p => `${p.hearts} Friends with ${p.name}`).join('   '), 'the visible text is unchanged');
+});
 
 test('friends: the hearts line shows only once bonded and only on the cat page', () => {
   const cats = [{ id: 'molly', name: 'Molly' }, { id: 'ciggy', name: 'Ciggy' }, { id: 'pumpkin', name: 'Pumpkin' }];

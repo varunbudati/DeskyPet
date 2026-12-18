@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createBrain } from '../src/renderer/logic/brain.mjs';
 import { loadCats } from '../src/main/catstore.mjs';
 import { create as createLaser } from '../src/renderer/logic/parts/laser.mjs';
+import { create as createTreat } from '../src/renderer/logic/parts/treat.mjs';
 import { create as createFriends } from '../src/renderer/logic/parts/friends.mjs';
 import { create as createBird } from '../src/renderer/logic/parts/bird.mjs';
 import { create as createPersonality } from '../src/renderer/logic/parts/personality.mjs';
@@ -689,3 +690,92 @@ test('laser dot: follows the pointer feed at the overlay\'s rate, falls back to 
     assert.equal(dot.removed, true);
   } finally { delete globalThis.document; delete globalThis.innerWidth; delete globalThis.innerHeight; }
 });
+
+test('laser: a treat that is out refuses a programmatic start and the biscuit stays (t1-06)', () => {
+  const r = rig({ parts: [createLaser, createTreat] });
+  r.put('molly', 500); r.put('ciggy', 700); r.dot(900);
+  assert.deepEqual(r.brain.part('treat').give(), { ok: true });
+  assert.equal(r.laser().unavailable(), 'treat');
+  assert.equal(r.laser().start(), false);
+  r.run(1);
+  assert.equal(r.brain.part('treat').out, true, 'the treat is still out');
+  assert.equal(r.brain.activities.laserWhy, 'treat');
+  assert.equal(r.brain.activities.laserAvailable, false);
+  assert.equal(r.laser().on, false);
+});
+
+test('laser: steering and quiet time end the session in the same call, before any tick (L20)', () => {
+  for (const [name, act] of [['steer', b => b.steer('molly')], ['quiet', b => b.toggleQuiet()]]) {
+    const r = rig();
+    r.put('molly', 500); r.put('ciggy', 700); startAt(r, 900); r.run(1);
+    assert.ok(chasing(r.cat('molly')) || chasing(r.cat('ciggy')), name + ': somebody is chasing');
+    act(r.brain);
+    assert.equal(r.laser().on, false, name + ': session over with no tick');
+    assert.ok(![...r.brain.cats.values()].some(chasing), name + ': nobody still chasing');
+  }
+});
+
+// M size: she stands 112 px from the pointer and is 108 px wide. A 320 px window top ending at screen A's right edge, the pointer at 1800:
+// room for one cat on its left (ciggy takes it), none for a second, none on the right.
+const shortTop = (displays, seed) => {
+  const win = { id: 'w', left: 1600, top: 700, right: 1920, bottom: 1000 };
+  const r = rig({ windows: [win], displays, seed });
+  r.putOn('ciggy', 1688, 'w'); r.put('molly', 50);
+  startAt(r, 1800, 700);
+  r.runLive(2, 1800, 700);                     // ciggy takes the place; molly is out of range
+  assert.ok(chasing(r.cat('ciggy')));
+  r.putOn('molly', 1830, 'w');                 // a second cat joins her on the short top
+  return r;
+};
+
+test('laser: a cat with no room beside the pointer on a short window top never hops down onto a covered screen (L127)', () => {
+  const r = shortTop([A, { ...B, covered: true }], 91);
+  const places = new Set();
+  r.runLive(6, 1800, 700, () => { const m = r.cat('molly'); places.add(m.surface.type === 'floor' ? 'floor ' + m.surface.id : m.surface.type); assert.ok(m.x < 1920, 'she stays on screen 1: ' + m.x); });
+  assert.ok(!places.has('floor 2'), 'never on the covered screen: ' + [...places].join());
+});
+
+test('laser: the nospace walk-clear does not pick the place another chasing cat holds (L127)', () => {
+  const r = shortTop([A, B], 91);
+  const hw = 18 * catScale('M', 1);
+  r.runLive(5, 1800, 700, () => {
+    const m = r.cat('molly'), c = r.cat('ciggy');
+    if (m.surface.type === 'ledge' && c.surface.type === 'ledge') assert.ok(Math.abs(m.x - c.x) >= hw * 2 * 0.9, `molly ${m.x} on ciggy ${c.x}`);
+  });
+});
+
+test('laser: the skitter dash never carries a cat across the dot (L127)', () => {
+  const r = rig({ seed: 93 });
+  r.put('molly', 700); r.put('ciggy', 1850);
+  startAt(r, 1200);
+  r.runLive(3, 1200, DOT_Y);
+  const m = r.cat('molly'), dx = m.x - 3;
+  r.dot(dx);                          // the dot comes down on her, a little to her left
+  const side = Math.sign(m.x - dx);
+  for (let i = 0; i < 12; i++) { r.run(0.05); assert.equal(Math.sign(r.cat('molly').x - r.laser().dot.x) || side, side, `frame ${i}: she is across the dot at ${r.cat('molly').x}`); }
+});
+
+test('laser: a dash with no free place beside the dot walks her clear on her own side, and nothing teleports her (engine-1)', () => {
+  // five cats on one floor: four chasers sit at the midpoints between the standX places (so all 8 are taken), the fifth has the dot land on her
+  const clone = (c, id) => ({ ...c, id, name: id });
+  const cats = [starters[0], starters[1], clone(starters[0], 'c3'), clone(starters[1], 'c4'), clone(starters[0], 'c5')];
+  const r = rig({ seed: 95, cats, settings: { cats: { pumpkin: { shown: false }, c3: {}, c4: {}, c5: {} } } });
+  const ids = cats.map(c => c.id), hw = 18 * catScale('M', 1);
+  const box = L.bodyBox('pixel', starters[0], 'M', 1), stop = box.half + L.GAP, gap = hw * 1.2, DOT = 965;
+  const mids = [DOT - (stop + gap / 2), DOT + (stop + gap / 2), DOT - (stop + 2.5 * gap), DOT + (stop + 2.5 * gap)];
+  ids.slice(0, 4).forEach((id, i) => r.put(id, mids[i]));
+  r.put(ids[4], 1800);
+  startAt(r, DOT);
+  r.run(0.1);
+  for (const id of ids.slice(0, 4)) assert.ok(chasing(r.cat(id)), id + ' is chasing');
+  const f = r.cat(ids[4]);
+  Object.assign(f, { x: DOT + 5, state: 'sit', t0: r.now(), dur: 999, data: {}, eng: null });
+  r.dot(DOT + 2);                       // the pointer comes down on her
+  r.run(0.3);
+  assert.equal(f.state, 'walk', 'she is walking away at once, not standing under the dot: ' + f.state);
+  assert.ok(f.x >= r.laser().dot.x, 'on her own side of the dot: ' + f.x);
+  let prev = f.x, worst = 0;
+  r.runLive(6, DOT + 2, DOT_Y, () => { worst = Math.max(worst, Math.abs(f.x - prev)); prev = f.x; });
+  assert.ok(worst <= 2 * hw, `no tick moved her more than 2*hw (${2 * hw}): ${worst}`);
+});
+

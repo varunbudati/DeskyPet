@@ -801,6 +801,32 @@ const CHECKS = {
     expect($$('.switch-row small').some(s => /December to February/.test(s.textContent)), 'the snow hint is missing');
     return 'Snow in winter: Auto by default, Off and Auto save, a stored Off shows';
   },
+  // Falling snow: three choices under Snow in winter, All winter by default, saves, follows the tray, hidden while Snow in winter is Off.
+  async 'settings-fall'() {
+    await go('#/settings');
+    await wait(30);
+    for (const [v, visible] of [['off', 'OFF'], ['showers', 'SHOWERS'], ['all', 'ALL WINTER']]) expect(radio('fallingSnow', v).getAttribute('aria-label').toLowerCase().startsWith(visible.toLowerCase()), `option ${v}: the spoken name does not start with the visible word ${visible}`);
+    for (const [v, spoken] of [['off', 'Off: no falling snow'], ['showers', 'Showers: now and then a shower'], ['all', 'All winter: light snow all winter']]) expect(radio('fallingSnow', v).getAttribute('aria-label') === spoken, `option ${v} is not labelled "${spoken}"`);
+    expect(radio('fallingSnow', 'all').checked && (stub().settings.fallingSnow ?? 'all') === 'all', 'All winter is not the default');
+    const field = radio('fallingSnow', 'all').closest('.fall-row');
+    expect(field && field.classList.contains('switch-row') && !$('#fall-h').matches('h1,h2,h3,h4,h5,h6'), 'Falling snow is not a plain row of the switch list (no heading in the middle of the switches)');
+    expect(field.nextElementSibling?.classList.contains('switch-row') && getComputedStyle(field.nextElementSibling).borderTopStyle === 'dashed', 'the row after Falling snow has no dashed separator');
+    const snowRow = $('input[role="switch"][aria-label="Snow in winter"]').closest('.switch-row');
+    expect(snowRow.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING, 'Falling snow is not under Snow in winter');
+    radio('fallingSnow', 'showers').click();
+    await wait(30);
+    expect(stub().settings.fallingSnow === 'showers' && radio('fallingSnow', 'showers').checked, 'Showers did not save');
+    stub().tray({ fallingSnow: 'off' });
+    await wait(30);
+    expect(radio('fallingSnow', 'off').checked, 'a change from the tray did not show');
+    expect(field.offsetParent, 'the Falling snow choices are hidden while Snow in winter is on');
+    stub().tray({ snow: 'off' });
+    await wait(30);
+    expect(!field.offsetParent, 'the Falling snow choices still show while Snow in winter is Off');
+    const fallNote = $('.fall-row small')?.textContent || '';
+    expect(/stop with the cats/.test(fallNote) && /runs on battery/.test(fallNote) && !/battery saver/i.test(fallNote), `the Falling snow note is missing or says battery saver: "${fallNote}"`);
+    return 'Falling snow: three labelled choices under Snow in winter, All winter by default, saves, follows the tray, hidden when Snow in winter is Off';
+  },
 
   // help.js answers failures as { status: 'error' }: the Help box must say so, never "[object Object]", "Copied." or "back to defaults".
   async 'help-errors'() {
@@ -990,6 +1016,9 @@ const CHECKS = {
     const line = $('#friend-line');
     expect(line && !line.hidden && line.offsetParent, 'Molly has no friends line');
     expect(line.textContent === `${hearts(4)} Friends with Ciggy`, `Molly's line reads "${line.textContent}"`);
+    expect(line.getAttribute('role') === 'img' && line.getAttribute('aria-label') === 'Friends with Ciggy, 4 of 5', `Molly's line is spoken as "${line.getAttribute('aria-label')}"`);
+    expect($$('#friend-line > span[aria-hidden="true"]').length === 1 && $$('#friend-line > span[aria-hidden="true"]')[0].textContent === hearts(4), 'the hearts are one aria-hidden span');
+    expect([...$('#friend-line').childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim() === 'Friends with Ciggy', 'the words outside the hidden span still read "Friends with Ciggy"');
     await go('#/cat/ciggy'); await wait(30);
     expect($('#friend-line').textContent === `${hearts(4)} Friends with Molly`, `Ciggy's line reads "${$('#friend-line').textContent}"`);
     await go('#/cat/pumpkin'); await wait(30);
@@ -998,6 +1027,7 @@ const CHECKS = {
     await go('#/cat/molly'); await wait(30);
     stub().tray({ bonds: { 'ciggy+molly': 15 } }); await wait(30);
     expect($('#friend-line').textContent === `${hearts(1)} Friends with Ciggy`, `after a weaker bond: "${$('#friend-line').textContent}"`);
+    expect($('#friend-line').getAttribute('aria-label') === 'Friends with Ciggy, 1 of 5', `the spoken bond did not follow: "${$('#friend-line').getAttribute('aria-label')}"`);
     stub().tray({ bonds: {} }); await wait(30);
     expect($('#friend-line').hidden, 'no bond, but the line shows');
     stub().tray({ bonds: { 'ciggy+molly': 70 } }); await wait(30);
@@ -1079,82 +1109,82 @@ const CHECKS = {
     const step = () => $('.welcome-title').textContent.replace(/\s+/g, ' ');
     const ok = () => $('.welcome-status').classList.contains('ok');
     for (let i = 0; i < 40 && !count('welcomeInfo'); i++) await wait(25);
-    expect(step().startsWith('1/3'), 'starts on "' + step() + '"');
-    expect(!button('BACK')?.offsetParent && button('SKIP')?.offsetParent, 'step 1 has a BACK button or no SKIP');
-    expect(button('NEXT').classList.contains('ghost'), 'NEXT is the main button before the step is done');
+    expect(step().startsWith('1/3'), `The welcome should open on step 1 of 3, but it opened on "${step()}".`);
+    expect(!button('BACK')?.offsetParent && button('SKIP')?.offsetParent, 'Step 1 should have a SKIP button and no BACK button.');
+    expect(button('NEXT').classList.contains('ghost'), 'Before step 1 is done, NEXT should be the quiet (ghost) button.');
     stub().welcome('drop');
     await wait(20);
-    expect(!ok(), 'a drop finished the pet step');
+    expect(!ok(), 'Dropping a cat should not finish step 1, which is about petting.');
     stub().treatWhy = 'held';
     button('GIVE THEM A TREAT').click();
     await wait(30);
-    expect(count('giveTreat') === 1, 'the treat button did not ask main');
-    expect($('.welcome-extra .note').textContent === 'Put her down first, then try again.', 'held says "' + $('.welcome-extra .note').textContent + '"');
+    expect(count('giveTreat') === 1, 'Pressing GIVE THEM A TREAT should have asked the app to give a treat, and it did not.');
+    expect($('.welcome-extra .note').textContent === 'Put her down first, then try again.', `With a cat held, the treat note should say to put her down first, but it says "${$('.welcome-extra .note').textContent}".`);
     stub().treatWhy = 'calm';
     button('GIVE THEM A TREAT').click();
     await wait(30);
-    expect(/quiet time or a focus/.test($('.welcome-extra .note').textContent), 'calm says "' + $('.welcome-extra .note').textContent + '"');
+    expect(/quiet time or a focus/.test($('.welcome-extra .note').textContent), `In quiet time or a focus session, the treat note should say so, but it says "${$('.welcome-extra .note').textContent}".`);
     stub().treatWhy = null;
     button('GIVE THEM A TREAT').click();
     await wait(30);
-    expect(/here they come/.test($('.welcome-extra .note').textContent) && !ok(), 'a treat that came out finished the step before it was eaten');
+    expect(/here they come/.test($('.welcome-extra .note').textContent) && !ok(), 'Step 1 should say "here they come" and stay unfinished until the treat is eaten.');
     stub().welcome('treat');
     await wait(20);
-    expect(ok() && !button('NEXT').classList.contains('ghost'), 'the eaten treat did not finish step 1');
+    expect(ok() && !button('NEXT').classList.contains('ghost'), 'Once the treat is eaten, step 1 should be finished and NEXT should be the main button.');
     button('NEXT').click();
     await wait(20);
-    expect(step().startsWith('2/3') && !ok(), 'step 2: "' + step() + '" ' + ok());
+    expect(step().startsWith('2/3') && !ok(), `After NEXT the welcome should be on step 2 of 3 and not yet finished, but it is on "${step()}" (finished: ${ok()}).`);
     stub().welcome('pet');
     await wait(20);
-    expect(!ok(), 'petting finished the pick-up step');
+    expect(!ok(), 'Petting a cat should not finish step 2, which is about picking one up.');
     stub().welcome('drop');
     await wait(20);
-    expect(ok(), 'dropping a cat did not finish step 2');
+    expect(ok(), 'Dropping a cat should finish step 2, and it did not.');
     button('NEXT').click();
     await wait(40);
-    expect(step().startsWith('3/3'), 'step 3: "' + step() + '"');
-    expect(!button('SKIP')?.offsetParent, 'SKIP is offered on the last step');
-    expect(/bottom right/.test($('.tray-hint').textContent), 'no tray pointer for this system');
-    expect(/Pause/.test($('.welcome-extra').textContent), 'the last step does not explain Pause');
+    expect(step().startsWith('3/3'), `After NEXT the welcome should be on step 3 of 3, but it is on "${step()}".`);
+    expect(!button('SKIP')?.offsetParent, 'The last step should not offer SKIP.');
+    expect(/bottom right/.test($('.tray-hint').textContent), 'The last step should point to the tray at the bottom right, and it does not.');
+    expect(/Pause/.test($('.welcome-extra').textContent), 'The last step should explain Pause, and it does not.');
     button('HIDE THE CATS').click();
     await wait(40);
-    expect(stub().settings.paused === true && button('BRING THE CATS BACK'), 'the hide button did not pause');
+    expect(stub().settings.paused === true && button('BRING THE CATS BACK'), 'HIDE THE CATS should pause the cats and turn into BRING THE CATS BACK, and it did not.');
     button('BRING THE CATS BACK').click();
     await wait(40);
-    expect(stub().settings.paused === false && button('HIDE THE CATS'), 'the button did not bring them back');
-    expect(!('welcomed' in stub().settings), 'a welcomed setting exists');
+    expect(stub().settings.paused === false && button('HIDE THE CATS'), 'BRING THE CATS BACK should end the pause and turn back into HIDE THE CATS, and it did not.');
+    expect(!('welcomed' in stub().settings), 'The welcome should not save a "welcomed" setting, but one exists.');
     button('BACK').click();
     await wait(20);
-    expect(step().startsWith('2/3') && ok(), 'BACK lost the finished mark');
+    expect(step().startsWith('2/3') && ok(), 'BACK should return to step 2 with its finished mark kept, and it did not.');
     button('NEXT').click();
     await wait(20);
     button('DONE').click();
     await wait(60);
-    expect(location.hash === '#/cats', 'DONE ended on ' + location.hash);
-    expect(count('setSettings') === before + 2, 'only the two Pause presses saved settings (' + (count('setSettings') - before) + ')');
+    expect(location.hash === '#/cats', `DONE should end on the Cats page, but it ended on ${location.hash}.`);
+    expect(count('setSettings') === before + 2, `Only the two Pause presses should have saved settings, but ${count('setSettings') - before} were saved.`);
 
     // SKIP from step 1 closes it without saving anything.
     await go('#/welcome');
     button('SKIP').click();
     await wait(60);
-    expect(location.hash === '#/cats', 'SKIP: ' + location.hash);
-    expect(count('setSettings') === before + 2, 'SKIP saved a setting');
+    expect(location.hash === '#/cats', `SKIP should end on the Cats page, but it ended on ${location.hash}.`);
+    expect(count('setSettings') === before + 2, 'SKIP should not save any setting, but one was saved.');
 
     // Help has the way back in, and the steps tick again (events are not gated on a setting).
     await go('#/settings');
     for (let i = 0; i < 40 && !$$('a').some(a => a.textContent === 'SHOW THE WELCOME AGAIN'); i++) await wait(25);
     const again = $$('a').find(a => a.textContent === 'SHOW THE WELCOME AGAIN');
-    expect(again, 'Help has no SHOW THE WELCOME AGAIN');
+    expect(again, 'The Help page should have a SHOW THE WELCOME AGAIN link, and it does not.');
     again.click();
     await wait(60);
-    expect(location.hash === '#/welcome' && step().startsWith('1/3') && !ok(), 'the welcome did not reopen: ' + location.hash);
+    expect(location.hash === '#/welcome' && step().startsWith('1/3') && !ok(), `SHOW THE WELCOME AGAIN should reopen the welcome at step 1, but the page is ${location.hash}.`);
     stub().welcome('pet');
     await wait(20);
-    expect(ok(), 'the reopened welcome did not tick');
+    expect(ok(), 'The reopened welcome should tick when a cat is petted, and it did not.');
     await go('#/cats');
     stub().welcome('pet');
     await wait(20);
-    expect(!$('.welcome-title'), 'the welcome page is still there after leaving');
+    expect(!$('.welcome-title'), 'The welcome page should be gone after leaving it, but it is still there.');
     return 'steps finish on their own cat event only, treat refusals are in words, Pause button works, nothing is saved, SKIP/DONE end on Cats, Help reopens it';
   },
   // Where the cats can't be touched (no pointer: Wayland): steps 1-2 say so, NEXT is the main button, and the treat still works.
@@ -1162,21 +1192,33 @@ const CHECKS = {
     await go('#/welcome');
     for (let i = 0; i < 40 && !/can't be petted/.test($('.welcome-body').textContent); i++) await wait(25);
     const step = () => $('.welcome-title').textContent.replace(/\s+/g, ' ');
-    expect(/On this desktop the cats can't be petted or picked up/.test($('.welcome-body').textContent), 'step 1 says "' + $('.welcome-body').textContent + '"');
-    expect($('.welcome-status').textContent === '', 'step 1 waits for a pet that can never come');
-    expect(!button('NEXT').classList.contains('ghost'), 'NEXT is not the main button on step 1');
-    expect(button('GIVE THEM A TREAT'), 'the treat button is gone');
+    expect(/On this desktop the cats can't be petted or picked up/.test($('.welcome-body').textContent), `Step 1 should say the cats can't be petted or picked up on this desktop, but it says "${$('.welcome-body').textContent}".`);
+    expect($('.welcome-status').textContent === '', 'Step 1 should not wait for a pet that can never come, but it shows a status.');
+    expect(!button('NEXT').classList.contains('ghost'), 'On step 1, NEXT should be the main button, but it is the quiet one.');
+    expect(button('GIVE THEM A TREAT'), 'The GIVE THEM A TREAT button should still be there, and it is gone.');
     button('GIVE THEM A TREAT').click();
     await wait(30);
-    expect(count('giveTreat') === 1 && /here they come/.test($('.welcome-extra .note').textContent), 'the treat did not work');
+    expect(count('giveTreat') === 1 && /here they come/.test($('.welcome-extra .note').textContent), 'The treat should still work here: one request and "here they come", and it did not.');
     button('NEXT').click();
     await wait(20);
-    expect(step().startsWith('2/3') && /can't be petted or picked up/.test($('.welcome-body').textContent), 'step 2 says "' + $('.welcome-body').textContent + '"');
-    expect(!button('NEXT').classList.contains('ghost') && $('.welcome-status').textContent === '', 'step 2 is not ready to move on');
+    expect(step().startsWith('2/3') && /can't be petted or picked up/.test($('.welcome-body').textContent), `Step 2 should say the cats can't be petted or picked up, but it says "${$('.welcome-body').textContent}".`);
+    expect(!button('NEXT').classList.contains('ghost') && $('.welcome-status').textContent === '', 'Step 2 should be ready to move on, with NEXT as the main button and no status, and it is not.');
     button('NEXT').click();
     await wait(20);
-    expect(step().startsWith('3/3') && /Pause/.test($('.welcome-extra').textContent), 'step 3 is not the tray step');
+    expect(step().startsWith('3/3') && /Pause/.test($('.welcome-extra').textContent), 'The step after step 2 should be step 3 of 3, about the tray and Pause, and it is not.');
     return "steps 1-2 say the cats can't be touched, NEXT is the main button, the treat still works";
+  },
+  // The welcome's first frame must not guess what the desktop can touch: with the answer 300 ms late, the body is empty first and then says it.
+  // Run with &touch=no&infodelay=300.
+  async 'welcome-early'() {
+    expect(new URLSearchParams(location.search).get('infodelay') === '300', 'run this check with &touch=no&infodelay=300');
+    await go('#/welcome');
+    await wait(60);
+    expect(!/Slide the pointer/.test($('.welcome-body').textContent), `Before main has answered, the welcome should not show the petting copy, but it says "${$('.welcome-body').textContent}".`);
+    expect($('.welcome-body').textContent === '', `Before main has answered, the welcome body should be empty, but it says "${$('.welcome-body').textContent}".`);
+    await wait(450);
+    expect(/can't be petted or picked up/.test($('.welcome-body').textContent), `Once main has answered, the welcome should say the cats can't be petted or picked up, but it says "${$('.welcome-body').textContent}".`);
+    return 'the welcome shows an empty body until welcome:info answers, then the right copy';
   },
   /* T6 diary */
   // The TODAY box on a cat's page: four lines from the seeded numbers, seven bars with text labels, a zero state for a cat with
@@ -1470,6 +1512,9 @@ const CHECKS = {
     const heic = new Uint8Array(4096); heic.set([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63]);   // "ftypheic"
     const err = () => $('.cut-box .err').textContent;
     const save = button('SAVE POSE');
+    // Every decode the page asks for is recorded: the big photo must be asked for at the working size (Chromium may still decode it whole first), a refused one not decoded at all.
+    const calls = [], realCib = window.createImageBitmap;
+    window.createImageBitmap = function (f, o) { calls.push([f.size, o]); return realCib.apply(this, arguments); };
     // 1. nothing loaded yet
     await feed(new File([heic], 'IMG_0001.jpg', { type: 'image/jpeg' }));
     expect(err() === MSG, `message: "${err()}"`);
@@ -1494,6 +1539,14 @@ const CHECKS = {
     expect(!$('.cut-editor').hidden, `the 6000x4000 photo did not open: "${err()}"`);
     expect($('.cut-stage').dataset.work === '900x600', `working size ${$('.cut-stage').dataset.work}, expected 900x600`);
     expect(err() === '', `the old message stayed: "${err()}"`);
+    expect(JSON.stringify(calls.at(-1)[1]) === JSON.stringify({ resizeWidth: 900, resizeHeight: 600, resizeQuality: 'medium' }), `decode options ${JSON.stringify(calls.at(-1)[1])}`);
+    // 2b. a header that claims 30000x20000 (600 MP) and nothing else: refused before any decode, the open editor untouched
+    const claim = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0x75, 0x30, 0, 0, 0x4e, 0x20, 8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    const before = calls.length;
+    await feed(new File([claim], 'huge.png', { type: 'image/png' }));
+    expect(err().includes('too many pixels'), `message: "${err()}"`);
+    expect(calls.length === before, 'a decode was attempted for a picture past the limit');
+    expect(!$('.cut-editor').hidden && $('.cut-stage').dataset.work === '900x600', 'the open photo was dropped by the refusal');
     // 3. a bad file with the editor open: message, the same photo and paint still there, painting still works
     await feed(new File([heic], 'IMG_0002.jpg', { type: 'image/jpeg' }));
     expect(err() === MSG, 'no message with the editor open');
@@ -1503,7 +1556,27 @@ const CHECKS = {
     ev('pointerdown', 0.4, 0.5); ev('pointermove', 0.6, 0.5); ev('pointerup', 0.6, 0.5);
     expect(await until(() => !save.disabled), 'SAVE POSE stayed off: painting no longer works after a bad file');
     expect(count('addPhotoPose') === 0, 'a save went out');
-    return 'undecodable files get the message on both steps and the page works; 6000x4000 is worked on at 900x600';
+    // 4. a phone photo turned by EXIF (Orientation 6): 2400x1200 in the file, 1200x2400 on screen, so the working size is 450x900
+    const c2 = document.createElement('canvas');
+    c2.width = 2400; c2.height = 1200;
+    const x2 = c2.getContext('2d');
+    x2.fillStyle = '#4a6a9a'; x2.fillRect(0, 0, 2400, 1200);
+    x2.fillStyle = '#e0842a'; x2.fillRect(0, 0, 1200, 1200);   // the left half is orange, so a squeezed or unturned result shows
+    let flat = null;
+    c2.toBlob(b => { flat = b; }, 'image/jpeg', 0.7);
+    await settled(() => flat);
+    c2.width = c2.height = 1;
+    const jb = new Uint8Array(await flat.arrayBuffer());
+    const exif = [0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0];
+    const seg1 = [0xff, 0xe1, 0, exif.length + 2, ...exif];
+    const turned = new Uint8Array(jb.length + seg1.length);
+    turned.set(jb.subarray(0, 2), 0); turned.set(seg1, 2); turned.set(jb.subarray(2), 2 + seg1.length);
+    const n0 = calls.length;
+    await feed(new File([turned], 'phone.jpg', { type: 'image/jpeg' }));
+    const turnedDecodes = calls.length - n0;   // 1: the browser turns the picture before it resizes; 2: the page had to decode it whole
+    expect($('.cut-stage').dataset.work === '450x900', `turned photo working size ${$('.cut-stage').dataset.work}, expected 450x900 (calls ${JSON.stringify(calls.slice(-2).map(c => c[1]))})`);
+    window.createImageBitmap = realCib;
+    return `undecodable files get the message on both steps and the page works; 6000x4000 is worked on at 900x600; a turned (EXIF 6) photo took ${turnedDecodes} decode(s)`;
   },
   // Two photos chosen back to back: the page shows the second, even when the first (large) one finishes decoding last.
   async 'cutout-twice'() {

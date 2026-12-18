@@ -132,14 +132,26 @@ function rotationSegment(v) {
     0x00, 0x01, 0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, v, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
 }
 
-// Whether the SOS segment at b[p] (marker, length `len`, payload inside b) has a sound header: 1 to 4 components,
-// the length that many components need, Ss and Se up to 63, and Ah and Al up to 15.
-function sosHeaderOk(b, p, len) {
+// Whether the SOS segment at b[p] (marker, length `len`, payload inside b) has a sound header: 1 to 4 components, the length that
+// many components need, and Ss, Se, Ah and Al that agree with the frame header seen before it (JPEG T.81, B.2.3). `frame` is 'seq'
+// (baseline or extended sequential), 'prog' (progressive) or null (no frame header read yet, or another kind): then only Ah and Al
+// of at most 13 and Ss at most Se are asked.
+//   seq   Ss = 0, Se = 63, Ah = Al = 0
+//   prog  Ss <= Se <= 63; a DC scan (Ss = 0) has Se = 0; an AC scan (Ss > 0) has one component; Ah and Al at most 13, and an Ah
+//         above 0 refines the bit above it (Al = Ah - 1)
+function sosHeaderOk(b, p, len, frame = null) {
   if (len < 3) return false;
   const ns = b[p + 4];
   if (ns < 1 || ns > 4 || len !== 6 + 2 * ns) return false;
   const q = p + 5 + 2 * ns;                                 // Ss, Se, Ah/Al: the last three bytes of the segment
-  return b[q] <= 63 && b[q + 1] <= 63 && (b[q + 2] >> 4) <= 15 && (b[q + 2] & 15) <= 15;
+  const ss = b[q], se = b[q + 1], ah = b[q + 2] >> 4, al = b[q + 2] & 15;
+  if (frame === 'seq') return ss === 0 && se === 63 && ah === 0 && al === 0;
+  if (ss > se || ah > 13 || al > 13 || se > 63) return false;
+  if (frame === 'prog') {
+    if (ss === 0 ? se !== 0 : ns !== 1) return false;
+    if (ah !== 0 && al !== ah - 1) return false;
+  }
+  return true;
 }
 
 // The picture from SOI to its first EOI, with the scans walked properly, and nothing at all after it. From a JPEG's
@@ -150,7 +162,7 @@ function stripJpeg(b) {
   if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) bad('a .jpg file is not a JPEG picture');
   const parts = [b.subarray(0, 2)];
   const EOI = Buffer.from([0xff, 0xd9]);
-  let p = 2, scans = 0, exifSeen = false;
+  let p = 2, scans = 0, exifSeen = false, frame = null;   // frame: what the frame header said ('seq' or 'prog'), for the scan headers
   while (p + 2 <= b.length) {
     if (b[p] !== 0xff) bad('a JPEG picture is damaged');
     const m = b[p + 1];
@@ -167,7 +179,8 @@ function stripJpeg(b) {
     const len = b.readUInt16BE(p + 2);
     if (len < 2) bad('a JPEG picture is cut short');
     if (p + 2 + len > b.length) { if (scans) break; bad('a JPEG picture is cut short'); }
-    if (m === 0xda && !sosHeaderOk(b, p, len)) {            // a scan header that does not add up is not walked: its "data" would be whatever follows
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) frame = m === 0xc0 || m === 0xc1 ? 'seq' : m === 0xc2 ? 'prog' : null;   // a frame header (only observed)
+    if (m === 0xda && !sosHeaderOk(b, p, len, frame)) {            // a scan header that does not add up is not walked: its "data" would be whatever follows
       if (!scans) bad('a JPEG picture is damaged');
       break;
     }

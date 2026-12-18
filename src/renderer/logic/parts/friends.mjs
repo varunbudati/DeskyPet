@@ -6,7 +6,8 @@
 //               eng.kind 'play' with each other as partner; the safety ceiling is MAX.play (25 s). Every way out (pet, grab, steer,
 //               toy, a window gone, partner removed, either display blocked, quiet, away, pause) is the generic sweep/interrupt,
 //               which releases BOTH cats finite; this file only ends a play by interrupt(a, 'done').
-//   nap-beside  a visit to a cat who is asleep: the core cuddle (state 'cuddle') made longer (14-26 s, the kind's ceiling is 30).
+//   nap-beside  a visit to a cat who is asleep: the core cuddle (state 'cuddle') made longer (2 to 8 s longer than the cuddle it grew from, 12 to 28 s; the kind's ceiling is 30).
+// Play: the deciding cat's play multiplier is the one used (the other cat's is ignored on purpose: it keeps the random stream the same).
 // Its own random stream (api.random('friends')): the main one is untouched. `settings.friendship === false` ends both and starts none.
 //
 // For the app's wiring (main process): brain.part('play') is this object; onBonds(fn) is called with the saved map ({ 'a+b': 0..100 })
@@ -30,7 +31,7 @@ export function create(api) {
   let r = null;
   const rng = () => (r ??= api.random('friends'))();
   const live = new Map();       // pairKey -> { v, at }
-  const dirty = new Map();      // pairKey -> brain time of my last change
+  const dirty = new Map();      // pairKey -> { t: brain time of my last change, sent: the value last emitted for it, ok: the saved map has caught up }
   const bondAt = new Map();     // pairKey -> brain time before which another gain does not count
   const playAt = new Map();     // pairKey -> brain time before which the pair does not start another play-fight
   const grownAt = new Map();    // pairKey -> eng.t0 of the cuddle/nap that already counted
@@ -43,7 +44,7 @@ export function create(api) {
   const same = (a, b) => a.surface.type !== 'air' && a.surface.type === b.surface.type && a.surface.id === b.surface.id;
   const present = c => !c.gone && !c.exit && !c.enter;
   const saved = () => F.toSaved(live, api.now());
-  const emit = () => { if (listeners.size) { const s = saved(); for (const fn of listeners) { try { fn(s); } catch { /* a listener failing must not stop a cat */ } } } };
+  const emit = () => { if (listeners.size) { const s = saved(); for (const [key, d] of dirty) if (!d.ok) d.sent = s[key] ?? null; for (const fn of listeners) { try { fn(s); } catch { /* a listener failing must not stop a cat */ } } } };
 
   function befriend(a, b, amount) {
     if (!on()) return;
@@ -51,23 +52,31 @@ export function create(api) {
     if (t < (bondAt.get(key) ?? 0)) return;
     bondAt.set(key, t + BOND_GAP);
     live.set(key, F.grow(live.get(key), amount, t));
-    dirty.set(key, t);
+    dirty.set(key, { t, sent: null, ok: false });
     emit();
   }
 
+  // A pair stays mine until the saved map has caught up with what I last emitted for it (L47: a failed save is retried by the
+  // saver, so the pair must not be dropped) and for at least DIRTY_S after my change (the saved file lags by the saver's quiet period).
+  const keepMine = (key, t) => { const d = dirty.get(key); return !!d && (!d.ok || t - d.t < DIRTY_S); };
+
   // Saved bonds arrive with every settings change: take what I do not have or what changed outside (a restore, a prune), but keep
-  // my own value for a pair I changed lately (the saved file lags by the saver's quiet period).
+  // my own value for a pair I changed lately.
   function adopt(map) {
     const t = api.now();
     const src = map && typeof map === 'object' ? map : {};
+    for (const [key, d] of dirty) {
+      if (d.ok) continue;
+      if (d.sent == null ? !(key in src) : (typeof src[key] === 'number' && Math.abs(src[key] - d.sent) < 0.011)) d.ok = true;
+    }
     for (const [key, val] of Object.entries(src)) {
       if (typeof val !== 'number' || !Number.isFinite(val)) continue;
       const mine = live.get(key);
-      if (mine && t - (dirty.get(key) ?? -Infinity) < DIRTY_S) continue;
+      if (mine && keepMine(key, t)) continue;
       if (mine && Math.abs(F.bondValue(mine, t) - val) < 0.011) continue;
       live.set(key, { v: val, at: t });
     }
-    for (const key of [...live.keys()]) if (!(key in src) && t - (dirty.get(key) ?? -Infinity) >= DIRTY_S) live.delete(key);
+    for (const key of [...live.keys()]) if (!(key in src) && !keepMine(key, t)) live.delete(key);
   }
 
   /* ---------- play-fights ---------- */
@@ -223,7 +232,7 @@ export function create(api) {
         const i = intent.get(c.id) || intent.get(o.id);
         if (e.kind === 'cuddle' && i && i.sleeping && (i.partner === o.id || i.partner === c.id) && o.eng?.kind === 'cuddle') {
           api.engage.start(c, 'nap-beside', { partner: o.id, now: e.t0 }); api.engage.start(o, 'nap-beside', { partner: c.id, now: e.t0 });
-          const dur = (t - c.t0) + 14 + 12 * rng();
+          const dur = c.dur + 2 + 6 * rng();
           c.dur = o.dur = dur;
           intent.delete(c.id); intent.delete(o.id);
         }
@@ -242,6 +251,8 @@ export function create(api) {
     finish() { emit(); },
 
     /* ---------- for the app, the simulator and the tests ---------- */
+    // A restore or a reset replaced the settings: whatever the part had not saved is no longer wanted.
+    forgetPending() { dirty.clear(); },
     onBonds(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     bonds: saved,                                             // { 'a+b': 0..100 } as settings.json holds it, faded to now
     friendship: (idA, idB) => F.bondValue(live.get(pairKey(idA, idB)), api.now()),   // 0..100 right now

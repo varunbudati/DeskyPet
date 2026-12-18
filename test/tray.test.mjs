@@ -81,11 +81,11 @@ test('tray: top-level order and labels', () => {
   assert.equal(pause.type, 'checkbox');
   assert.equal(pause.checked, true);
   assert.equal(find(tpl({}), 'Pause (hide cats)').checked, false);
-  assert.deepEqual(find(tpl(), 'Play').submenu.map(i => i.label).filter(Boolean), ['Pin a perch…', 'Steer a cat', 'Laser pointer', 'Give them a treat', 'Take a photo of the cats']);
+  assert.deepEqual(find(tpl(), 'Play').submenu.map(i => i.label).filter(Boolean), ['Pin a perch…', 'Steer a cat', 'Laser pointer', 'Give them a treat', 'Take a photo of the cats', 'Let it snow']);
   assert.deepEqual(find(tpl({}, { presentingSupported: true }), 'Quiet && away').submenu.map(i => i.label), ['Focus for...', undefined, 'Hide for 15 minutes', 'Hide for 1 hour', 'Hide until tomorrow', 'Hide until I bring them back', undefined, 'Hide in presentations']);
   assert.deepEqual(find(tpl(), 'More').submenu.map(i => i.label), ['Screens', 'React to cursor', 'Start with Windows', 'Behaviours']);
   const lf = find(tpl(), 'Look && feel').submenu;
-  assert.deepEqual(lf.map(i => i.type === 'separator' ? '--' : i.label), ['Look', 'Pixel art', 'Real photos', '3D', '--', 'Size', 'Small', 'Medium', 'Large', '--', 'Activity', 'Calm', 'Normal', 'Playful', '--', 'Shadows', 'Cat bed', 'Place the cat bed...']);
+  assert.deepEqual(lf.map(i => i.type === 'separator' ? '--' : i.label), ['Look', 'Pixel art', 'Real photos', '3D', '--', 'Size', 'Small', 'Medium', 'Large', '--', 'Activity', 'Calm', 'Normal', 'Playful', '--', 'Shadows', 'Cat bed', 'Place the cat bed...', 'Falling snow']);
   assert.ok(['Look', 'Size', 'Activity'].every(h => lf.find(i => i.label === h).enabled === false));
 });
 
@@ -156,7 +156,7 @@ test('tray: Quiet & away holds one submenu (Focus for...); deepest path is Play 
   assert.deepEqual(find(t, 'Quiet && away').submenu.filter(i => i.submenu).map(i => i.label), ['Focus for...']);
   assert.equal(depth(t), 3, 'Play > Steer a cat > cat and Quiet && away > Focus for... > N minutes are the third levels');
   assert.equal(depth(find(t, 'Play').submenu, 2), 3);
-  for (const l of ['Quiet && away', 'Look && feel', 'More']) assert.ok(depth(find(t, l).submenu, 2) <= (l === 'Look && feel' ? 2 : 3), l);
+  for (const l of ['Quiet && away', 'Look && feel', 'More']) assert.ok(depth(find(t, l).submenu, 2) <= 3, l);   // 1.11.0: Look && feel > Falling snow > Off | Showers | All winter is a third level too
 });
 
 test('tray: hidden shows Bring the cats back (+ hotkey text only when registered) and the back-label line; presenting shows the status line and Show them anyway', () => {
@@ -377,4 +377,35 @@ test('tray: Behaviours submenu has four checkboxes that write friendship, dayPre
   assert.deepEqual(sent, [{ friendship: true }, { dayPresence: false }, { birds: true }, { diary: false }]);
   const off = menuTemplate({ cats: {}, friendship: false, dayPresence: false, birds: false, diary: false }, [], 1, () => {}, actions, [], 6);
   assert.deepEqual(b(off).submenu.map(i => i.checked), [false, false, false, false]);
+});
+
+test('tray: Falling snow is a Look && feel submenu of three radios, Let it snow is in Play', () => {
+  const calls = [];
+  const menu = (s, a = {}, change = () => {}) => menuTemplate({ cats: {}, ...s }, [], 1, change, { ...actions, ...a }, [], 2);
+  const sub = (s, a = {}, change) => find(find(menu(s, a, change), 'Look && feel').submenu, 'Falling snow');
+  const fs = sub({ fallingSnow: 'showers' });
+  assert.deepEqual(fs.submenu.map(i => [i.label, i.type, i.checked]), [['Off', 'radio', false], ['Showers', 'radio', true], ['All winter', 'radio', false]]);
+  assert.deepEqual(sub({}).submenu.map(i => i.checked), [false, false, true]);                 // default All winter
+  assert.equal(sub({ snow: 'off' }).enabled, false); assert.equal(sub({ snow: 'auto' }).enabled, true);   // greyed when Snow in winter is Off
+  const s2 = sub({ fallingSnow: 'all' }, {}, p => calls.push(p));
+  s2.submenu[0].click(); s2.submenu[1].click();
+  assert.deepEqual(calls, [{ fallingSnow: 'off' }, { fallingSnow: 'showers' }]);
+});
+test('main: the tray rebuild key includes the snow season, and a moved window wakes the brain (snow-7, engine-3)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  assert.match(src, /keyOf\(brain\)\}\|snow=\$\{brain\.snowSeason\(\)\}/, 'the season is part of the tray key');
+  assert.match(src, /brain\.setWorld\(world\);\s*\n\s*wiring\.kickBrain\(\);/, 'kickBrain follows setWorld in the window poll');
+});
+test('tray: Let it snow: in season and not Off only; one click calls the action; not while away', () => {
+  let n = 0; const acts = { snowSeason: true, steerables: [{ id: 'a', name: 'A' }], letItSnow: () => { n++; } };
+  const item = (s, a) => find(find(tpl(s, a), 'Play').submenu, 'Let it snow');
+  assert.equal(item({}, acts).enabled, true); item({}, acts).click(); assert.equal(n, 1);
+  assert.equal(item({}, { ...acts, snowSeason: false }).enabled, false);
+  assert.equal(item({}, {}).enabled, false);
+  assert.equal(item({}, { ...acts, steerables: [] }).enabled, false, 'main-5: no cat out, nothing would fall (the brain draws snow only while a cat is out)');
+  assert.equal(item({ fallingSnow: 'off' }, acts).enabled, false);
+  assert.equal(item({ snow: 'off' }, acts).enabled, false);
+  assert.equal(item({ paused: true }, acts).enabled, false);
+  assert.deepEqual(labels(tpl({}, acts)), ['Open DesktopPet', 'Toss a toy', 'Play', 'Quiet && away', 'Pause (hide cats)', 'Look && feel', 'More', 'Quit']);   // no new top-level entry
 });

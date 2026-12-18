@@ -703,6 +703,25 @@ test('steer: up beside a window side climbs', () => {
   assert.deepEqual([m.surface.type, m.surface.id, m.y], ['ledge', 5, 600]);
 });
 
+test('steer: keys pressed while she climbs do not start another move; they are not replayed when she is up (the climb guard)', () => {
+  const { brain, run, m, put, scale } = steerRig();
+  put(WIN.left - 18 * scale - 2);
+  brain.steer('molly');
+  brain.steerInput({ down: [], pressed: ['up'] });
+  assert.equal(m.state, 'climb');
+  const ys = [], states = [];
+  run(1);   // she is well up the side now
+  for (const key of ['up', 'down', 'space', 'z']) { brain.steerInput({ down: [key], pressed: [key] }); run(0.4, () => { if (m.state === 'climb') ys.push(m.y); }); }
+  brain.steerInput({ down: [], pressed: [] });
+  assert.equal(m.state, 'climb', 'still climbing after four presses: none of them started a jump, a hop or a sleep');
+  for (let i = 1; i < ys.length; i++) assert.ok(ys[i] <= ys[i - 1], 'she only goes up the side: no restart, no slide down');
+  run(6, () => states.push(m.state));
+  assert.deepEqual([m.surface.type, m.surface.id, m.y], ['ledge', 5, 600], 'she got to the top');
+  // the last key was z (sleep), pressed seconds ago: stale, so she does not drop off to sleep on arrival
+  assert.notEqual(m.state, 'sleep'); assert.ok(!states.includes('sleep'));
+  assert.ok(Number.isFinite(m.dur));
+});
+
 test('steer: down from a ledge lands on the floor below; on a floor it does nothing', () => {
   const { brain, run, m, put } = steerRig();
   put(1000, true);

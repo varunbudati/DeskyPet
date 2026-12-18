@@ -55,8 +55,10 @@ function combineNow(list) {
   return out;
 }
 // Inputs that are all frozen objects are combined once (the result is frozen too and shared); anything else is computed fresh.
-// The memo walk allocates nothing (no filter, no key list); what is left per call is the rest array of the call itself.
-export function combineMods(...list) {
+// The memo walk allocates nothing (no filter, no key list). combineModsList takes the caller's array (which may be reused at once:
+// nothing here keeps it); combineMods(...list) is the same with the rest array of the call as the list.
+export function combineMods(...list) { return combineModsList(list); }
+export function combineModsList(list) {
   let node = memo, n = 0;
   for (let i = 0; i < list.length; i++) {
     const m = list[i];
@@ -225,6 +227,7 @@ export function chooseAction(cat, world, rng, activity = 'normal', mods = IDENTI
 
 const sameSurface = (a, b) => a.type === b.type && a.id === b.id;
 
+// The brain rolls `0.3 * mods.cuddle` itself and calls this with the default `mult`; `mult` is for callers outside the brain.
 export function wantsCuddle(a, b, rng, mult = 1) {
   if (!sameSurface(a.surface, b.surface)) return false;
   if (Math.abs(a.x - b.x) > CUDDLE_RANGE) return false;

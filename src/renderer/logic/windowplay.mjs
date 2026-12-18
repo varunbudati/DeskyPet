@@ -65,6 +65,11 @@ export function pounceReady({ x: cx, y: cy }, cat, height, lyingFor) {
   return lyingFor > SETTLE && dx > POUNCE_NEAR && dx < POUNCE_FAR && cy > cat.y - height - 220 && cy < cat.y + 10;
 }
 
+// Is the pointer close enough to a lying cat that a pounce may come within moments? Then the brain tick (which draws the leap) must not be
+// resting: it runs at the moving rate for a while. Wider than the pounce zone (POUNCE_FAR) so the first frame is never late.
+export const WATCH = 600;
+export const cursorNear = ({ x, y }, cat, height) => Math.abs(x - cat.x) < WATCH && y > cat.y - height - 300 && y < cat.y + 60;
+
 // Where the leap lands: out from the edge, in proportion to how far the cursor is.
 export function pounceReach(cursorX, catX) { return Math.min(190, Math.max(80, Math.abs(cursorX - catX) * 0.7)); }
 

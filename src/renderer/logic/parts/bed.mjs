@@ -15,6 +15,7 @@ import { BED_PREF, JOIN, BED_RAISE, GRACE, REATTACH, TWEEN, bedHalf, bedSpot, be
 
 const SETTLE = 0.6;     // s a moved bed must stay put before its x is offered to be saved (a window drag ends)
 const MAX_GOING = 30;   // s a cat is allowed to take getting into the bed
+export const PLACE_MAX_S = 90;   // s a placing may stay armed with no click
 const GOING_STATES = new Set(['walk', 'jump', 'stand']);
 const CURLED = new Set(['sleep', 'loaf', 'cuddle']);
 const PROBE = { id: ':probe', state: 'stand', surface: { type: 'floor', id: -1 } };   // a cat that is always out: eligible() only says no while away or paused
@@ -24,7 +25,7 @@ export function create(api) {
   let r = null;
   const rng = () => (r ??= api.random('bed'))();
   const bed = { on: false, x: null, win: null };   // win: { id, offset }
-  let placing = false, cursor = null;
+  let placing = false, placedAt = 0, cursor = null;
   let dirty = false, movedAt = -1e9, liveX = null;   // the x to save (takeSave)
   let pendingOn = false;     // a drop turned the bed on and the save has not come back yet: a settings change in between must not turn it off
   let missingSince = null, lastPos = null, ghost = null;
@@ -231,6 +232,7 @@ export function create(api) {
       if (!bed.on && !placing && !occ.size && !going.size && !lifted.size) return;
       sync(t);
       if (placing && (halted() || api.steeredId())) placing = false;   // steering takes Esc and the clicks
+      if (placing && t - placedAt > PLACE_MAX_S) placing = false;      // nobody clicked: it ends by itself (no toast; the tray item arms it again)
       for (const id of [...lifted.keys()]) if (!api.cats.has(id)) lifted.delete(id);   // a cat hidden or deleted while she slept here: her stand-up tween has no cat to finish on
       const calm = api.calm();
       for (const [id, o] of occ) {
@@ -238,8 +240,12 @@ export function create(api) {
         if (!c || c.eng?.kind !== 'bed') { occ.delete(id); continue; }
         if (c.gone || c.exit || c.enter) { release(c, 'gone'); continue; }
         if (!CURLED.has(c.state) && !(calm && c.state === 'stand')) leave(c);   // her nap is over (or something else took her)
-        else if (calm && !o.calmed && CURLED.has(c.state) && c.dur !== Infinity) { o.calmed = true; c.dur = Infinity; }   // quiet or focus: she sleeps on for the whole session
-        else if (!calm && o.calmed) { o.calmed = false; if (c.dur === Infinity) c.dur = api.now() - c.t0 + 0.2; }     // it ended: the core's own wake-up (a stretch) next tick; the brain leaves a bed sleeper to this part
+        else if (calm && !o.calmed && CURLED.has(c.state)) { o.calmed = true; c.dur = Infinity; }   // quiet or focus: she sleeps on for the whole session (every occupant is marked, one whose nap was endless already too: L124)
+        else if (!calm && o.calmed) {   // it ended: a sleeper gets the core's own wake-up (a stretch) next tick; a loaf is let go here and stretches at once, not into a decision
+          o.calmed = false;
+          if (c.state === 'loaf') { leave(c); if (!c.eng && (c.state === 'stand' || c.state === 'walk') && c.id !== api.steeredId()) api.set(c, 'stretch', 1.5); }   // leave() stood her (and decided)
+          else if (c.dur === Infinity) c.dur = api.now() - c.t0 + 0.2;
+        }
       }
       for (const [id, g] of going) {
         const c = api.cats.get(id), pos = position();
@@ -286,6 +292,7 @@ export function create(api) {
 
     // frame.bed = { x, y, width, display, surface: { type, id }, pos: { x, y, width, onWindow }, reachable, lip, preview? } | null.
     // While placing the frame says so too (the overlays then catch the click) and shows the spot under the pointer.
+    frameOverrides: ['placing'],   // while a bed is being placed the overlays must catch the click: the part turns the core `placing` on (L25)
     frame() {
       if (!bed.on && !placing) return null;
       if (halted()) return null;
@@ -339,7 +346,7 @@ export function create(api) {
     // Arm placing ("Place the cat bed..."): false when paused or away. Call cancelPlace() on Esc.
     beginPlace() {
       if (halted() || !api.world() || api.steeredId()) return false;
-      placing = true;
+      placing = true; placedAt = api.now();
       return true;
     },
     cancelPlace() { placing = false; },

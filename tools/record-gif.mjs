@@ -1,6 +1,6 @@
 // Records a page in headless Chrome to a GIF: DevTools screenshots with real timestamps, then this file's own GIF encoder
 // (PNG decoding with node:zlib, a median-cut palette, ordered dithering, frame differences, LZW). No ffmpeg, no packages.
-// It serves nothing itself: start a server first (python -m http.server 8765 --bind 127.0.0.1 from the repo root).
+// It serves nothing itself: start a server first (python tools/serve.py 8765 from the repo root).
 //
 //   node tools/record-gif.mjs --url "http://127.0.0.1:8765/tools/sim.html?look=3d&size=L&stage=clean&show=hero&seasonal=0&snow=off&date=2026-06-15" \
 //        --seconds 20 --size 1000x560 --gif-width 900 --out hero.gif \
@@ -10,7 +10,7 @@
 //
 //   --size      the browser viewport (WxH, CSS px); the page lays itself out for it
 //   --seconds   the longest a recording may take (a scene that ends sooner stops it with --until)
-//   --loaded    JavaScript condition to wait for after the page opens (up to 30 s), e.g. "!!window.__showcase"
+//   --loaded    JavaScript condition to wait for after the page opens (up to 30 s, then the recording fails, with the page's error if it threw), e.g. "!!window.__showcase"
 //   --ready / --prepare / --go   JavaScript run in the page, in that order, before and at the start of recording (promises are awaited);
 //               the clock starts right after --go
 //   --until     JavaScript; recording stops as soon as it is true
@@ -51,8 +51,10 @@ export async function recordFrames({ url, seconds = 10, size = '1000x560', loade
   const [vw, vh] = size.split('x').map(Number);
   mkdirSync(tmp, { recursive: true });
   const profile = mkdtempSync(join(tmp, 'recgif-'));          // a fresh profile every time, deleted afterwards
+  const madeDir = !dir;                                       // a folder made here is removed again if the recording fails
   dir ||= mkdtempSync(join(tmp, 'recgif-frames-'));
   mkdirSync(dir, { recursive: true });
+  let recorded = false;
   const gpu = software ? ['--disable-gpu', '--enable-unsafe-swiftshader', '--use-angle=swiftshader']
     : ['--enable-gpu', ...(process.platform === 'win32' ? ['--use-angle=d3d11'] : []), '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'];
   const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars',
@@ -84,11 +86,23 @@ export async function recordFrames({ url, seconds = 10, size = '1000x560', loade
       return r.result.value;
     };
     await send('Page.enable');
+    await send('Runtime.enable');
+    let pageError = null;                                     // the first uncaught error the page threw while loading
+    onEvent = m => { if (m.method === 'Runtime.exceptionThrown') pageError ||= m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text; };
     await send('Emulation.setDeviceMetricsOverride', { width: vw, height: vh, deviceScaleFactor: 1, mobile: false });
     await send('Page.navigate', { url });
     await sleep(1500);
     // `loaded`: a JavaScript condition the page must meet before the hooks run (a slow machine can take longer than the fixed pause above).
-    for (let i = 0; loaded && i < 150 && !(await run(loaded).catch(() => false)); i++) await sleep(200);
+    // A page that throws (or a condition that does) never becomes ready: say so, with the error, instead of recording a blank page.
+    if (loaded) {
+      let lastError = null, isReady = false;
+      for (const t = performance.now(); !isReady && performance.now() - t < 30000; ) {
+        try { isReady = !!(await run(loaded)); lastError = null; } catch (e) { lastError = e.message; }
+        if (!isReady) await sleep(200);
+      }
+      if (!isReady) throw new Error(`the page was not ready after 30 s (--loaded ${loaded})${lastError || pageError ? ': ' + (lastError || pageError) : ''}`);
+    }
+    onEvent = () => {};
     if (ready) await run(ready);
     if (prepare) await run(prepare);
     if (go) await run(go);
@@ -119,11 +133,13 @@ export async function recordFrames({ url, seconds = 10, size = '1000x560', loade
     frames.push({ file: frames.at(-1).file, t: (performance.now() - t0) / 1000 });   // closing timestamp for the last frame's duration
     const result = after ? await run(after) : null;      // e.g. the scene's beat times, to cut clips from the recording
     writeFileSync(join(dir, 'frames.json'), JSON.stringify({ size: [vw, vh], frames, result }));
+    recorded = true;
     return { dir, frames, size: [vw, vh], result };
   } finally {
     stopBrowser(proc);
     await sleep(500);
     try { rmSync(profile, { recursive: true, force: true }); } catch {}
+    if (madeDir && !recorded) try { rmSync(dir, { recursive: true, force: true }); } catch {}
   }
 }
 

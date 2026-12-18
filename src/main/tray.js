@@ -6,6 +6,7 @@
 //   Play > | Quiet && away > | Pause | cats | Look && feel > | More > | Quit
 // 1.9.0: Play gains "Laser pointer"; Quiet && away gains "Focus for..." (the old top-level "Settle down" is gone);
 // Look && feel gains "Cat bed" and "Place the cat bed..." after Shadows; More gains "Behaviours".
+// 1.11.0: Play gains "Let it snow"; Look && feel gains the "Falling snow" submenu after the bed items.
 // Each later release adds ONE entry to the array of the group it belongs to; nothing is
 // stubbed in advance. Top-level entries (separators excluded): <= 12 for 0 to 3 cats, <= 11 for
 // 4 or more (cats fold into "Cats (n of m out)"); the away rows add up to two while hidden or
@@ -83,6 +84,8 @@ function menuTemplate(settings, displays, primaryId, change, actions, cats = [],
     { label: 'Give them a treat', enabled: !away && !actions.quiet && !actions.laser && !actions.treat && steerables.length > 0 && typeof actions.giveTreat === 'function', click: () => actions.giveTreat?.() },
     // The picture needs cats on the desktop: off while they are away or none is out.
     { label: 'Take a photo of the cats', enabled: !away && steerables.length > 0, click: actions.takePhoto },
+    // A heavy fall for two minutes: in snow season only, not when Snow in winter or Falling snow is Off, and with a cat out (the brain draws snow only then). Not greyed during a fall (a second click restarts it).
+    { label: 'Let it snow', enabled: !away && steerables.length > 0 && !!actions.snowSeason && settings.snow !== 'off' && settings.fallingSnow !== 'off' && typeof actions.letItSnow === 'function', click: () => actions.letItSnow?.() },
   ];
 
   const hide = (label, choice) => ({ label, enabled: !paused, click: () => actions.hideFor?.(choice) });
@@ -110,6 +113,7 @@ function menuTemplate(settings, displays, primaryId, change, actions, cats = [],
     { label: 'Shadows', type: 'checkbox', checked: settings.shadows !== false, click: item => change({ shadows: item.checked }) },
     { label: 'Cat bed', type: 'checkbox', checked: !!settings.bed?.on, click: item => change({ bed: { ...settings.bed, on: item.checked } }) },
     { label: actions.placingBed ? 'Cancel bed placement' : 'Place the cat bed...', enabled: !away && typeof actions.placeBed === 'function', click: () => (actions.placingBed ? actions.cancelBed?.() : actions.placeBed?.()) },
+    { label: 'Falling snow', enabled: settings.snow !== 'off', submenu: [['Off', 'off'], ['Showers', 'showers'], ['All winter', 'all']].map(([label, v]) => ({ label, type: 'radio', checked: (settings.fallingSnow ?? 'all') === v, click: () => change({ fallingSnow: v }) })) },
   ];
 
   // The 1.9.0 behaviours: all on unless the setting says false.

@@ -91,6 +91,7 @@ In order of effect:
 2. In the 3D look, lower **3D smoothness** in Settings: 12 frames a second cost a little more than the pixel look, and 60 cost the most. Cats at rest are redrawn only about 4 times a second in the pixel and 3D looks.
 3. Use a smaller **Size** and fewer cats (up to six can be out; untick the ones you don't want in the tray menu).
 4. Use **Pause (hide cats)** when you need every bit of the machine. The cats also stop by themselves when the PC sleeps or the screen is locked (Windows and macOS), and run at a lower frame rate on battery.
+5. In winter, falling snow is a CPU cost of its own (it is on by default, and a bit more during Let it snow): set **Falling snow** to **Showers** or **Off** (Settings, or Look & feel in the tray).
 
 If 3D can't run on your graphics setup, the cats draw as pixel art by themselves.
 
@@ -126,6 +127,20 @@ If the pose saved but the cat looks the same, switch **Look** to **Real photos**
 ## A restore went wrong
 
 Restore is all-or-nothing: if anything in the file is wrong, nothing changes. The cats it replaces are kept once in the `restore-undo` folder in the data folder, so you can copy one back into `cats` by hand.
+
+## Uninstall DesktopPet
+
+Before you remove it, you can switch off **Start with Windows** (**Start at login** on macOS and Linux) in the tray menu under **More**, so nothing is left in the login list. Then quit DesktopPet from the tray and remove it:
+
+- **Windows:** Settings > Apps > Installed apps, find DesktopPet, then **Uninstall**. The uninstaller keeps your settings and cats in `%APPDATA%\DesktopPet`; delete that folder if you want them gone too.
+- **macOS:** quit DesktopPet, then drag it from Applications to the Trash. Your settings and cats stay in `~/Library/Application Support/DesktopPet`; delete that folder to remove them.
+- **Linux, .deb:** find the package name with `dpkg -l | grep -i -e desktoppet -e desktop-pet`, then `sudo apt remove <that name>`. **AppImage:** delete the `.AppImage` file. Either way your settings and cats stay in `~/.config/DesktopPet` (under `$XDG_CONFIG_HOME` if you set it); delete that folder to remove them.
+
+If DesktopPet still starts at login after you removed it (or you forgot to switch the setting off):
+
+- **Windows:** Settings > Apps > Startup (or Task Manager > Startup apps), then switch off or remove the DesktopPet entry.
+- **macOS:** System Settings > General > Login Items, select DesktopPet, then press the minus button.
+- **Linux:** delete `~/.config/autostart/desktoppet.desktop` (`$XDG_CONFIG_HOME/autostart/desktoppet.desktop` if you set `XDG_CONFIG_HOME`). DesktopPet writes this one file when Start at login is on, and nothing else.
 
 ## Getting more detail for a bug report
 

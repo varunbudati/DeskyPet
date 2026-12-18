@@ -11,9 +11,9 @@
 // user switching): idle state 'active' while frozen proves someone is there, so it wakes the model.
 'use strict';
 
-const NORMAL = Object.freeze({ restMs: 250, movingMs: 50, cap3d: 60 });
+const NORMAL = Object.freeze({ restMs: 250, movingMs: 50, cap3d: 60, saver: false });
 // On battery: a moving cat gets 10 frames a second (pixel) or at most 12 (3D); resting stays at 250 ms so a click lands at once.
-const SAVER = Object.freeze({ restMs: 250, movingMs: 100, cap3d: 12 });
+const SAVER = Object.freeze({ restMs: 250, movingMs: 100, cap3d: 12, saver: true });
 
 // away: the shared model. setLimits(limits): new frame-rate limits for the brain. clock(): seconds, monotonic.
 function createGovernor({ powerMonitor, away, setLimits = () => {}, onFreeze = () => {}, onWake = () => {}, clock = () => performance.now() / 1000 }) {

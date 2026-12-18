@@ -25,7 +25,10 @@ export function mount(root, app) {
   const { api, state } = app;
   let s = initialWelcome();
   let treatMsg = '';
-  let info = { canTouch: true, platform: window.petApp?.platform };
+  const fallback = { canTouch: true, platform: window.petApp?.platform };
+  // null until main has said what the desktop can touch (a local call, milliseconds): the first frame shows no copy rather than a wrong one.
+  // Without the call (no `welcomeInfo`) it starts as the default.
+  let info = api.welcomeInfo ? null : fallback;
   let alive = true;
 
   const closeWelcome = () => { location.hash = '#/cats'; };
@@ -82,17 +85,17 @@ export function mount(root, app) {
   }
 
   function draw() {
-    const c = COPY[s.step], touch = info.canTouch !== false, untouchable = !touch && s.step < LAST;
+    const c = COPY[s.step], pending = info === null, touch = pending || info.canTouch !== false, untouchable = !touch && s.step < LAST;
     const done = s.done[s.step];
     [...pips.children].forEach((li, i) => {
       li.className = i === s.step ? 'now' : s.done[i] || i < s.step ? 'did' : '';
       if (i === s.step) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
     });
     title.textContent = `${s.step + 1}/${STEPS.length}  ${c.title}`;
-    body.textContent = untouchable ? c.noTouch : c.body;
-    status.textContent = untouchable ? '' : done ? c.ok : c.wait;
-    status.classList.toggle('ok', !untouchable && done);
-    extra.replaceChildren(...(s.step === 0 ? treatButton() : s.step === LAST ? trayStep() : []));
+    body.textContent = pending ? '' : untouchable ? c.noTouch : c.body;
+    status.textContent = pending || untouchable ? '' : done ? c.ok : c.wait;
+    status.classList.toggle('ok', !pending && !untouchable && done);
+    extra.replaceChildren(...(pending ? [] : s.step === 0 ? treatButton() : s.step === LAST ? trayStep() : []));
     backBtn.hidden = s.step === 0;
     nextBtn.textContent = s.step === LAST ? 'DONE' : 'NEXT';
     // NEXT is the main button once the step is done, and always where nothing here can be touched.
@@ -102,11 +105,14 @@ export function mount(root, app) {
 
   const off = api.onWelcomeEvent?.(ev => { s = welcomeEvent(s, ev?.type); draw(); });
   draw();
-  Promise.resolve(api.welcomeInfo?.()).then(r => {
-    if (!alive || !r || typeof r !== 'object') return;
-    info = { canTouch: r.canTouch !== false, platform: typeof r.platform === 'string' ? r.platform : info.platform };
-    draw();
-  }).catch(() => {});
+  if (api.welcomeInfo) {
+    const answer = r => {
+      if (!alive) return;
+      info = r && typeof r === 'object' ? { canTouch: r.canTouch !== false, platform: typeof r.platform === 'string' ? r.platform : fallback.platform } : fallback;   // no answer: today's copy
+      draw();
+    };
+    Promise.resolve(api.welcomeInfo()).then(answer, () => answer(null));
+  }
   return {
     unmount() { alive = false; stopAnim(); if (typeof off === 'function') off(); },
     update(what) { if (what === 'settings' && s.step === LAST) draw(); },

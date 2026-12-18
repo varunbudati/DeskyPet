@@ -17,6 +17,7 @@
 // | 1 | bed        | durable   | inf | bed        | curled in the cat bed: asleep, ignores bird / laser / ambush
 // | 1 | cuddle     | transient | 30  | core       | the existing cuddle (a kind, so partner loss is generic)
 // | 1 | nap-beside | transient | 30  | friends    | a nap beside a sleeper
+// | 1 | snowwatch  | transient | 25  | snowpile   | she sits and watches the falling flakes, now and then bats at one
 // | 2 | play       | transient | 25  | friends    | two cats: stalk, tumble, chase (partner required)
 // | 2 | ambush     | transient | 40  | windowplay | clipped, lying in wait at a window side
 // | 2 | startle    | transient | 2   | windowplay | ride reaction (0.9 s); never cut short by a start
@@ -32,7 +33,7 @@
 //   level 7  away, paused, blocked display, removed cat, world gone: always win
 //
 // Start rule: a kind may start on a cat when she is eligible() and her current engagement (if any) has a LOWER priority and is
-// interruptible. Two-cat kinds need both cats to pass, on one surface and one display. Reduce motion blocks play, ambush, greet
+// interruptible (start() itself also refuses to lower a cat's level). Two-cat kinds need both cats to pass, on one surface and one display. Reduce motion blocks play, ambush, greet
 // and the laser chase; cursorPlay off blocks ambush and greet. Calm blocks every start.
 //
 // What each exit does, in one place (sweep, once per tick; every part only supplies `valid` and `onBreak`):
@@ -46,11 +47,11 @@
 // Interrupt reasons: 'steer' 'held' 'pet' 'toy' (the caller sets the cat's state) and 'calm' 'away' 'paused' 'blocked' 'world'
 // 'timeout' 'partner' 'removed' 'gone' (finish() settles the cat: always a finite state, never Infinity).
 //
-// Seams between parts (X): a part reads another part's public object through `api.part(kind)` (the laser SESSION flag is
+// Seams between parts (X): a part reads another part's flags (`on`, `out`, `sleepy`; never the part) through `api.part(kind)` (the laser SESSION flag is
 // `api.part('laser').on`: a session with no chaser still keeps a bird away and silences a greeting).
 
 export const PRIORITY = Object.freeze({
-  idlesleep: 1, bed: 1, cuddle: 1, 'nap-beside': 1,
+  idlesleep: 1, bed: 1, cuddle: 1, 'nap-beside': 1, snowwatch: 1,
   play: 2, ambush: 2, startle: 2, birdwatch: 2,
   greet: 3, laser: 3, treat: 3,
   toy: 4,
@@ -58,25 +59,26 @@ export const PRIORITY = Object.freeze({
 export const CLASS = Object.freeze({
   idlesleep: 'durable', bed: 'durable',
   cuddle: 'transient', 'nap-beside': 'transient', play: 'transient', ambush: 'transient', startle: 'transient',
-  birdwatch: 'transient', greet: 'transient', laser: 'transient', treat: 'transient', toy: 'transient',
+  birdwatch: 'transient', greet: 'transient', laser: 'transient', treat: 'transient', toy: 'transient', snowwatch: 'transient',
 });
 // The longest an engagement may last, in seconds (the ceiling: older ones are interrupted 'timeout').
 export const MAX = Object.freeze({
   idlesleep: Infinity, bed: Infinity, cuddle: 30, 'nap-beside': 30, play: 25, ambush: 40, startle: 2,
-  birdwatch: 45, greet: 12, laser: 150, treat: 40, toy: 3,
+  birdwatch: 45, greet: 12, laser: 150, treat: 40, toy: 3, snowwatch: 25,
 });
 // Levels of the non-kind things, for the docs and tests.
 export const LEVEL = Object.freeze({ calm: 5, user: 6, away: 7 });
 // A startle (0.9 s) is never cut short by a start; interrupt() still ends it.
 export const INTERRUPTIBLE = Object.freeze({
   idlesleep: true, bed: true, cuddle: true, 'nap-beside': true, play: true, ambush: true, startle: false,
-  birdwatch: true, greet: true, laser: true, treat: true, toy: true,
+  birdwatch: true, greet: true, laser: true, treat: true, toy: true, snowwatch: true,
 });
 export const KINDS = Object.freeze(Object.keys(PRIORITY));
 // Kinds that need a second cat (both must pass canStart, same surface, same display, neither steered).
 export const TWO_CAT = Object.freeze(new Set(['cuddle', 'nap-beside', 'play']));
-// Kinds reduce motion refuses to start (the laser dot may still show; the bird may still land; the treat is not here: cats walk to it, only a cat on a window stays up).
-export const REDUCED_BLOCKED = Object.freeze(new Set(['play', 'ambush', 'greet', 'laser', 'startle']));
+// Kinds reduce motion refuses to start (the laser dot may still show; the bird may still land; the treat is not here: cats walk to it, only a cat on a window stays up;
+// snowwatch is: she would stay, but the flakes do not fall under reduced motion).
+export const REDUCED_BLOCKED = Object.freeze(new Set(['play', 'ambush', 'greet', 'laser', 'startle', 'snowwatch']));
 // Kinds that wait for / answer the cursor: refused when settings.cursorPlay is off.
 export const CURSOR_KINDS = Object.freeze(new Set(['ambush', 'greet']));
 // Durable kinds that are asleep already: quiet and focus do not move them.
@@ -124,14 +126,17 @@ export function canStart(c, kind, ctx, partner = null) {
 }
 
 // Give `c` the engagement. The caller has interrupted whatever she had (one engagement per cat), and starts
-// the partner's side too for two-cat kinds (`partner` is the other cat's id or the cat).
-export function start(c, kind, { partner = null, now = 0 } = {}) {
-  c.eng = { kind, t0: now, partner: partner == null ? null : (partner.id ?? partner), max: MAX[kind] ?? Infinity };
+// the partner's side too for two-cat kinds (`partner` is the other cat's id or the cat). `max` (seconds, finite and above 0)
+// overrides the kind's own MAX. It refuses (returns null, leaves `c.eng` alone) to LOWER her level: equal and higher replace.
+export function start(c, kind, { partner = null, now = 0, max } = {}) {
+  if (c.eng && PRIORITY[c.eng.kind] > PRIORITY[kind]) return null;
+  c.eng = { kind, t0: now, partner: partner == null ? null : (partner.id ?? partner), max: Number.isFinite(max) && max > 0 ? max : (MAX[kind] ?? Infinity) };
   return c.eng;
 }
 
 const lookup = (ctx, id) => (ctx.cat ? ctx.cat(id) : ctx.cats?.get?.(id));
 
+// Called bare (no ctx) it only clears: every caller in the app goes through `api.engage.finish`, which always passes the settle-capable ctx.
 // Clear the engagement and let her go with a finite state (unless she is airborne, held or away: she lands and decides as usual).
 export function finish(c, ctx) {
   const e = c.eng;

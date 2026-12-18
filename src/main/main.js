@@ -9,7 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { loadSettings, saveSettings, normalize } = require('./store');
-const { displayIsCovered, loginItemOptions, frameTouches, displayLabel, physToDip, dipToPhys } = require('./displays');
+const { displayIsCovered, loginItemOptions, frameTouches, frameCarriesSnow, displayLabel, physToDip, dipToPhys } = require('./displays');
 const { menuTemplate } = require('./tray');
 const { createSteering, HOTKEY } = require('./steer');
 const { loadTracker, wantsXWayland } = require('./track');
@@ -21,6 +21,7 @@ const { registerHelp } = require('./help');
 const { registerBooth } = require('./booth');
 const { registerPhotoPose } = require('./photopose');
 const { appOnly } = require('./guard');
+const { cleanPetInput, welcomeTellFor } = require('./petinput.js');
 const { isFirstRun } = require('./firstrun');
 const { createLog, tee } = require('./applog');
 const { activityKey: keyOf, finishBrain } = require('./brainseams');
@@ -45,7 +46,7 @@ let bw = null;                  // the behaviourwiring.mjs module (null when it 
 let behaviours = null;          // the 1.9.0 Behaviours wiring (behaviourwiring.mjs), attached once the brain exists
 const QUIT_EXIT_MS = 2000;     // after the flushed quit: exit if the quit has not finished by then (see before-quit)
 let quitFlushed = false, quitFlushing = false;        // the before-quit flush has run (the parts, friendships, diary and bed are written)
-let catstore, catdef, settingsLogic, updates, backup, catpack;   // ES modules, loaded at start
+let catstore, catdef, settingsLogic, friendship, updates, backup, catpack;   // ES modules, loaded at start
 let catList = { cats: [], problems: [], pairs: {} };
 let userRoot;                  // <userData>/cats
 let kitReady = false;
@@ -103,6 +104,8 @@ async function hideNewCatsPastMax(knownIds) {
   if (patch) await change(patch);
   const bonds = settingsLogic.bondsPrunePatch(settings, catList.cats, catList.problems);   // a deleted cat's bonds go (start-up, RELOAD CATS, restore)
   if (bonds) await change(bonds);
+  const fade = friendship.bondsFadePatch(settings, Date.now());   // the friendships fade by the time the app was off (start-up, RELOAD CATS)
+  if (fade) await change(fade);
 }
 
 // The cats' names and folder names are replaced in the log and in diagnostics.
@@ -166,6 +169,8 @@ function createOverlay(display) {
   });
   // Whatever goes wrong in an overlay, clicks must reach the user's windows.
   win.on('unresponsive', () => { if (live(win)) win.setIgnoreMouseEvents(true); });
+  // Windows logoff or shutdown: Electron sends no before-quit, so flush the friendships, diary and bed here (best effort).
+  win.on('session-end', () => { try { if (behaviours) behaviours.endSession(); } catch { /* the session is ending */ } });
   win.webContents.on('render-process-gone', () => {
     if (!live(win)) return;
     win.setIgnoreMouseEvents(true);
@@ -203,11 +208,31 @@ function updateVisibility(o) {
 
 // The tray is rebuilt when what it shows changes (the key includes every part's activity: laser, focus minutes, bed placing, bird).
 function refreshTrayIfChanged() {
-  const key = keyOf(brain);
+  const key = `${keyOf(brain)}|snow=${brain.snowSeason()}`;   // the season too: Let it snow turns on and off at Dec 1 and Mar 1 (a calendar read cached for a minute)
   if (key === activityKey) return;
   activityKey = key;
   if (behaviours) behaviours.activityChanged();
   rebuildTray();
+}
+
+// The tray tooltip, "DesktopPet: Molly napping, Ciggy playing" (see traytip.js). This is the one place that sets it, and only when the text
+// differs from the last (each call redraws the icon on Windows). It is looked at on every tray rebuild and at most once per 2 s from the
+// brain loop; while the cats are paused, hidden or presenting it is only the focus text or the app's name (no per-cat work).
+let lastTip = null;
+function applyTip(text) {
+  if (!tray || text === lastTip) return;
+  lastTip = text;
+  tray.setToolTip(text);
+}
+const tipCats = () => (wiring.idle() ? [] : [...brain.cats.values()].filter(c => !c.gone && !c.exit && !c.enter)
+  .map(c => ({ name: catList.cats.find(x => x.id === c.id)?.name || c.id, state: c.state })));
+const tipText = () => (behaviours ? behaviours.tooltip(tipCats()) : 'DesktopPet');
+let tipAt = 0;
+function refreshTip() {
+  const now = Date.now();
+  if (now - tipAt < 2000) return;
+  tipAt = now;
+  applyTip(tipText());
 }
 
 // One brain tick and its frames; returns the delay before the next one. The loop that re-arms it lives in
@@ -220,19 +245,21 @@ function brainStep() {
     // tooltip) does not go stale while the cats are away; a break message that waited for a presentation is shown now.
     if (behaviours) behaviours.step();
     refreshTrayIfChanged();
+    applyTip(tipText());   // only the focus text or the app's name here: a string compare
     return wiring.away.snapshot().paused ? IDLE_PAUSED_MS : IDLE_HIDDEN_MS;
   }
   const frame = brain.tick();
   lastFrame = frame;
   if (behaviours) behaviours.step();
   refreshTrayIfChanged();   // what the tray shows (the parts' activities included)
+  refreshTip();             // what the cats are doing, at most every 2 s
   // Only screens with something on them get frames, plus one last frame
   // for a screen something just left (so it clears). While a perch is
   // being placed every screen needs frames: they all catch the click.
   // A frame that carries the snow surfaces (or their end: null) goes to every visible screen, with or without a cat on it:
   // it is sent on each change and every few seconds, so a screen that was covered or just created catches up, and the
   // overlay's own revision check makes a repeat free.
-  const snowNews = frame.snow !== undefined;
+  const snowNews = frameCarriesSnow(frame);
   for (const o of overlays.values()) {
     if (!o.ready || !live(o.win) || !o.win.isVisible()) { o.hadContent = true; continue; }
     const touches = frameTouches(frame, o.display.bounds);
@@ -279,6 +306,7 @@ function pump() {
   if (key !== lastWorld) {
     lastWorld = key;
     brain.setWorld(world);
+    wiring.kickBrain();   // a resting cat (a cat lying in wait, say) follows a dragged window now, not at her next 250 ms tick
     if (process.env.DP_DEBUG) {
       const top = windows[0] ? ` (top ${windows[0].left},${windows[0].top},${windows[0].right},${windows[0].bottom})` : '';
       process.stdout.write(`[world] ${windows.length} windows${top}, covered: ${displays.filter(d => d.covered).length}\n`);
@@ -384,6 +412,7 @@ function rebuildTray() {
     beginPin: () => brain.beginPin(),
     removePin: () => brain.removePin(), toggleQuiet: () => brain.toggleQuiet(),
     ...(behaviours ? behaviours.trayActions() : {}),   // the laser, focus, bed and perch commands of 1.9.0
+    snowSeason: brain.snowSeason(), letItSnow: () => { try { brain.letItSnow(); } catch (err) { console.error('[DesktopPet] let it snow failed', err); } },
     giveTreat: () => { try { brain.giveTreat(); } catch (err) { console.error('[DesktopPet] the treat failed', err); } rebuildTray(); },
     steerSupported: !(tracker.kind === 'none' && !tracker.cursorKnown),
     steerables: catList.cats.filter(c => brain.cats.has(c.id)).map(({ id, name }) => ({ id, name })), steering: brain.steering,
@@ -392,7 +421,7 @@ function rebuildTray() {
     hotkeyLabel: wiring.hotkeyLabel, presentingSupported: wiring.presentingSupported,
   }, catList.cats, catdef.MAX_SHOWN);
   tray.setContextMenu(Menu.buildFromTemplate(template));
-  tray.setToolTip(behaviours ? behaviours.tooltip() : 'DesktopPet');   // "Focus: 12 min left" while a session runs
+  applyTip(tipText());   // "Focus: 12 min left" while a session runs, else what the cats are doing
 }
 
 /* ---------------- the app window ---------------- */
@@ -422,6 +451,7 @@ function openApp() {
   win.on('restore', guarded(sendStatus));
   win.loadURL(APP_URL + '#/cats');
   win.once('ready-to-show', () => { if (live(win)) { win.show(); win.moveTop(); win.focus(); } });
+  win.on('session-end', () => { try { if (behaviours) behaviours.endSession(); } catch { /* the session is ending */ } });
   win.on('closed', () => {
     if (appWin === win) appWin = null;
     wiring.setStatus(false);
@@ -464,11 +494,12 @@ function start() {
     if (o) o.win.setIgnoreMouseEvents(!!ignore);
   });
   ipcMain.on('pet:input', guarded((_e, ev) => {
-    if (!ev || !['pet', 'grab', 'release', 'pin', 'cancelPin'].includes(ev.type)) return;
-    const num = v => (Number.isFinite(v) ? v : undefined);
+    const clean = cleanPetInput(ev);
+    if (!clean) return;
     const wasHeld = !!brain.held;
-    brain.input({ type: ev.type, id: typeof ev.id === 'string' ? ev.id : undefined, x: num(ev.x), y: num(ev.y) });
-    if (ev.type === 'pet' && typeof ev.id === 'string') tellWelcome('pet'); else if (ev.type === 'release' && wasHeld) tellWelcome('drop');
+    brain.input(clean);
+    const t = welcomeTellFor(clean, wasHeld);
+    if (t) tellWelcome(t);
   }));
   appIpc.handle('settings:get', () => settings);
   appIpc.handle('settings:set', async (_e, patch) => { await change(patch || {}); return settings; });
@@ -586,7 +617,7 @@ function start() {
   const replaceSettings = async next => {
     if (behaviours) behaviours.resetBonds();   // friendships still waiting to be saved must not overwrite the restored ones
     settings = { ...settings, cats: {} };
-    await change(next);
+    await change({ ...next, bondsAt: Date.now() });   // a restore means "as it was": the friendships are stamped now, not faded by the backup's age
     await hideNewCatsPastMax([]);
   };
   // A second launch in the first moments (before start-up finished) opens the window once start-up is done.
@@ -601,6 +632,7 @@ function start() {
     catdef = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'catdef.mjs')).href);
     catstore = await import(pathToFileURL(path.join(ROOT, 'src', 'main', 'catstore.mjs')).href);
     settingsLogic = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'settings.mjs')).href);
+    friendship = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'friendship.mjs')).href);
     updates = await import(pathToFileURL(path.join(ROOT, 'src', 'renderer', 'logic', 'updates.mjs')).href);
     backup = await import(pathToFileURL(path.join(ROOT, 'src', 'main', 'backup.mjs')).href);
     catpack = await import(pathToFileURL(path.join(ROOT, 'src', 'main', 'catpack.mjs')).href);
@@ -679,7 +711,7 @@ function start() {
       bw = await import(pathToFileURL(path.join(ROOT, 'src', 'main', 'behaviourwiring.mjs')).href);
       behaviours = bw.attachBehaviours({
         brain, loops: wiring.loops, getSettings: () => settings, change, userData: app.getPath('userData'),
-        ipcMain, fromApp, globalShortcut, Notification,
+        ipcMain, fromApp, globalShortcut, Notification, powerMonitor,
         systemIdle: () => powerMonitor.getSystemIdleTime(),   // the PC's idle time is read here and nowhere else
         pointer: () => (tracker.cursorKnown ? screen.getCursorScreenPoint() : null),
         idle: () => wiring.idle(),
@@ -697,7 +729,7 @@ function start() {
     // black-and-clear template icon that the menu bar tints for light or dark.
     if (MAC) app.dock?.hide();
     tray = new Tray(nativeImage.createFromPath(path.join(ROOT, 'assets', 'icons', MAC ? 'trayTemplate.png' : 'tray.png')));
-    tray.setToolTip('DesktopPet');
+    applyTip('DesktopPet');
     // Only Windows needs telling to open the menu on a left click; macOS and Linux trays do it themselves.
     if (process.platform === 'win32') tray.on('click', () => { wiring.wake(); wiring.rebuildTray(); tray.popUpContextMenu(); });
     else tray.on('click', () => wiring.wake());
@@ -734,7 +766,7 @@ function start() {
       const flush = (() => { try { return behaviours ? behaviours.beforeQuit() : null; } catch (err) { console.error('[DesktopPet] quit flush failed', err); return null; } })();
       Promise.race([flush, new Promise(res => setTimeout(res, (bw && bw.QUIT_WAIT_MS) || 3000))]).then(done, done);
     });
-    app.on('will-quit', () => { if (!quitFlushed) finishBrain(brain, m => console.warn(m)); wiring.shutdown(); });   // a failed flush still lets the parts finish
+    app.on('will-quit', () => { if (!quitFlushed && !behaviours?.ended) finishBrain(brain, m => console.warn(m)); wiring.shutdown(); });   // a failed flush still lets the parts finish
     started = true;
     // The treat's end tells the welcome (only 'eaten' counts); the page ignores it unless it is open. Rare and tiny, so not gated on a setting.
     try { const treat = brain.part('treat'); if (treat) treat.listen(ev => { if (ev && ev.type === 'eaten') tellWelcome('treat'); }); } catch (err) { console.error('[DesktopPet] the welcome cannot hear the treat', err); }

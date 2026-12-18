@@ -302,3 +302,79 @@ export function cutOut(img, mask, opts) {
   }
   return { width: box.w, height: box.h, data, box };
 }
+
+/* ---------- the picture's size from its header, before anything is decoded ---------- */
+
+const SOF = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
+
+// The EXIF Orientation (1 to 8) inside an APP1 segment whose payload is bytes[a, b), or 0. Every read is bounds-checked.
+function exifOrientation(u, a, b) {
+  if (b - a < 14 || u[a] !== 0x45 || u[a + 1] !== 0x78 || u[a + 2] !== 0x69 || u[a + 3] !== 0x66 || u[a + 4] !== 0 || u[a + 5] !== 0) return 0;
+  const t = a + 6, le = u[t] === 0x49 && u[t + 1] === 0x49;
+  if (!le && !(u[t] === 0x4d && u[t + 1] === 0x4d)) return 0;
+  const r16 = i => (i + 2 > b ? -1 : le ? u[i] | u[i + 1] << 8 : u[i] << 8 | u[i + 1]);
+  const r32 = i => (i + 4 > b ? -1 : le ? (u[i] | u[i + 1] << 8 | u[i + 2] << 16 | u[i + 3] << 24) >>> 0 : (u[i] << 24 | u[i + 1] << 16 | u[i + 2] << 8 | u[i + 3]) >>> 0);
+  if (r16(t + 2) !== 42) return 0;
+  const ifd = r32(t + 4);
+  if (ifd < 8 || t + ifd + 2 > b) return 0;
+  const n = r16(t + ifd);
+  for (let k = 0; k < n && k < 64; k++) {
+    const e = t + ifd + 2 + k * 12;
+    if (e + 12 > b) return 0;
+    if (r16(e) === 0x0112) { const v = r16(e + 8); return v >= 1 && v <= 8 ? v : 0; }
+  }
+  return 0;
+}
+
+// The size the picture will have on screen, read from the first bytes of the file (no decode): { width, height }, or null when it
+// is not a PNG, JPEG or WebP this can read, or the size marker is not in the bytes given. A JPEG with an EXIF Orientation of 5 to 8
+// is shown turned a quarter, so its width and height are swapped.
+export function imageSize(u) {
+  if (!u || u.length < 24) return null;
+  if (u[0] === 0x89 && u[1] === 0x50 && u[2] === 0x4e && u[3] === 0x47) {   // PNG: IHDR right after the signature
+    if (u[12] !== 0x49 || u[13] !== 0x48 || u[14] !== 0x44 || u[15] !== 0x52) return null;
+    const r = i => ((u[i] << 24 | u[i + 1] << 16 | u[i + 2] << 8 | u[i + 3]) >>> 0);
+    return { width: r(16), height: r(20) };
+  }
+  if (u[0] === 0xff && u[1] === 0xd8) {   // JPEG: walk the segments to the first frame header
+    let p = 2, orient = 0;
+    while (p + 4 <= u.length) {
+      if (u[p] !== 0xff) return null;
+      const m = u[p + 1];
+      if (m === 0xff) { p++; continue; }   // fill byte
+      if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { p += 2; continue; }
+      if (m === 0xd9 || m === 0xda) return null;   // the picture's data starts with no frame header
+      const len = u[p + 2] << 8 | u[p + 3];
+      if (len < 2) return null;
+      if (SOF.has(m)) {
+        if (p + 9 > u.length) return null;
+        const height = u[p + 5] << 8 | u[p + 6], width = u[p + 7] << 8 | u[p + 8];
+        return orient >= 5 ? { width: height, height: width } : { width, height };
+      }
+      if (m === 0xe1 && !orient) orient = exifOrientation(u, p + 4, Math.min(p + 2 + len, u.length));
+      p += 2 + len;
+    }
+    return null;
+  }
+  if (u[0] === 0x52 && u[1] === 0x49 && u[2] === 0x46 && u[3] === 0x46 && u[8] === 0x57 && u[9] === 0x45 && u[10] === 0x42 && u[11] === 0x50) {   // WebP
+    const tag = String.fromCharCode(u[12], u[13], u[14], u[15]);
+    if (tag === 'VP8X' && u.length >= 30) return { width: 1 + (u[24] | u[25] << 8 | u[26] << 16), height: 1 + (u[27] | u[28] << 8 | u[29] << 16) };
+    if (tag === 'VP8L' && u.length >= 25 && u[20] === 0x2f) {
+      const v = (u[21] | u[22] << 8 | u[23] << 16 | u[24] << 24) >>> 0;
+      return { width: (v & 0x3fff) + 1, height: ((v >>> 14) & 0x3fff) + 1 };
+    }
+    if (tag === 'VP8 ' && u.length >= 30 && u[23] === 0x9d && u[24] === 0x01 && u[25] === 0x2a) return { width: (u[26] | u[27] << 8) & 0x3fff, height: (u[28] | u[29] << 8) & 0x3fff };
+    return null;
+  }
+  return null;
+}
+
+// What to do with a picture of this size: { ok: true, w, h, resize } (w x h is the working size; resize says the decoder should be
+// asked for it), or { ok: false, why } when the size is nonsense (why 'size': zero, negative, not a number) or it has `maxPixels` or more
+// (why 'pixels': a header can claim billions).
+export function workPlan(width, height, { work = 900, maxPixels = 400_000_000 } = {}) {
+  if (!(width > 0 && height > 0) || !Number.isFinite(width) || !Number.isFinite(height)) return { ok: false, why: 'size' };
+  if (width * height >= maxPixels) return { ok: false, why: 'pixels' };
+  const k = Math.min(1, work / Math.max(width, height));
+  return { ok: true, w: Math.max(1, Math.round(width * k)), h: Math.max(1, Math.round(height * k)), resize: k < 1 };
+}

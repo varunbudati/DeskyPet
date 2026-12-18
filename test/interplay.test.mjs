@@ -46,9 +46,9 @@ function catDefs(n = 2, pers = {}) {
 }
 
 // The whole registry (every part), on one or two displays. `run` asserts the invariants after every tick.
-function rig({ displays = [A], windows = [], settings = {}, seed = 7, n = 2, pers = {}, cursor = null } = {}) {
+function rig({ displays = [A], windows = [], settings = {}, seed = 7, n = 2, pers = {}, cursor = null, snowing = () => 0 } = {}) {   // snowing: what api.snowing() says (default none, so a run does not depend on today's date)
   let clock = 100, wall = 100;
-  const brain = createBrain({ now: () => clock, wall: () => wall, random: seeded(seed), pickRandom: seeded(seed + 1), partRandom: seeded(seed + 2), cats: catDefs(n, pers) });
+  const brain = createBrain({ now: () => clock, wall: () => wall, random: seeded(seed), pickRandom: seeded(seed + 1), partRandom: seeded(seed + 2), cats: catDefs(n, pers), snowing });
   brain.setSettings({ activity: 'normal', ...settings });
   let ws = windows, ds = displays;
   const push = () => brain.setWorld({ windows: ws, displays: ds });
@@ -561,21 +561,25 @@ row('diary: a steered, paused, away or blocked cat counts nothing; a free sleepe
 });
 
 // ---- treat + ... (1.10.0: the biscuit is a level-3 part like the laser)
-row('treat+laser: a laser session ends the treat (they never run together), and neither starts while the other is on', r => {
+row('treat+laser: a laser start is refused while the biscuit is out, and the treat is refused while the laser is on', r => {
   r.put('molly', 700); r.put('ciggy', 1250);
   const t = r.part('treat'), l = r.part('laser');
   assert.deepEqual(t.give(), { ok: true });
   r.run(1.5);
   assert.ok(kind(r.cat('molly')) === 'treat' || kind(r.cat('ciggy')) === 'treat', 'they come');
-  r.pointer(900); assert.ok(l.start(), 'a programmatic start');
+  r.pointer(900); assert.equal(l.start(), false, 'a programmatic start is refused');
+  assert.equal(l.unavailable(), 'treat');
   r.run(0.2);
-  assert.equal(r.brain.activities.treat, false, 'the treat went');
-  assert.ok(![...r.brain.cats.values()].some(c => kind(c) === 'treat'));
+  assert.equal(r.brain.activities.treat, true, 'the biscuit stays');
+  for (let i = 0; i < 1200 && r.brain.activities.treat; i++) r.run(0.05);   // eaten or gone
+  assert.equal(r.brain.activities.treat, false);
+  r.run(3);
+  assert.ok(l.start(), 'once it is gone the laser can start');
   assert.deepEqual(t.give(), { ok: false, why: 'laser' });
   l.stop(); r.run(3);
   assert.deepEqual(t.give(), { ok: true });
   r.run(0.5);
-  assert.ok(l.unavailable() === null || l.unavailable() === 'pointer', 'the laser is not refused by a treat in the part itself (the tray disables it)');
+  assert.equal(l.unavailable(), 'treat', 'the laser is refused by the part itself while a treat is out');
 });
 row('treat+steer: the steered cat is not invited or waited for; the other cat eats it; steering a coming cat releases her finite', r => {
   r.put('molly', 700); r.put('ciggy', 1250);
@@ -584,12 +588,19 @@ row('treat+steer: the steered cat is not invited or waited for; the other cat ea
   assert.deepEqual(t.give(), { ok: true });
   r.run(0.6);
   assert.equal(kind(r.cat('molly')), 'treat');
+  const from = r.cat('molly').x;
   r.brain.steer('molly');
+  assert.equal(r.cat('molly').state, 'stand', 'steering stands her at once (she was walking to the treat)');
+  assert.equal(kind(r.cat('molly')), null, 'right away, not a tick later');
   r.run(0.1);
   assert.equal(kind(r.cat('molly')), null);
-  assert.ok(Number.isFinite(r.cat('molly').dur) || r.brain.steering === 'molly');
-  assert.ok(r.until(() => got.length > 0, 40), 'it is eaten without her');
+  assert.ok(Number.isFinite(r.cat('molly').dur), `steering her left no Infinity state: ${r.cat('molly').state} ${r.cat('molly').dur}`);
+  assert.equal(r.brain.steering, 'molly', 'and she is the steered cat');
+  let treatAgain = false;
+  assert.ok(r.until(() => { treatAgain ||= kind(r.cat('molly')) === 'treat'; return got.length > 0; }, 40), 'it is eaten without her');
   assert.deepEqual(got, ['eaten']);
+  assert.equal(treatAgain, false, 'she was never invited again while steered');
+  assert.equal(r.cat('molly').x, from, 'and she did not walk on to the treat');
   assert.notEqual(kind(r.cat('molly')), 'treat');
   r.brain.steer(null);
 });
@@ -912,7 +923,7 @@ const sleepShare = (hour, seed, activity) => {
   });
   return a / n;
 };
-test('interplay: night with the real starters (curious Molly, clingy Ciggy): they sleep at least half of a night minute, far more than by day', () => {
+test('interplay: night with the real starters (curious Molly, clingy Ciggy): they sleep at least half of a night minute (Normal) or 45 % (Playful, whose cats are livelier by design), far more than by day', () => {
   for (const activity of ['normal', 'playful']) {
     let day = 0, night = 0; const N = 8;
     for (let seed = 1; seed <= N; seed++) { day += sleepShare(12, seed * 7, activity); night += sleepShare(23, seed * 7, activity); }
@@ -964,13 +975,13 @@ const RATE = Number(process.env.INTERPLAY_RATE) || 1;   // event spacing factor:
 // A seed is hashed before it feeds the generator, so any prefix of seeds (the default run) is as representative as the whole.
 const hashSeed = n => { let h = (n ^ 0x9e3779b9) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35); return (h ^ (h >>> 16)) >>> 0; };
 
-export function fuzzRun(seed, { seconds = FUZZ_SECONDS, log = [], stats = { kinds: {}, events: {}, sub: {} }, probe = {} } = {}) {
+export function fuzzRun(seed, { seconds = FUZZ_SECONDS, log = [], stats = { kinds: {}, events: {}, sub: {} }, probe = {}, snowing } = {}) {
   const rnd = seeded(hashSeed(seed));
   const pick = list => list[Math.floor(rnd() * list.length)];
   const pers = {};
   for (const id of IDS.slice(0, 4)) pers[id] = pick(PERSONALITIES);
   const bonds = {}; for (const [a, b] of [['ciggy', 'molly'], ['molly', 'tom'], ['kit', 'tom'], ['ciggy', 'kit']]) if (rnd() < 0.7) bonds[`${a}+${b}`] = 20 + Math.floor(rnd() * 70);
-  const r = rig({ displays: [A, B], windows: WINDOWS, n: 4, seed: hashSeed(seed + 1), pers, settings: { activity: pick(['calm', 'normal', 'playful']), bonds } });
+  const r = rig({ displays: [A, B], windows: WINDOWS, n: 4, seed: hashSeed(seed + 1), pers, settings: { activity: pick(['calm', 'normal', 'playful']), bonds }, snowing });
   const brain = r.brain; probe.r = r;
   const ids = IDS.slice(0, 4);
   const hour = pick([2, 12, 23, 9]);
@@ -1165,8 +1176,16 @@ test(`interplay fuzz: ${FUZZ_SEEDS} seeds x ${FUZZ_SECONDS} s virtual, every eve
   console.log(`# fuzz sub-state ticks: ${JSON.stringify(stats.sub)}`);
   // per-sub-state minimums (ticks of 0.05 s, over the DEFAULT 100 seeds; the full run only has more)
   if (FUZZ_SEEDS >= 100 && RATE === 1) for (const [k, min] of Object.entries(SUB_MIN)) assert.ok((stats.sub[k] || 0) >= min, `the fuzz reached "${k}" only ${stats.sub[k] || 0} ticks (minimum ${min}): it is not testing it`);
-  for (const k of E.KINDS) assert.ok(stats.kinds[k] > 0, `the fuzz never reached the engagement "${k}": it is not testing it`);
+  for (const k of E.KINDS) if (k !== 'snowwatch') assert.ok(stats.kinds[k] > 0, `the fuzz never reached the engagement "${k}": it is not testing it`);   // snowwatch needs snow: the next test
   for (const ev of Object.keys(stats.events)) assert.ok(stats.events[ev] > 0);
+});
+test('interplay fuzz: 20 seeds with light snow all the time (the snowpile part: watchers, lift, shed windows; the invariants after every tick)', () => {
+  const stats = { kinds: {}, events: {}, sub: {} };
+  for (const seed of seeds(20)) {
+    const log = [];
+    try { fuzzRun(seed, { log, stats, snowing: () => 1 }); } catch (e) { throw new Error(`FUZZ FAILED seed ${seed} with snow: ${e.message}\n  last events:\n    ${log.join('\n    ')}`, { cause: e }); }
+  }
+  assert.ok(stats.kinds.snowwatch > 0, 'the fuzz never reached snowwatch');
 });
 
 /* ================================================================== 4. one test per matrix row */

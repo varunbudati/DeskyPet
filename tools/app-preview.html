@@ -236,7 +236,7 @@
     showAnyway: async () => setAway({ override: awaySnap.presenting }),
     // ?touch=no pretends the pointer can't be seen (Wayland); window.stub.welcome('pet'|'drop'|'treat') plays what the cats do.
     giveTreat: async () => (window.stub.treatWhy ? { ok: false, why: window.stub.treatWhy } : { ok: true }),
-    welcomeInfo: async () => ({ canTouch: q.get('touch') !== 'no', platform: q.get('platform') || 'win32' }),
+    welcomeInfo: async () => { const d = +q.get('infodelay') || 0; if (d) await new Promise(r => setTimeout(r, d)); return { canTouch: q.get('touch') !== 'no', platform: q.get('platform') || 'win32' }; },   // ?infodelay=ms answers late (stub only)
     onWelcomeEvent: f => { subs.welcome.push(f); return () => { subs.welcome = subs.welcome.filter(x => x !== f); }; },
     // The photo booth. ?photo=pair|cuddle|three|gone|none (or stub.photoMode) picks who is out and what they do; nothing is
     // captured from a screen. The stub frame has the fields of the brain's frame that the booth reads ('gone' puts a cat

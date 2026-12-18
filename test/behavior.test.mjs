@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { computeWorld } from '../src/renderer/logic/surfaces.mjs';
-import { ACTIVITY, IDENTITY, WEIGHT_KEYS, combineMods, chooseAction, planAscent, planRoam, wantsCuddle, ledgeAboveAt, surfaceBelowAt } from '../src/renderer/logic/behavior.mjs';
+import { ACTIVITY, IDENTITY, WEIGHT_KEYS, combineMods, combineModsList, chooseAction, planAscent, planRoam, wantsCuddle, ledgeAboveAt, surfaceBelowAt } from '../src/renderer/logic/behavior.mjs';
 
 const A = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, work: { x: 48, y: 0, width: 1872, height: 1080 } };
 const B = { id: 2, bounds: { x: 1920, y: 0, width: 2560, height: 1440 }, work: { x: 1968, y: 0, width: 2512, height: 1440 } };
@@ -293,4 +293,15 @@ test('behavior: mods multiply: weights, rest, reach, and combineMods ignores jun
   const hops = reach => { let n = 0; for (let s = 1; s <= 300; s++) if (planAscent(far, w2, seeded(s), reach)?.method === 'hop') n++; return n; };
   assert.equal(hops(1), 0);
   assert.ok(hops(3) > 0);
+});
+
+test('combineModsList: the same result as combineMods, shared for frozen inputs, and the caller may reuse its array', () => {
+  const a = Object.freeze({ speed: 1.2 }), b = Object.freeze({ speed: 0.5, gap: 2 });
+  const list = [a, null, b];
+  const r = combineModsList(list);
+  assert.equal(r, combineMods(a, b)); assert.equal(r.speed, 0.6); assert.equal(r.gap, 2);
+  list.length = 0; list.push(a);
+  assert.equal(combineModsList(list), combineMods(a));
+  const loose = combineModsList([{ speed: 2 }]); loose.speed = 9;                 // not frozen: a fresh object each time
+  assert.equal(combineModsList([{ speed: 2 }]).speed, 2);
 });

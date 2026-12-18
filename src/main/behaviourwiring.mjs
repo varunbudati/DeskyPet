@@ -13,16 +13,18 @@ import { createPresenceSampler } from './presence.mjs';
 import { createDiaryKeeper, registerDiary } from './diarystore.mjs';
 import { createBedSaver } from './bedsave.mjs';
 import { notifyBreak } from './focusnote.mjs';
-import { focusTooltip } from './focusmenu.mjs';
+import { trayTooltip } from './traytip.mjs';
 
 export const BASE_TOOLTIP = 'DesktopPet';
 export const QUIT_WAIT_MS = 3000;
 
 // d: {
 //   brain, loops (the registry), getSettings(), change(patch) -> Promise, userData (folder of settings.json)
+//   nowMs() -> epoch ms                 optional, Date.now by default: stamps every friendship write (settings.bondsAt)
 //   ipcMain, fromApp(e)                 for the diary channel (answers the app window only)
 //   globalShortcut                      Esc while a bed is being placed
 //   Notification                        Electron's class (injected)
+//   powerMonitor                        anything with .on(event, fn): its 'shutdown' (Linux, macOS) flushes like a quit (optional)
 //   systemIdle() -> seconds             powerMonitor.getSystemIdleTime; stays in the main process
 //   pointer() -> {x,y}|null             the polled pointer (null when it cannot be read)
 //   idle() -> bool                      wiring.idle(): paused, presenting or hidden with no cat out
@@ -32,12 +34,13 @@ export const QUIT_WAIT_MS = 3000;
 export function attachBehaviours(d) {
   const { brain, loops } = d;
   const log = (...a) => { try { (d.log || console.warn)(...a); } catch { /* logging must not throw */ } };
+  const nowMs = d.nowMs || Date.now;
   const part = kind => { try { return brain.part?.(kind) ?? null; } catch { return null; } };
 
   /* ---- friends: bonds ---- */
   const bondSaver = createBondSaver({
     // A failed write puts the pair back (it is tried again after the quiet period) instead of losing it.
-    save: async bonds => { try { await d.change({ bonds }); } catch (err) { bondSaver.set(bonds); throw err; } },
+    save: async bonds => { try { await d.change({ bonds, bondsAt: nowMs() }); } catch (err) { bondSaver.set(bonds); throw err; } },
     read: () => d.getSettings().bonds,
     onError: err => log('could not save friendships:', err && err.message),
   });
@@ -103,6 +106,29 @@ export function attachBehaviours(d) {
     if (f?.state === 'break' && f.minutesLeft >= 1) showBreak(Math.max(1, Math.round(f.minutesLeft)));
   }
 
+  /* ---- the final flush (quit and session end) ---- */
+  // The flush is single-use only while the session is really ending: a flush that settled more than SPENT_MS ago (a macOS or Linux
+  // 'shutdown' that was cancelled, the app kept running) is spent, and a later quit flushes again.
+  const SPENT_MS = 30000;
+  let flushing = null, flushedAt = null;   // flushedAt: null while running, the time it settled otherwise
+  const flushLive = () => flushing !== null && (flushedAt === null || nowMs() - flushedAt < SPENT_MS);
+  function flushAll() {
+    if (flushLive()) return flushing;
+    flushedAt = null;
+    const mine = flushing = (async () => {
+      const run = async what => { try { await what(); } catch (err) { log('quit:', err && err.message); } };
+      await run(() => brain.finish?.());
+      await run(() => bondSaver.flush());
+      await run(() => keeper.flush());
+      await run(() => bedSaver.poll({ force: true }));
+      try { d.globalShortcut?.unregister(ESC); } catch { /* quitting */ }
+      escOn = false;   // released: a bed placement still going registers it again through syncPlacing
+    })();
+    mine.then(() => { if (flushing === mine) flushedAt = nowMs(); });
+    return mine;
+  }
+  try { d.powerMonitor?.on?.('shutdown', () => { flushAll(); }); } catch (err) { log(err); }
+
   /* ---- what main calls ---- */
   return {
     presence, keeper, bondSaver, bedSaver, brain,
@@ -136,10 +162,11 @@ export function attachBehaviours(d) {
         syncPlacing();
       } catch (err) { log(err); }
     },
-    // The tray tooltip: "Focus: 12 min left" while focusing, else the app's name. Called on every tray rebuild.
-    tooltip: () => focusTooltip(brain.activities?.focus) || BASE_TOOLTIP,
+    // The tray tooltip: "Focus: 12 min left" while focusing, else "DesktopPet: Molly napping, Ciggy playing" (`cats`: [{ name, state }]; none:
+    // just the app's name). Main sets it only when the text changed, at most every 2 s.
+    tooltip: (cats = []) => trayTooltip({ focus: brain.activities?.focus, cats }),
     // A backup restore or a reset replaces the settings: friendships still waiting to be saved must not overwrite the restored ones.
-    resetBonds() { bondSaver.dispose(); },
+    resetBonds() { bondSaver.dispose(); try { part('play')?.forgetPending?.(); } catch (err) { log(err); } },
     // The tray's non-setting commands (the click handlers; each one refreshes the tray, as Electron flips a checkbox itself).
     trayActions() {
       const refresh = () => d.rebuildTray();
@@ -156,13 +183,11 @@ export function attachBehaviours(d) {
       };
     },
     // Before quit (main waits for it): the parts flush, then the friendships, the diary and the bed are written. Never throws, never hangs.
-    async beforeQuit() {
-      const run = async what => { try { await what(); } catch (err) { log('quit:', err && err.message); } };
-      await run(() => brain.finish?.());
-      await run(() => bondSaver.flush());
-      await run(() => keeper.flush());
-      await run(() => bedSaver.poll({ force: true }));
-      try { d.globalShortcut?.unregister(ESC); } catch { /* quitting */ }
-    },
+    // A session end (Windows logoff or shutdown, Linux and macOS powerMonitor 'shutdown') runs the same flush, best effort: the
+    // system may end the process right after. Whichever comes first does the work, once; a quit after a session end waits for
+    // that same promise and does not finish the brain a second time. After a cancelled shutdown (30 s on) the flush is spent and a quit flushes again.
+    beforeQuit: flushAll,
+    endSession: flushAll,
+    get ended() { return flushLive(); },
   };
 }
