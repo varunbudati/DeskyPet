@@ -397,6 +397,20 @@ test('main: the tray rebuild key includes the snow season, and a moved window wa
   assert.match(src, /keyOf\(brain\)\}\|snow=\$\{brain\.snowSeason\(\)\}/, 'the season is part of the tray key');
   assert.match(src, /brain\.setWorld\(world\);\s*\n\s*wiring\.kickBrain\(\);/, 'kickBrain follows setWorld in the window poll');
 });
+test('main: a tray click opens the app window, never pops the menu, and a new window shows before ready-to-show (1.11.1)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /popUpContextMenu\(\)/, 'no click handler pops the menu');
+  assert.match(src, /wireTrayClicks\(tray, \{[^}]*openApp[^}]*\}\)/, 'the tray clicks go through wireTrayClicks with openApp');
+  const open = (() => {
+    const from = src.indexOf('function openApp()'), to = src.indexOf('// What each cat out on the desktop');
+    assert.ok(from > -1 && to > from, 'openApp and the comment that follows it are found');
+    return src.slice(from, to);
+  })();
+  assert.match(open, /raiseWindow\(/, 'openApp raises through raiseWindow');
+  assert.match(open, /raiseUnlessMovedOn\(/, 'the ready-to-show raise respects a blur');
+  assert.ok(open.indexOf('win.show()') > -1 && open.indexOf('win.show()') < open.indexOf("'ready-to-show'"), 'win.show() comes before the ready-to-show handler');
+});
 test('tray: Let it snow: in season and not Off only; one click calls the action; not while away', () => {
   let n = 0; const acts = { snowSeason: true, steerables: [{ id: 'a', name: 'A' }], letItSnow: () => { n++; } };
   const item = (s, a) => find(find(tpl(s, a), 'Play').submenu, 'Let it snow');

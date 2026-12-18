@@ -26,7 +26,14 @@ export const skip = s => (s.closed ? s : { ...s, closed: 'skipped' });
 export function trayHint(platform) {
   if (platform === 'darwin') return 'Look in the menu bar at the top right of your screen for the small cat icon.';
   if (platform === 'linux') return 'Look in the system tray on your panel (top or bottom of the screen) for the small cat icon. On GNOME it needs the AppIndicator extension.';
-  return 'Look at the bottom right of your screen, next to the clock, for the small cat icon. If you only see a little arrow, click it: the cat icon is inside. Drag it out to keep it in view.';
+  return 'Look at the bottom right of your screen, next to the clock, for the small cat icon. If you only see a little arrow, click it: the cat icon is inside. Drag it out to keep it in view. Click the cat icon to open this window; right-click it for the menu.';
+}
+
+// Step 3's body: what the tray icon does on each system (Windows opens the window on a click and keeps the menu for the right click).
+export function restCopy(platform) {
+  const what = '(which cats are out, size, a toy, quiet time)';
+  if (platform === 'darwin' || platform === 'linux') return `DesktopPet has no window to keep open. Everything else ${what} is in the menu of its tray icon: click the icon to show it.`;
+  return `Click the cat icon in the tray to open this window any time. Everything else ${what} is in its menu: right-click the icon to show it.`;
 }
 
 // The treat lands on the floor of the screen with the most cats: above the taskbar or the Dock, or the bottom edge where there is neither.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STEPS, initialWelcome, welcomeEvent, next, back, skip, trayHint, treatCopy, treatRefusal } from '../src/renderer/logic/welcome.mjs';
+import { STEPS, initialWelcome, welcomeEvent, next, back, skip, trayHint, restCopy, treatCopy, treatRefusal } from '../src/renderer/logic/welcome.mjs';
 
 test('the welcome steps finish only on their own cat events', () => {
   let s = initialWelcome();
@@ -45,6 +45,7 @@ test('there is no "seen" flag: the welcome is not a setting', async () => {
 
 test('the tray pointer is worded for each system', () => {
   assert.match(trayHint('win32'), /bottom right.*clock/i);
+  assert.match(trayHint('win32'), /click the cat icon to open this window; right-click it for the menu/i);
   assert.match(trayHint('darwin'), /menu bar/i);
   assert.match(trayHint('linux'), /system tray/i);
   assert.equal(trayHint(undefined), trayHint('win32'));
@@ -75,4 +76,9 @@ test('the treat copy names the spot that fits each system (the floor of the scre
   assert.doesNotMatch(treatCopy('linux').hint + treatCopy('linux').look, /taskbar|Dock/i);
   assert.deepEqual(treatCopy(undefined), treatCopy('win32'));
   for (const p of ['win32', 'darwin', 'linux']) assert.match(treatCopy(p).look, /here they come/);
+});
+
+test('welcome step 3 body matches the tray behaviour per platform (1.11.1)', () => {
+  assert.match(restCopy('win32'), /click the cat icon.*open this window.*right-click the icon/i);
+  for (const p of ['darwin', 'linux']) { assert.match(restCopy(p), /click the icon to show it/); assert.doesNotMatch(restCopy(p), /right-click/); }
 });

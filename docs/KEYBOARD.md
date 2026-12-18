@@ -6,7 +6,7 @@ The cats' own keyboard control works from anywhere: you do not need the app wind
 
 ## Windows
 
-- **Reach the tray icon.** Press Win+B to move focus to the notification area, use the arrow keys to find the DesktopPet cat (it may be in the overflow, the up-arrow menu), then Enter or Space to activate it, which shows the menu, as a left click does. Shift+F10 or the Menu key on the icon shows the menu too. Not yet tried on a real desktop.
+- **Reach the tray icon.** Press Win+B to move focus to the notification area, use the arrow keys to find the DesktopPet cat (it may be in the overflow, the up-arrow menu), then Enter or Space to activate it, which shows the menu, as a right click does. Shift+F10 or the Menu key on the icon shows the menu too. Not yet tried on a real desktop.
 - **Use the menu.** Up and Down move, Enter chooses, Right opens a submenu (Play, Quiet & away, Look & feel, More), Left closes it, Esc closes the menu. The first entry is **Open DesktopPet**, which opens the app window.
 - **Without the tray.** Ctrl+Alt+K starts steering the cat nearest the pointer (see [Steering a cat](#steering-a-cat)). Ctrl+Alt+H hides the cats and brings them back. If another program already uses a shortcut, DesktopPet logs it and the tray is the way.
 
@@ -24,7 +24,7 @@ The cats' own keyboard control works from anywhere: you do not need the app wind
 
 ## The app window
 
-Open it from the tray (**Open DesktopPet**), or launch DesktopPet again.
+Click the tray icon, or choose **Open DesktopPet** in its menu, or launch DesktopPet again.
 
 - **Tab and Shift+Tab** move through the links and controls in reading order: the brand link, CATS, SETTINGS, then the page. Every control has a name a screen reader reads, and each page has one heading. The page's name is announced when you move to another page.
 - **Space** switches a switch and ticks a check box; **Enter** presses a button or follows a link. A group of choices drawn as a row of buttons (look, size, activity) is a radio group: Tab reaches the group once and the arrow keys move inside it.

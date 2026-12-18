@@ -46,7 +46,7 @@ for spec in "hover-hold 8000" "lost-mouseup 8000" "pin-click 8000" "acc-bounds 2
   passed "$line" || status=1
 done
 # T3 presence: night makes them sleepy (X: with the starters' real personalities, curious Molly and clingy Ciggy: the night weights now win over their characters); you leave, they curl up; you come back with the pointer, they wake and one trots over.
-for spec in "day-night 100000 &hour=23&seed=3" "you-come-back 60000 &idle=1&pumpkin=0"; do
+for spec in "day-night 260000 &hour=23&date=2026-06-15&seed=3" "you-come-back 60000 &idle=1&pumpkin=0"; do
   set -- $spec
   line=$(scenario "$1" "$2" "$3")
   echo "${line:-SCENARIO $1: NO RESULT}"

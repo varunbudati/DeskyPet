@@ -64,6 +64,7 @@ const electron = {
     isDestroyed() { return false; } isVisible() { return false; } once() {} on() {} loadURL(u) { this.url = u; }
     setAlwaysOnTop() {} setIgnoreMouseEvents() {} setBounds() {} showInactive() {} hide() {} destroy() {}
     getBounds() { return display.bounds; } setVisibleOnAllWorkspaces() {}
+    show() {} focus() {} moveTop() {} isFocused() { return true; } isMinimized() { return false; } restore() {}
   },
   net: stub('net'), shell: stub('shell'), dialog: stub('dialog'), clipboard: stub('clipboard'),
 };
