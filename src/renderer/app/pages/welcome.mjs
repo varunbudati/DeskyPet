@@ -4,7 +4,7 @@
 // decided by main from the profile folder, never by a setting.
 import { renderDesignPreview } from '../../looks/pixel.mjs';
 import { h, fitCanvas, designOf } from '../ui.mjs';
-import { STEPS, LAST, initialWelcome, welcomeEvent, next, back, skip, trayHint, treatCopy, treatRefusal } from '../../logic/welcome.mjs';
+import { STEPS, LAST, initialWelcome, welcomeEvent, next, back, skip, trayHint, restCopy, treatCopy, treatRefusal } from '../../logic/welcome.mjs';
 
 const NOTOUCH = "On this desktop the cats can't be petted or picked up";
 const COPY = [
@@ -17,7 +17,7 @@ const COPY = [
     wait: 'Waiting for you to put a cat down...', ok: 'Landed. She will do that on her own too.',
     noTouch: `${NOTOUCH}, so there is nothing to try here. They still walk, climb and sleep on their own.` },
   { title: 'THE REST IS IN THE TRAY',
-    body: 'DesktopPet has no window to keep open. Everything else (which cats are out, size, a toy, quiet time) is in the menu of its tray icon.',
+    body: '',   // per platform: restCopy()
     wait: '', ok: '' },
 ];
 
@@ -92,7 +92,7 @@ export function mount(root, app) {
       if (i === s.step) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
     });
     title.textContent = `${s.step + 1}/${STEPS.length}  ${c.title}`;
-    body.textContent = pending ? '' : untouchable ? c.noTouch : c.body;
+    body.textContent = pending ? '' : untouchable ? c.noTouch : s.step === LAST ? restCopy(info.platform) : c.body;
     status.textContent = pending || untouchable ? '' : done ? c.ok : c.wait;
     status.classList.toggle('ok', !pending && !untouchable && done);
     extra.replaceChildren(...(pending ? [] : s.step === 0 ? treatButton() : s.step === LAST ? trayStep() : []));

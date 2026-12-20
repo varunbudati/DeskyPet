@@ -14,6 +14,9 @@
 'use strict';
 const { displayLabel } = require('./displays');
 const { focusMenuEntry } = require('./focusmenu');
+// The Graphics default (a pure ES module with no imports, so require() can load it).
+let GRAPHICS_DEFAULT = 'light';
+try { ({ GRAPHICS_DEFAULT } = require('../renderer/logic/graphics.mjs')); } catch { /* keep Light */ }
 
 const INLINE_CATS = 3;   // up to this many cats are listed in the menu itself; more fold into "Cats (n of m out)"
 const realEntries = items => items.filter(i => i.type !== 'separator');
@@ -86,6 +89,8 @@ function menuTemplate(settings, displays, primaryId, change, actions, cats = [],
     { label: 'Take a photo of the cats', enabled: !away && steerables.length > 0, click: actions.takePhoto },
     // A heavy fall for two minutes: in snow season only, not when Snow in winter or Falling snow is Off, and with a cat out (the brain draws snow only then). Not greyed during a fall (a second click restarts it).
     { label: 'Let it snow', enabled: !away && steerables.length > 0 && !!actions.snowSeason && settings.snow !== 'off' && settings.fallingSnow !== 'off' && typeof actions.letItSnow === 'function', click: () => actions.letItSnow?.() },
+    // One surprise right now (a snow plough when snow lies deep, a shooting star, Santa in December, a cat fact): on when the brain says one can run; the same gates as the scheduler.
+    { label: 'Surprise me', enabled: !away && !actions.quiet && settings.surprises !== false && !!actions.surpriseReady && steerables.length > 0 && typeof actions.surpriseNow === 'function', click: () => actions.surpriseNow?.() },
   ];
 
   const hide = (label, choice) => ({ label, enabled: !paused, click: () => actions.hideFor?.(choice) });
@@ -110,6 +115,8 @@ function menuTemplate(settings, displays, primaryId, change, actions, cats = [],
     { type: 'separator' },
     heading('Activity'), radio('Calm', 'activity', 'calm'), radio('Normal', 'activity', 'normal'), radio('Playful', 'activity', 'playful'),
     { type: 'separator' },
+    heading('Graphics'), ...[['Light', 'light'], ['Balanced', 'balanced'], ['Smooth', 'smooth']].map(([label, value]) => ({ label, type: 'radio', checked: (settings.graphics ?? GRAPHICS_DEFAULT) === value, click: () => change({ graphics: value }) })),
+    { type: 'separator' },
     { label: 'Shadows', type: 'checkbox', checked: settings.shadows !== false, click: item => change({ shadows: item.checked }) },
     { label: 'Cat bed', type: 'checkbox', checked: !!settings.bed?.on, click: item => change({ bed: { ...settings.bed, on: item.checked } }) },
     { label: actions.placingBed ? 'Cancel bed placement' : 'Place the cat bed...', enabled: !away && typeof actions.placeBed === 'function', click: () => (actions.placingBed ? actions.cancelBed?.() : actions.placeBed?.()) },
@@ -118,7 +125,7 @@ function menuTemplate(settings, displays, primaryId, change, actions, cats = [],
 
   // The 1.9.0 behaviours: all on unless the setting says false.
   const behaviours = [
-    ['Cat friendships', 'friendship'], ['Day and presence', 'dayPresence'], ['Bird visitors', 'birds'], ['Keep a diary', 'diary'],
+    ['Cat friendships', 'friendship'], ['Day and presence', 'dayPresence'], ['Bird visitors', 'birds'], ['Surprises', 'surprises'], ['Keep a diary', 'diary'], ['Window play', 'windowPlay'],
   ].map(([label, key]) => ({ label, type: 'checkbox', checked: settings[key] !== false, click: item => change({ [key]: item.checked }) }));
 
   const more = [

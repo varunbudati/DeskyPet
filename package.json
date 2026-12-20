@@ -1,7 +1,7 @@
 {
   "name": "desktop-pet",
   "productName": "DesktopPet",
-  "version": "1.11.0",
+  "version": "2.0.0",
   "description": "Desk cats for Windows, macOS and Linux: pixel or photo cats that walk, climb onto your windows, nap and play. Add your own cat.",
   "author": "varunbudati",
   "license": "MIT",
@@ -16,6 +16,7 @@
     "validate-cat": "node tools/validate_cat.mjs",
     "vendor-three": "node tools/vendor-three.mjs",
     "dist": "electron-builder --win nsis",
+    "dist:portable": "electron-builder --win zip",
     "dist:linux": "electron-builder --linux AppImage deb",
     "dist:mac": "electron-builder --mac dmg"
   },
@@ -32,7 +33,8 @@
       { "from": "docs/ADD_A_CAT.md", "to": "kit/ADD_A_CAT.md" }
     ],
     "win": {
-      "icon": "assets/icons/app.png"
+      "icon": "assets/icons/app.png",
+      "artifactName": "DesktopPet-Portable-${version}.${ext}"
     },
     "linux": {
       "icon": "assets/icons/app.png",

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { newMask, stamp, stampLine, refineMask, trimMask, contentBox, cutOut, dropSpecks, imageSize, workPlan } from '../src/renderer/logic/cutout.mjs';
+import { newMask, stamp, stampLine, refineMask, trimMask, contentBox, cutOut, dropSpecks, imageSize, workPlan, penStep, penMove } from '../src/renderer/logic/cutout.mjs';
 
 // A synthetic photo: an orange disc (the "cat") on a stripy blue-grey background, with a little noise.
 function photo(w, h, { cx = 60, cy = 60, r = 30, cat = [220, 130, 40], bgA = [70, 90, 140], bgB = [110, 120, 150] } = {}) {
@@ -187,4 +187,17 @@ test('workPlan: small stays, big is decoded at 900, 200 MP still opens, past 400
   assert.deepEqual(workPlan(30000, 20000), { ok: false, why: 'pixels' });                                  // 600 MP
   assert.deepEqual(workPlan(0, 10), { ok: false, why: 'size' });
   assert.deepEqual(workPlan(20000, 20000), { ok: false, why: 'pixels' }, '400 MP exactly is refused');
+});
+
+test('penStep: half the brush, at least 2', () => {
+  assert.equal(penStep(22), 11); assert.equal(penStep(4), 2); assert.equal(penStep(80), 40); assert.equal(penStep(1), 2);
+});
+test('penMove: arrows move by the step, Shift by 4x, clamped to the picture; other keys give null', () => {
+  const o = { width: 100, height: 80, step: 5 };
+  assert.deepEqual(penMove({ x: 10, y: 10 }, 'ArrowRight', o), { x: 15, y: 10 });
+  assert.deepEqual(penMove({ x: 10, y: 10 }, 'ArrowUp', o), { x: 10, y: 5 });
+  assert.deepEqual(penMove({ x: 10, y: 10 }, 'ArrowLeft', { ...o, coarse: true }), { x: 0, y: 10 });
+  assert.deepEqual(penMove({ x: 98, y: 79 }, 'ArrowDown', o), { x: 98, y: 79 });
+  assert.deepEqual(penMove({ x: 50, y: 40 }, 'ArrowRight', { ...o, coarse: true }), { x: 70, y: 40 });
+  assert.equal(penMove({ x: 1, y: 1 }, 'a', o), null);
 });

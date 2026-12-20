@@ -14,6 +14,34 @@
 // The scenes assume the clean stage in tools/sim.html: hero at a 1000x560 window, looks at 520x300, size M.
 import * as E from '../src/renderer/logic/engage.mjs';
 
+// Where the two cats start. The looks scene starts them 220 apart (a pixel cat at size M is about 110 px across in a cuddle, so 140 apart left
+// under 30 px); one table for all three looks so the README row stays comparable. The hero is unchanged.
+export function startSpots(scene) {
+  return scene === 'looks' ? { molly: 150, ciggy: 370 } : { molly: 330, ciggy: 445 };
+}
+// First and last column holding a pixel whose alpha is above `alpha` (RGBA, row-major), or null for an empty picture.
+export function opaqueSpan(rgba, w, h, alpha = 40) {
+  let x0 = -1, x1 = -1;
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) {
+      if (rgba[(y * w + x) * 4 + 3] > alpha) { if (x0 < 0) x0 = x; x1 = x; break; }
+    }
+  }
+  return x0 < 0 ? null : { x0, x1 };
+}
+// Where an image's opaque columns `span` (in image columns, of `w`) land on the page, for an element whose box is at `left` and `width` wide.
+// `mirrored` is the overlay's own flip (sprite.flip, set by place() for every look: CSS scaleX(-1)), which reverses the columns inside the box.
+export function screenSpan(span, w, left, width, mirrored) {
+  if (!span) return null;
+  const { x0, x1 } = mirrored ? { x0: w - 1 - span.x1, x1: w - 1 - span.x0 } : span;
+  return { x0: left + x0 * width / w, x1: left + (x1 + 1) * width / w - 1 };
+}
+// Clear pixels between two spans (either order); negative when they overlap.
+export function spanGap(a, b) {
+  const [l, r] = a.x0 <= b.x0 ? [a, b] : [b, a];
+  return r.x0 - l.x1 - 1;
+}
+
 // `opts.overlay` may be a getter: the overlay module loads after the director is made, so it is read when needed.
 export function createDirector(opts) {
   const { brain, fake, displays, scene, look } = opts;
@@ -23,7 +51,7 @@ export function createDirector(opts) {
   const floorY = displays[0].work.y + displays[0].work.height;
   const win = id => fake.find(f => f.id === id);
   const M = () => brain.cats.get('molly'), C = () => brain.cats.get('ciggy');
-  const out = { marks: [], done: false, error: null };
+  const out = { marks: [], gaps: [], done: false, error: null };
   let t0 = 0;
   const mark = name => out.marks.push({ name, t: +(nowS() - t0).toFixed(2) });
 
@@ -85,8 +113,33 @@ export function createDirector(opts) {
     await sleep(secs * 1000);
   }
 
+  // The clear horizontal space (page px) between the two cats' drawn sprites right now: each cat's sprite canvas or picture, read for its
+  // visible columns. null when it cannot be told (3D: one canvas for both; a hidden sprite; a picture not loaded; a combined cuddle picture).
+  const spriteSpan = id => {
+    const sp0 = opts.overlay?.sprites?.get(id);
+    const el = sp0?.img || sp0?.el;                  // the pixel look's sprite is a canvas; the photo look's is a div around an img
+    if (!el || !el.isConnected || !sp0.el.isConnected) return null;
+    const r = el.getBoundingClientRect(), w = el.width || el.naturalWidth, h = el.height || el.naturalHeight;
+    if (!w || !h || !r.width || (sp0.img && !el.complete) || getComputedStyle(sp0.el).display === 'none') return null;
+    let data;
+    try {
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+      const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(el, 0, 0, w, h);
+      data = cx.getImageData(0, 0, w, h).data;
+    } catch { return null; }
+    return screenSpan(opaqueSpan(data, w, h), w, r.left, r.width, !!sp0.flip);
+  };
+  const gap = () => {
+    if (look === '3d') return null;
+    const a = spriteSpan('molly'), b = spriteSpan('ciggy');
+    if (!a || !b) return null;
+    if (opts.overlay?.cuddleSprites && [...opts.overlay.cuddleSprites.values()].some(cs => cs.el.style.display !== 'none')) return null;
+    return +spanGap(a, b).toFixed(1);
+  };
+  const noteGap = () => { out.gaps.push(gap()); };
+
   // Start spot: close together, facing each other. The scene ends here too.
-  const start = scene === 'looks' ? { molly: 190, ciggy: 330 } : { molly: 330, ciggy: 445 };
+  const start = startSpots(scene);
   const back = () => { rest(M(), 'sit', { facing: 1 }); rest(C(), 'sit', { facing: -1 }); };
 
   const scenes = {
@@ -123,14 +176,17 @@ export function createDirector(opts) {
       mark('walk'); await walk(M(), 120, { state: 'sit', facing: 1 });
       await sleep(300);
       await walk(M(), start.molly, { state: 'sit', facing: 1 });
-      mark('cuddle'); await cuddle(M(), C(), 2.2);
+      mark('cuddle'); await cuddle(M(), C(), 1.1); noteGap(); await sleep(1100);
       back();
       await sleep(900);
+      noteGap();
     },
   };
 
   return {
     marks: out.marks,
+    gaps: out.gaps,
+    gap,
     get done() { return out.done; },
     get error() { return out.error; },
     async ready() {
@@ -140,12 +196,13 @@ export function createDirector(opts) {
       return true;
     },
     async prepare() {
-      out.marks.length = 0; out.done = false; out.error = null;
+      out.marks.length = 0; out.gaps.length = 0; out.done = false; out.error = null;
       // Nothing the scene does not ask for: no friends playing or napping, no bird, no cat answering the cursor.
       brain.setSettings({ friendship: false, birds: false, cursorPlay: false });
       for (const c of brain.cats.values()) take(c);
       place(M(), start.molly); place(C(), start.ciggy); back();
       await sleep(900);                              // the 3D cross-fade and photos settle
+      noteGap();
       return true;
     },
     start() {

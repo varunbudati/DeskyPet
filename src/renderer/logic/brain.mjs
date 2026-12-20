@@ -10,6 +10,7 @@ import { metrics, resolvePose, poseList } from './metrics.mjs';
 import { findPairs } from './pairing.mjs';
 import { winterActive, surfacesEqual } from './snow.mjs';
 import { createFallClock } from './snowfall.mjs';
+import { surpriseFps } from './graphics.mjs';
 import { cushionPosition, cushionSpot, rollMouse, TOY } from './props.mjs';
 import * as E from './engage.mjs';
 import { PART_FACTORIES, MOD_SOURCES } from './parts/index.mjs';
@@ -47,7 +48,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
   let cursor = null;
   let held = null;
   let steered = null, steer = null;   // the steered cat's id; her input state { mode, down, lastInput, cursorAtKey, nextPlan }
-  let toy = null, pin = null, placing = false, quietUntil = 0;
+  let toy = null, tossCount = 0, tossSeen = 0, pin = null, placing = false, quietUntil = 0;
   let quietFocus = false;   // the calm is a focus session (parts/focus.mjs): the cats gather at their screen's left edge and sleep side by side
   let breakPlay = false;    // the focus session's break: the cats are Playful for a while (the saved activity is never touched)
   const batted = new Set();
@@ -789,6 +790,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     if (!ownerOf.get(kind)) return null;
     const view = Object.freeze({
       get on() { return !!ownerOf.get(kind)?.on; }, get out() { return !!ownerOf.get(kind)?.out; }, get sleepy() { return !!ownerOf.get(kind)?.sleepy; },
+      get night() { return !!ownerOf.get(kind)?.night; }, get awayPc() { return !!ownerOf.get(kind)?.awayPc; },
     });
     flagViews.set(kind, view);
     return view;
@@ -798,8 +800,24 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     displayOf: c => (world ? displayOf(c) : null), world: () => world, settings: () => settings, calm: () => !!quietUntil, wall,
     // The calm engine, for the focus part: begin a focus session's calm / end it (the cats wake with a stretch) / the break's Playful.
     quiet: { begin: () => beginQuiet(Infinity, true), end: () => endQuiet(), playful: on => { breakPlay = !!on; } },
-    reduced: () => reduced, snowing: () => (snowing ? snowing() : level), snowSeason: () => snowSeason(now()), steeredId: () => steered, modsOf: modsFor, part: kind => flagsOf(kind),   // part(kind): flags of another part (`on`, `out`, `sleepy`), read lazily; never the part itself
-    toy: { get: () => toy, set: t => { toy = t; } },   // the toy is core state; windowplay takes one that lands on a window top and hands it back to fall
+    reduced: () => reduced, snowing: () => (snowing ? snowing() : level), snowSeason: () => snowSeason(now()), steeredId: () => steered, modsOf: modsFor, part: kind => flagsOf(kind),   // part(kind): flags of another part (`on`, `out`, `sleepy`, `night`, `awayPc`), read lazily; never the part itself
+    // offer(kind): the explicit command seam: the frozen `offer` object the part that owns `kind` publishes (snowpile's lowering, the surprises' slot), or null. Flags stay read-only; this is the one way a part may ask another to do something.
+    offer: kind => ownerOf.get(kind)?.offer ?? null,
+    today: () => today(),   // the injectable calendar (a Date), for a part that depends on the date (Santa's sleigh)
+    // The toy is core state. windowplay may only ask whether a toy was just tossed (once, while it still lies at rest), take it off the
+    // floor when it lands on a window top, and put a fresh one back to fall; it never holds the live object.
+    toy: {
+      put: t => {
+        if (!t || !['x', 'y', 'vx', 'vy', 'nextPlay'].every(k => Number.isFinite(t[k])) || t.floor == null) return;
+        toy = { x: t.x, y: t.y, vx: t.vx, vy: t.vy, floor: t.floor, nextPlay: t.nextPlay };
+      },
+      take: () => { toy = null; },
+      tossed: () => {
+        if (tossSeen === tossCount) return null;
+        tossSeen = tossCount;
+        return toy && !toy.vx && !toy.vy ? { x: toy.x, floor: toy.floor } : null;
+      },
+    },
     engage: {
       PRIORITY: E.PRIORITY, CLASS: E.CLASS, MAX: E.MAX,
       eligible: c => E.eligible(c, engCtx()),
@@ -814,7 +832,11 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     const p = make(api);
     if (!p) continue;
     for (const k of [...(p.kind ? [p.kind] : []), ...(p.kinds || [])]) ownerOf.set(k, p);
-    for (const name of Object.keys(hooks)) if (name !== 'update' && typeof p[name] === 'function') hooks[name].push(p);
+    for (const name of Object.keys(hooks)) {
+      if (name === 'update' || typeof p[name] !== 'function') continue;
+      if (name === 'decide' && p.decideFirst) hooks.decide.splice(hooks.decide.filter(q => q.decideFirst).length, 0, p);   // decideFirst parts run first, in registry order among themselves
+      else hooks[name].push(p);
+    }
     if (typeof p.update === 'function') hooks.update.push(p);
     if (typeof p.mods === 'function') modSources.push(c => p.mods(c));
   }
@@ -857,6 +879,9 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
     get focus() { return ownerOf.get('focus')?.info() ?? { state: 'idle', paused: false, remaining: 0, total: 0, minutesLeft: 0, presets: [25, 50], custom: settings.focusMinutes, activity: null }; },
     // Put a treat out for the cats (parts/treat.mjs): { ok: true } or { ok: false, why } (see the part). No treat part: refused as 'out'.
     giveTreat() { return ownerOf.get('treat')?.give() ?? { ok: false, why: 'out' }; },
+    // "Surprise me" (tray, Play): the surprises that could start right now, and start one of them (its kind, or null). No surprises part: none.
+    surpriseChoices() { return ownerOf.get('surprise')?.choices() ?? []; },
+    surpriseNow() { return ownerOf.get('surprise')?.surpriseNow() ?? null; },
     tossToy() {
       if (!world || quietUntil || held || awayWanted) return;
       const near = [...cats.values()].filter(c => !c.gone && !c.enter && !c.exit && !['sleep','cuddle','held'].includes(c.state) &&
@@ -867,6 +892,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       batted.clear();
       toy = { x: clampToFloor(f, near ? near.x + near.facing*80 : (f.x0+f.x1)/2, 12),
         y: f.y-90, vx: 0, vy: 0, floor: f.id, nextPlay: now()+0.35 };
+      tossCount++;
     },
 
     // How many cuddle pictures each pair has ({ [pairKey]: n }); an unknown pair has one.
@@ -1107,10 +1133,15 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
       }
       activePairs = nowActive;
       // Placing counts as moving so the cushion preview keeps up with the pointer.
-      const moving = held || placing || steered || (toy && (toy.vx || toy.vy)) || floaties.some(f => f.fast) || [...cats.values()].some(c => !RESTING.has(c.state))
+      const movingCore = held || placing || steered || (toy && (toy.vx || toy.vy)) || floaties.some(f => f.fast) || [...cats.values()].some(c => !RESTING.has(c.state))
         // 3D only: a cat that has just changed state is still cross-fading and turning, which needs frames
         || (settings.look === '3d' && [...cats.values()].some(c => t - c.t0 < 0.3))
-        || (hooks.moving.length > 0 && hooks.moving.some(p => p.moving(t)));
+        || (hooks.moving.length > 0 && hooks.moving.some(p => !p.surprise && p.moving(t)));
+      // A moving surprise (a part with `surprise: true`) is its own frame source: the tick runs at the Graphics level's rate
+      // while only surprises move, never faster than the battery governor allows.
+      const movingSurprise = hooks.moving.length > 0 && hooks.moving.some(p => p.surprise && p.moving(t));
+      const moving = movingCore || movingSurprise;
+      const surpriseMs = Math.max(gov.saver ? gov.movingMs : 0, Math.round(1000 / surpriseFps(settings.graphics)));
       const frame = {
         cats: frameCats,
         toy: toy && { x: toy.x, y: toy.y },
@@ -1124,7 +1155,7 @@ export function createBrain({ now = () => performance.now() / 1000, wall = now, 
         snow: snowField,
         snowRev,
         // With look '3d' the brain runs at the 3D rate even while the overlay still shows pixel (model loading, no WebGL); accepted.
-        rate: Math.min(held ? 16 : moving ? Math.min(settings.look === '3d' ? Math.round(1000 / Math.min(settings.fps3d || 30, gov.cap3d)) : gov.movingMs, steered ? 33 : Infinity) : gov.restMs, loopRate()),
+        rate: Math.min(held ? 16 : moving ? Math.min(movingCore ? Math.min(settings.look === '3d' ? Math.round(1000 / Math.min(settings.fps3d || 30, gov.cap3d)) : gov.movingMs, steered ? 33 : Infinity) : Infinity, movingSurprise ? surpriseMs : Infinity) : gov.restMs, loopRate()),
       };
       // Part-owned frame keys (bird, laser, bed, focus): absent unless a part is active.
       // A part may add only keys the core frame does not have (L25), plus the ones it declares in `frameOverrides` (windowplay's toy on a window).

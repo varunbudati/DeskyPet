@@ -173,6 +173,9 @@ export const create = api => {
 
     // Night, or you are away from the PC: the cats are sleepy. Read by the personality part (through api.part), whose weights and follow/burst rolls yield to it.
     get sleepy() { return on() && (S.night || S.away); },
+    // For the surprises (through api.part): is it night by the day-and-presence clock, and has the PC been idle long enough to count as away. Both false with the setting off.
+    get night() { return on() && S.night; },
+    get awayPc() { return on() && S.away; },
 
     input,
     mods,

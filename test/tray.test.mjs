@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { GRAPHICS, GRAPHICS_DEFAULT } from '../src/renderer/logic/graphics.mjs';
 const { menuTemplate, group } = createRequire(import.meta.url)('../src/main/tray.js');
 
 const actions = { openApp() {} };
@@ -81,12 +82,21 @@ test('tray: top-level order and labels', () => {
   assert.equal(pause.type, 'checkbox');
   assert.equal(pause.checked, true);
   assert.equal(find(tpl({}), 'Pause (hide cats)').checked, false);
-  assert.deepEqual(find(tpl(), 'Play').submenu.map(i => i.label).filter(Boolean), ['Pin a perch…', 'Steer a cat', 'Laser pointer', 'Give them a treat', 'Take a photo of the cats', 'Let it snow']);
+  assert.deepEqual(find(tpl(), 'Play').submenu.map(i => i.label).filter(Boolean), ['Pin a perch…', 'Steer a cat', 'Laser pointer', 'Give them a treat', 'Take a photo of the cats', 'Let it snow', 'Surprise me']);
   assert.deepEqual(find(tpl({}, { presentingSupported: true }), 'Quiet && away').submenu.map(i => i.label), ['Focus for...', undefined, 'Hide for 15 minutes', 'Hide for 1 hour', 'Hide until tomorrow', 'Hide until I bring them back', undefined, 'Hide in presentations']);
   assert.deepEqual(find(tpl(), 'More').submenu.map(i => i.label), ['Screens', 'React to cursor', 'Start with Windows', 'Behaviours']);
   const lf = find(tpl(), 'Look && feel').submenu;
-  assert.deepEqual(lf.map(i => i.type === 'separator' ? '--' : i.label), ['Look', 'Pixel art', 'Real photos', '3D', '--', 'Size', 'Small', 'Medium', 'Large', '--', 'Activity', 'Calm', 'Normal', 'Playful', '--', 'Shadows', 'Cat bed', 'Place the cat bed...', 'Falling snow']);
-  assert.ok(['Look', 'Size', 'Activity'].every(h => lf.find(i => i.label === h).enabled === false));
+  assert.deepEqual(lf.map(i => i.type === 'separator' ? '--' : i.label), ['Look', 'Pixel art', 'Real photos', '3D', '--', 'Size', 'Small', 'Medium', 'Large', '--', 'Activity', 'Calm', 'Normal', 'Playful', '--', 'Graphics', 'Light', 'Balanced', 'Smooth', '--', 'Shadows', 'Cat bed', 'Place the cat bed...', 'Falling snow']);
+  assert.ok(['Look', 'Size', 'Activity', 'Graphics'].every(h => lf.find(i => i.label === h).enabled === false));
+});
+
+test('tray: Graphics is three radios in Look && feel, default GRAPHICS_DEFAULT, saves { graphics }', () => {
+  const calls = [], menu = s => menuTemplate({ cats: {}, ...s }, [], 1, p => calls.push(p), actions, [], 2);
+  const lf = s => find(menu(s), 'Look && feel').submenu, radios = s => lf(s).filter(i => ['Light', 'Balanced', 'Smooth'].includes(i.label));
+  assert.deepEqual(radios({ graphics: 'balanced' }).map(i => [i.label, i.type, i.checked]), [['Light', 'radio', false], ['Balanced', 'radio', true], ['Smooth', 'radio', false]]);
+  assert.deepEqual(radios({}).map(i => i.checked), GRAPHICS.map(g => g === GRAPHICS_DEFAULT));
+  radios({}).forEach(i => i.click());
+  assert.deepEqual(calls, [{ graphics: 'light' }, { graphics: 'balanced' }, { graphics: 'smooth' }]);
 });
 
 test('tray: Take a photo of the cats sits in Play, is on only with a cat out and not away, and calls takePhoto', () => {
@@ -368,15 +378,15 @@ test('tray: End focus session only while focusing, label shows N from focusMinut
   assert.ok(entry(undefined).submenu.length >= 2, 'no focus info yet: the presets still show');
 });
 
-test('tray: Behaviours submenu has four checkboxes that write friendship, dayPresence, birds, diary', () => {
+test('tray: Behaviours submenu has six checkboxes that write friendship, dayPresence, birds, surprises, diary, windowPlay', () => {
   const sent = [];
   const b = menu => find(sub(menu, 'More'), 'Behaviours');
   const t = menuTemplate({ cats: {} }, [], 1, p => sent.push(p), actions, [], 6);
-  assert.deepEqual(b(t).submenu.map(i => [i.label, i.type, i.checked]), [['Cat friendships', 'checkbox', true], ['Day and presence', 'checkbox', true], ['Bird visitors', 'checkbox', true], ['Keep a diary', 'checkbox', true]]);
+  assert.deepEqual(b(t).submenu.map(i => [i.label, i.type, i.checked]), [['Cat friendships', 'checkbox', true], ['Day and presence', 'checkbox', true], ['Bird visitors', 'checkbox', true], ['Surprises', 'checkbox', true], ['Keep a diary', 'checkbox', true], ['Window play', 'checkbox', true]]);
   b(t).submenu.forEach((i, n) => i.click({ checked: n % 2 === 0 }));
-  assert.deepEqual(sent, [{ friendship: true }, { dayPresence: false }, { birds: true }, { diary: false }]);
-  const off = menuTemplate({ cats: {}, friendship: false, dayPresence: false, birds: false, diary: false }, [], 1, () => {}, actions, [], 6);
-  assert.deepEqual(b(off).submenu.map(i => i.checked), [false, false, false, false]);
+  assert.deepEqual(sent, [{ friendship: true }, { dayPresence: false }, { birds: true }, { surprises: false }, { diary: true }, { windowPlay: false }]);
+  const off = menuTemplate({ cats: {}, friendship: false, dayPresence: false, birds: false, surprises: false, diary: false, windowPlay: false }, [], 1, () => {}, actions, [], 6);
+  assert.deepEqual(b(off).submenu.map(i => i.checked), [false, false, false, false, false, false]);
 });
 
 test('tray: Falling snow is a Look && feel submenu of three radios, Let it snow is in Play', () => {
@@ -397,6 +407,20 @@ test('main: the tray rebuild key includes the snow season, and a moved window wa
   assert.match(src, /keyOf\(brain\)\}\|snow=\$\{brain\.snowSeason\(\)\}/, 'the season is part of the tray key');
   assert.match(src, /brain\.setWorld\(world\);\s*\n\s*wiring\.kickBrain\(\);/, 'kickBrain follows setWorld in the window poll');
 });
+test('main: a tray click opens the app window, never pops the menu, and a new window shows before ready-to-show (1.11.1)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /popUpContextMenu\(\)/, 'no click handler pops the menu');
+  assert.match(src, /wireTrayClicks\(tray, \{[^}]*openApp[^}]*\}\)/, 'the tray clicks go through wireTrayClicks with openApp');
+  const open = (() => {
+    const from = src.indexOf('function openApp()'), to = src.indexOf('// What each cat out on the desktop');
+    assert.ok(from > -1 && to > from, 'openApp and the comment that follows it are found');
+    return src.slice(from, to);
+  })();
+  assert.match(open, /raiseWindow\(/, 'openApp raises through raiseWindow');
+  assert.match(open, /raiseUnlessMovedOn\(/, 'the ready-to-show raise respects a blur');
+  assert.ok(open.indexOf('win.show()') > -1 && open.indexOf('win.show()') < open.indexOf("'ready-to-show'"), 'win.show() comes before the ready-to-show handler');
+});
 test('tray: Let it snow: in season and not Off only; one click calls the action; not while away', () => {
   let n = 0; const acts = { snowSeason: true, steerables: [{ id: 'a', name: 'A' }], letItSnow: () => { n++; } };
   const item = (s, a) => find(find(tpl(s, a), 'Play').submenu, 'Let it snow');
@@ -408,4 +432,17 @@ test('tray: Let it snow: in season and not Off only; one click calls the action;
   assert.equal(item({ snow: 'off' }, acts).enabled, false);
   assert.equal(item({ paused: true }, acts).enabled, false);
   assert.deepEqual(labels(tpl({}, acts)), ['Open DesktopPet', 'Toss a toy', 'Play', 'Quiet && away', 'Pause (hide cats)', 'Look && feel', 'More', 'Quit']);   // no new top-level entry
+});
+
+test('tray: Surprise me (Play): on when the brain says one can run now, greyed when none can, Surprises is off, paused, away or quiet; one click calls the action', () => {
+  let n = 0; const acts = { surpriseReady: true, steerables: [{ id: 'a', name: 'A' }], surpriseNow: () => { n++; } };
+  const item = (s, a) => find(find(tpl(s, a), 'Play').submenu, 'Surprise me');
+  assert.equal(item({}, acts).enabled, true); item({}, acts).click(); assert.equal(n, 1);
+  assert.equal(item({}, { ...acts, surpriseReady: false }).enabled, false, 'none can run now');
+  assert.equal(item({}, {}).enabled, false);
+  assert.equal(item({}, { ...acts, surpriseNow: undefined }).enabled, false);
+  assert.equal(item({ surprises: false }, acts).enabled, false, 'the Surprises switch is off');
+  assert.equal(item({ paused: true }, acts).enabled, false);
+  assert.equal(item({}, { ...acts, quiet: true }).enabled, false, 'quiet time or a focus session');
+  assert.equal(item({}, { ...acts, steerables: [] }).enabled, false, 'no cat out');
 });

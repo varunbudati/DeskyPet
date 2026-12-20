@@ -73,3 +73,12 @@ test('the command line also runs through a symlinked or junctioned folder', t =>
   assert.equal(r.status, 0);
   assert.equal(r.stdout, sumsFromRelease(release()));
 });
+
+test('the portable zip and the setup file both get a line, Portable first', () => {
+  const d = c => `sha256:${c.repeat(64)}`;
+  const out = sumsFromRelease({ assets: [
+    { name: 'DesktopPet-Setup-2.0.0.exe', digest: d('b') },
+    { name: 'DesktopPet-Portable-2.0.0.zip', digest: d('a') },
+  ] });
+  assert.deepEqual(out.trim().split('\n').map(l => l.slice(66)), ['DesktopPet-Portable-2.0.0.zip', 'DesktopPet-Setup-2.0.0.exe']);
+});

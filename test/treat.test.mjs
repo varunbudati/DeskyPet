@@ -8,6 +8,7 @@ import { createBrain } from '../src/renderer/logic/brain.mjs';
 import { loadCats } from '../src/main/catstore.mjs';
 import { create as createTreat } from '../src/renderer/logic/parts/treat.mjs';
 import { create as createLaser } from '../src/renderer/logic/parts/laser.mjs';
+import { catScale } from '../src/renderer/logic/settings.mjs';
 import * as E from '../src/renderer/logic/engage.mjs';
 import { PART_NAMES } from '../src/renderer/logic/parts/index.mjs';
 import { EXTRA_NAMES } from '../src/renderer/extras/index.mjs';
@@ -202,6 +203,20 @@ test('treat: a re-invited cat gets the slot she had, not one further out (t1-02)
   assert.ok(r.until(both, 15), 'both are invited again');
   const second = [r.cat('molly').x, r.cat('ciggy').x].sort((a, b) => a - b);
   for (let i = 0; i < 2; i++) assert.ok(Math.abs(second[i] - first[i]) < 8, `slot ${i}: ${second[i]}, first ${first[i]}`);
+});
+
+test('treat: three cats take three different slots, and a re-invited cat takes the free one', () => {
+  const r = rig();
+  r.put('molly', 700); r.put('ciggy', 1100); r.put('pumpkin', 1500);
+  give(r);
+  const ids = ['molly', 'ciggy', 'pumpkin'];
+  const all = () => ids.every(id => engaged(r.cat(id)) && r.cat(id).state === 'sniff');
+  assert.ok(r.until(all, 30), 'all three are sniffing');
+  Object.assign(r.cat('ciggy'), { eng: null, state: 'sit', t0: r.now(), dur: 9999, data: {} });   // she loses it, as after a hop
+  assert.ok(r.until(all, 30), 'she is invited again');
+  const xs = ids.map(id => r.cat(id).x).sort((a, b) => a - b);
+  const half = 18 * catScale(r.brain.settings?.size ?? 'M');   // one body-width of the default size
+  for (let i = 1; i < 3; i++) assert.ok(xs[i] - xs[i - 1] >= half, `slots apart: ${xs.join()}`);
 });
 
 test('treat: quiet time and a laser session also remove it', () => {

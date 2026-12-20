@@ -10,16 +10,18 @@ CHROME="${CHROME:-/c/Program Files/Google/Chrome/Application/chrome.exe}"
 # name and the extra query it needs
 ALL=("names" "seventh &full" "add-refused" "double-add" "add-refresh-fails" "confirm-survives" "cat-in-place"
      "caption-look" "add-gone" "add-fits" "presets" "photo" "settings-3d" "settings-steer" "settings-fps3d" "settings-race" "settings-error" "updates" "startup-retry" "hat &date=2026-12-24" "hat-party &date=2026-12-31"
-     "help" "help-errors &fail=diag,copy,reset" "away-banner" "settings-motion" "settings-shadows" "settings-snow" "settings-fall" "cat-size" "a11y"
+     "help" "help-errors &fail=diag,copy,reset" "away-banner" "settings-motion" "settings-shadows" "settings-snow" "settings-fall" "settings-graphics" "cat-size" "a11y"
      "adopt" "adopt-full &full"
      "welcome" "welcome-notouch &touch=no" "welcome-early &touch=no&infodelay=300"
      "presence-row"   # T3 presence
+     "surprises-row"   # S1 surprises
      "friends-line &bond=70"   # T1 friends
      "pack" "pack-full &full"
      "personality"   # T2 personalities
      "diary"   # T6 diary
-     "cutout" "cutout-bad" "cutout-twice"
+     "cutout" "cutout-bad" "cutout-twice" "cutout-keys"
      "bed-row"   # T5 bed
+     "windowplay-row"   # T3 window play
      "focus-field")   # T8 focus: the last entry
 specs=()
 if (( $# )); then

@@ -42,9 +42,9 @@ test('engage: PRIORITY and CLASS cover every kind; equal priority never interrup
   assert.deepEqual([...KINDS].sort(), Object.keys(MAX).sort());
   assert.deepEqual([...KINDS].sort(), Object.keys(E.INTERRUPTIBLE).sort());
   // the table of the plan, verbatim
-  assert.deepEqual({ ...PRIORITY }, { idlesleep: 1, bed: 1, cuddle: 1, 'nap-beside': 1, snowwatch: 1, play: 2, ambush: 2, startle: 2, birdwatch: 2, greet: 3, laser: 3, treat: 3, toy: 4 });
-  assert.deepEqual({ ...CLASS }, { idlesleep: 'durable', bed: 'durable', cuddle: 'transient', 'nap-beside': 'transient', play: 'transient', ambush: 'transient', startle: 'transient', birdwatch: 'transient', greet: 'transient', laser: 'transient', treat: 'transient', toy: 'transient', snowwatch: 'transient' });
-  assert.deepEqual({ ...MAX }, { idlesleep: Infinity, bed: Infinity, cuddle: 30, 'nap-beside': 30, play: 25, ambush: 40, startle: 2, birdwatch: 45, greet: 12, laser: 150, treat: 40, toy: 3, snowwatch: 25 });
+  assert.deepEqual({ ...PRIORITY }, { idlesleep: 1, bed: 1, cuddle: 1, 'nap-beside': 1, snowwatch: 1, surprise: 1, play: 2, ambush: 2, startle: 2, birdwatch: 2, greet: 3, laser: 3, treat: 3, sleighride: 3, toy: 4 });
+  assert.deepEqual({ ...CLASS }, { idlesleep: 'durable', bed: 'durable', cuddle: 'transient', 'nap-beside': 'transient', play: 'transient', ambush: 'transient', startle: 'transient', birdwatch: 'transient', greet: 'transient', laser: 'transient', treat: 'transient', sleighride: 'transient', toy: 'transient', snowwatch: 'transient', surprise: 'transient' });
+  assert.deepEqual({ ...MAX }, { idlesleep: Infinity, bed: Infinity, cuddle: 30, 'nap-beside': 30, play: 25, ambush: 40, startle: 2, birdwatch: 45, greet: 12, laser: 150, treat: 40, sleighride: 60, toy: 3, snowwatch: 25, surprise: 60 });
   assert.deepEqual({ ...E.LEVEL }, { calm: 5, user: 6, away: 7 });
   for (const held of KINDS) for (const want of KINDS) {
     const c = mk('a', { eng: { kind: held, t0: 100, partner: null, max: MAX[held] } });
@@ -647,7 +647,7 @@ test('brain: api.part(kind) hands out flags only, never the part (L137)', () => 
     api => { seen = api; return null; },
   ] });
   const v = seen.part('laser');
-  assert.deepEqual(Object.keys(v).sort(), ['on', 'out', 'sleepy']);   // [P] out added, P-1
+  assert.deepEqual(Object.keys(v).sort(), ['awayPc', 'night', 'on', 'out', 'sleepy']);   // [P] out added, P-1; the surprises added night and awayPc
   assert.equal(v.on, true); assert.equal(v.sleepy, false); assert.equal(v.out, false);
   assert.equal(v.toggle, undefined); assert.equal(v.secret, undefined);
   assert.ok(Object.isFrozen(v));

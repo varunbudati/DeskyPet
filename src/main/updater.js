@@ -22,10 +22,12 @@ class UpdateError extends Error {
 
 // How this copy was installed, which decides the file that updates it and
 // how; null when it can't update itself (a development run, a portable
-// build, a Linux install other than the AppImage or the .deb).
-function installKind({ platform, arch, isPackaged, env, execPath }) {
+// build, the portable zip, a Linux install other than the AppImage or the
+// .deb). `uninstaller` is whether the installer's uninstaller sits beside the
+// exe: a zip copy has none, so it must not run the installer.
+function installKind({ platform, arch, isPackaged, env, execPath, uninstaller = true }) {
   if (!isPackaged) return null;
-  if (platform === 'win32') return env.PORTABLE_EXECUTABLE_FILE ? null : 'nsis';
+  if (platform === 'win32') return uninstaller && !env.PORTABLE_EXECUTABLE_FILE ? 'nsis' : null;
   if (platform === 'darwin') return arch === 'arm64' ? 'mac-arm64' : arch === 'x64' ? 'mac-x64' : null;
   if (platform === 'linux' && arch === 'x64') {
     if (execPath === '/opt/DesktopPet/desktoppet') return 'deb';

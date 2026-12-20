@@ -1,9 +1,10 @@
+import { GRAPHICS } from '../src/renderer/logic/graphics.mjs';
 // Pure statistics for tools/measure-fall.mjs (no I/O, unit-tested in test/measurefall.test.mjs).
 export const CONDITIONS = ['off', 'all', 'heavy'];
 export const median = a => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
-// Round r runs the three conditions back to back, starting one condition later each round.
-export const rotation = r => CONDITIONS.map((_, i) => CONDITIONS[(i + r) % 3]);
+// Round r runs the conditions (three by default; `off` plus all/heavy per Graphics level with --graphics) back to back, starting one condition later each round.
+export const rotation = (r, conditions = CONDITIONS) => conditions.map((_, i) => conditions[(i + r) % conditions.length]);
 
 // rounds: [{off, all, heavy}] (CPU seconds). Paired within each round: (x - off) / off.
 export function pairedDeltas(rounds) {
@@ -45,4 +46,28 @@ export function verdict(rounds, limit) {
   const unreliable = reasons.length > 0;
   const overMedian = all.median > limit || heavy.median > limit;
   return { status: unreliable ? 'UNRELIABLE' : overMedian ? 'OVER' : 'OK', unreliable, reasons, all, heavy, spread };
+}
+
+// The outcome of one child run (spawnSync result): ok only for a clean exit 0; otherwise `why` names the timeout, the spawn error, the signal or the exit code.
+export function runOutcome(r) {
+  if (r.error) return { ok: false, why: r.error.code === 'ETIMEDOUT' ? 'timed out' : `could not run: ${r.error.message}` };
+  if (r.signal) return { ok: false, why: `killed by ${r.signal}` };
+  if (r.status !== 0) return { ok: false, why: `exit ${r.status}` };
+  return { ok: true, why: 'ok' };
+}
+
+// The Graphics default (Task 7): byLevel[level][look] = a verdict() result. The highest level, in order (lowest to highest), whose
+// LIGHT snow (`all`) is at or under the limit in every look that the first level measured, with no unreliable verdict. Heavy snow
+// ("Let it snow", owner-triggered) is reported by the tool but does not gate a level. No data decides nothing (level null); data but
+// no level that fits (or a level with a missing look or an unreliable look) stays at Light.
+// The levels are always judged in the GRAPHICS order (low to high), whatever order the caller typed them in, and a name outside GRAPHICS is ignored.
+// One unreliable verdict at any measured level or look makes the whole run unreliable: it decides nothing and stays at Light.
+export function pickDefault(byLevel, limit, order = GRAPHICS) {
+  const levels = GRAPHICS.filter(l => order.includes(l) && byLevel && byLevel[l] && Object.keys(byLevel[l]).length);
+  if (!levels.length) return { level: null, reason: 'no data: nothing decided' };
+  if (levels.some(l => Object.values(byLevel[l]).some(x => x && x.unreliable))) return { level: 'light', reason: 'run unreliable: staying at Light' };
+  const looks = Object.keys(byLevel[levels[0]]);
+  const fits = l => looks.every(k => { const x = byLevel[l][k]; return x && !x.unreliable && Number.isFinite(x.all?.median) && x.all.median <= limit; });
+  for (let i = levels.length - 1; i >= 0; i--) if (fits(levels[i])) return { level: levels[i], reason: `light snow at or under ${(limit * 100).toFixed(0)}% in ${looks.join(', ')}` };
+  return { level: 'light', reason: 'none fits every look reliably: staying at Light' };
 }

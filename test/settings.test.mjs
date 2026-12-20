@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULTS, BONDS_MAX, FPS3D, SIZE, REDUCE_MOTION, normalizeSettings, isShown, hideNewPastMax, motionReduced } from '../src/renderer/logic/settings.mjs';
+import { GRAPHICS, GRAPHICS_DEFAULT } from '../src/renderer/logic/graphics.mjs';
 
 test('missing settings load as the defaults', () => {
   assert.deepEqual(normalizeSettings(undefined), DEFAULTS);
@@ -48,7 +49,7 @@ test('an old v0.1 settings object round-trips unchanged', () => {
     cats: { molly: { shown: true, collar: '#7c3fa9' }, ciggy: { shown: false, collar: '#cc2a30' } },
   };
   assert.deepEqual(normalizeSettings(old), { ...old, fps3d: 30, seasonal: true, reduceMotion: 'auto', hideInPresentations: true, shadows: true, snow: 'auto', fallingSnow: 'all',
-    friendship: true, bonds: {}, dayPresence: true, lastMorning: '', diary: true, bed: { on: false, x: null }, birds: true, focusMinutes: 40, bondsAt: 0 });   // 1.9.0 and later keys at their defaults
+    friendship: true, bonds: {}, dayPresence: true, lastMorning: '', diary: true, bed: { on: false, x: null }, birds: true, surprises: true, windowPlay: true, focusMinutes: 40, bondsAt: 0, graphics: GRAPHICS_DEFAULT });   // 1.9.0 and later keys at their defaults
 });
 
 test('isShown defaults to true', () => {
@@ -151,14 +152,17 @@ test('shadows and snow go through normalizeSettings, so backup and restore carry
 
 test('settings: new 1.9.0 keys default, normalise bad values (bonds with unknown ids, huge maps, NaN focusMinutes -> 40, lastMorning not a date -> empty)', () => {
   const d = normalizeSettings(undefined);
-  assert.deepEqual([d.friendship, d.dayPresence, d.diary, d.birds, d.focusMinutes, d.lastMorning, d.bed, d.bonds], [true, true, true, true, 40, '', { on: false, x: null }, {}]);
+  assert.deepEqual([d.friendship, d.dayPresence, d.diary, d.birds, d.surprises, d.focusMinutes, d.lastMorning, d.bed, d.bonds], [true, true, true, true, true, 40, '', { on: false, x: null }, {}]);
   for (const bad of [NaN, Infinity, 'x', null, {}]) assert.equal(normalizeSettings({ focusMinutes: bad }).focusMinutes, 40, String(bad));
   assert.equal(normalizeSettings({ focusMinutes: 0 }).focusMinutes, 1);
   assert.equal(normalizeSettings({ focusMinutes: 9999 }).focusMinutes, 180);
   assert.equal(normalizeSettings({ focusMinutes: 25.4 }).focusMinutes, 25);
   for (const bad of ['', 'yesterday', '2026-13-40', '2026-02-30', 20261215, '2026-1-5', '2026-12-15T00:00']) assert.equal(normalizeSettings({ lastMorning: bad }).lastMorning, '', String(bad));
   assert.equal(normalizeSettings({ lastMorning: '2026-12-15' }).lastMorning, '2026-12-15');
-  for (const bad of ['yes', 1, null]) { const s = normalizeSettings({ friendship: bad, dayPresence: bad, diary: bad, birds: bad }); assert.deepEqual([s.friendship, s.dayPresence, s.diary, s.birds], [true, true, true, true]); }
+  for (const bad of ['yes', 1, null]) { const s = normalizeSettings({ friendship: bad, dayPresence: bad, diary: bad, birds: bad, surprises: bad }); assert.deepEqual([s.friendship, s.dayPresence, s.diary, s.birds, s.surprises], [true, true, true, true, true]); }
+  assert.equal(d.windowPlay, true);
+  assert.equal(normalizeSettings({ windowPlay: false }).windowPlay, false);
+  for (const bad of ['no', 0, null, {}]) assert.equal(normalizeSettings({ windowPlay: bad }).windowPlay, true, String(bad));
   assert.deepEqual(normalizeSettings({ bed: { on: 'x', x: NaN } }).bed, { on: false, x: null });
   assert.deepEqual(normalizeSettings({ bed: { on: true, x: 420 } }).bed, { on: true, x: 420 });
   assert.deepEqual(normalizeSettings({ bed: 'yes' }).bed, { on: false, x: null });
@@ -180,14 +184,16 @@ test('settings: a 1.8.0 backup restores with the new keys at their defaults, a 1
   const { settingsAfterRestore } = await import('../src/main/backup.mjs');
   const v180 = normalizeSettings({ look: 'photo', size: 'L', snow: 'off', cats: { molly: { size: 1.15 } } });   // what a 1.8.0 file holds
   const old = { ...v180 };
-  for (const k of ['friendship', 'bonds', 'dayPresence', 'lastMorning', 'diary', 'bed', 'birds', 'focusMinutes', 'bondsAt']) delete old[k];
+  for (const k of ['friendship', 'bonds', 'dayPresence', 'lastMorning', 'diary', 'bed', 'birds', 'surprises', 'windowPlay', 'focusMinutes', 'bondsAt']) delete old[k];
   const restored = settingsAfterRestore(normalizeSettings(old), normalizeSettings({}), ['molly']);
-  assert.deepEqual([restored.friendship, restored.dayPresence, restored.diary, restored.birds, restored.focusMinutes, restored.bed, restored.bonds, restored.lastMorning],
-    [true, true, true, true, 40, { on: false, x: null }, {}, '']);
+  assert.deepEqual([restored.friendship, restored.dayPresence, restored.diary, restored.birds, restored.surprises, restored.focusMinutes, restored.bed, restored.bonds, restored.lastMorning],
+    [true, true, true, true, true, 40, { on: false, x: null }, {}, '']);
+  assert.equal(restored.windowPlay, true, 'a backup without the key restores Window play on');
+  assert.equal(restored.surprises, true, 'a backup without the key restores Surprises on');
   assert.equal(restored.look, 'photo');
-  const v190 = normalizeSettings({ friendship: false, bonds: { 'ciggy+molly': 61 }, dayPresence: false, lastMorning: '2026-12-14', diary: false, bed: { on: true, x: 900 }, birds: false, focusMinutes: 55, bondsAt: 1800000000000 });
+  const v190 = normalizeSettings({ friendship: false, bonds: { 'ciggy+molly': 61 }, dayPresence: false, lastMorning: '2026-12-14', diary: false, bed: { on: true, x: 900 }, birds: false, surprises: false, windowPlay: false, focusMinutes: 55, bondsAt: 1800000000000 });
   const back = settingsAfterRestore(normalizeSettings(JSON.parse(JSON.stringify(v190))), normalizeSettings({}), ['molly', 'ciggy']);
-  for (const k of ['friendship', 'bonds', 'dayPresence', 'lastMorning', 'diary', 'bed', 'birds', 'focusMinutes', 'bondsAt']) assert.deepEqual(back[k], v190[k], k);
+  for (const k of ['friendship', 'bonds', 'dayPresence', 'lastMorning', 'diary', 'bed', 'birds', 'surprises', 'windowPlay', 'focusMinutes', 'bondsAt']) assert.deepEqual(back[k], v190[k], k);
 });
 
 test('settings: bondsAt defaults to 0 and only a sane epoch-ms number survives (1.11.0)', () => {
@@ -233,4 +239,19 @@ test('fallingSnow: default all, three values, bad values -> all, old files get t
   for (const v of ['off', 'showers', 'all']) assert.equal(normalizeSettings({ fallingSnow: v }).fallingSnow, v);
   for (const bad of ['snow', 'ALL', true, 1, null, undefined, {}]) assert.equal(normalizeSettings({ fallingSnow: bad }).fallingSnow, 'all');
   assert.equal(normalizeSettings({ look: 'photo', snow: 'off' }).fallingSnow, 'all');   // a 1.10.1 file
+});
+
+test('surprises: default on, bad values become on, false stays off, old files and the 1.9.0 round trip carry it', () => {
+  assert.equal(DEFAULTS.surprises, true);
+  assert.equal(normalizeSettings({}).surprises, true);
+  for (const bad of ['no', 0, null, undefined, {}]) assert.equal(normalizeSettings({ surprises: bad }).surprises, true);
+  assert.equal(normalizeSettings({ surprises: false }).surprises, false);
+  assert.equal(normalizeSettings({ surprises: true }).surprises, true);
+});
+
+test('graphics: default is GRAPHICS_DEFAULT, three values, bad values and old files get the default', () => {
+  assert.equal(DEFAULTS.graphics, GRAPHICS_DEFAULT);
+  for (const v of GRAPHICS) assert.equal(normalizeSettings({ graphics: v }).graphics, v);
+  for (const bad of ['Smooth', 'ultra', true, 1, null, undefined, {}, []]) assert.equal(normalizeSettings({ graphics: bad }).graphics, GRAPHICS_DEFAULT);
+  assert.equal(normalizeSettings({ look: 'photo', snow: 'off' }).graphics, GRAPHICS_DEFAULT);   // a 1.11.x file
 });

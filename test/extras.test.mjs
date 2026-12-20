@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 const tick = () => new Promise(r => setTimeout(r, 0));
 
 test('extras: the bird, the bed, the focus ring and the laser dot are installed, and there is no hit hook at all', () => {
-  assert.deepEqual([...EXTRA_NAMES], ['bird', 'bed', 'ring', 'laser', 'treat']);   // a feature task appends its name when it adds its extras/<name>.mjs
+  assert.deepEqual([...EXTRA_NAMES], ['bird', 'bed', 'ring', 'laser', 'treat', 'plough', 'star', 'santa', 'catfact']);   // a feature task appends its name when it adds its extras/<name>.mjs
   const x = createExtras({}, []);
   x.draw({}, {}); x.dispose();
   const src = readFileSync(new URL('../src/renderer/extras/index.mjs', import.meta.url), 'utf8');
@@ -82,10 +82,10 @@ test('overlay.mjs draws extras through drawIn and reports a failed extra once', 
   assert.ok(/createExtras\(\{ stage, api, setStyle \}, undefined, undefined, \{[^}]*onFail/.test(src));
 });
 
-test('parts: the registry names eleven parts; the stubs are absent, installed parts are real', () => {
-  assert.deepEqual([...PART_NAMES], ['friends', 'personality', 'presence', 'windowplay', 'bed', 'diary', 'laser', 'focus', 'bird', 'treat', 'snowpile']);
-  assert.equal(PART_FACTORIES.length, 11);
-  const installed = new Set(['presence', 'friends', 'personality', 'bird', 'diary', 'windowplay', 'bed', 'focus', 'laser', 'treat', 'snowpile']);   // a feature task adds its part's name here when it replaces its stub
+test('parts: the registry names fourteen parts; the stubs are absent, installed parts are real', () => {
+  assert.deepEqual([...PART_NAMES], ['friends', 'personality', 'presence', 'windowplay', 'bed', 'diary', 'laser', 'focus', 'bird', 'treat', 'snowpile', 'surprises', 'santa', 'catfacts']);
+  assert.equal(PART_FACTORIES.length, 14);
+  const installed = new Set(['presence', 'friends', 'personality', 'bird', 'diary', 'windowplay', 'bed', 'focus', 'laser', 'treat', 'snowpile', 'surprises', 'santa', 'catfacts']);   // a feature task adds its part's name here when it replaces its stub
   PART_FACTORIES.forEach((f, i) => {
     if (PART_NAMES[i] === 'personality') assert.deepEqual(Object.keys(f({ random: () => () => 0.5 })).sort(), ['cursor', 'decide', 'mods', 'tick']);
     else if (!installed.has(PART_NAMES[i])) assert.equal(f({}), null, PART_NAMES[i]);
@@ -94,7 +94,7 @@ test('parts: the registry names eleven parts; the stubs are absent, installed pa
 });
 
 test('behaviours box: a data list; hidden until a row is ready; bed row writes on and keeps x', () => {
-  assert.deepEqual(BEHAVIOUR_SWITCHES.map(r => r.key), ['friendship', 'dayPresence', 'birds', 'diary', 'bed']);
+  assert.deepEqual(BEHAVIOUR_SWITCHES.map(r => r.key), ['friendship', 'dayPresence', 'birds', 'surprises', 'diary', 'windowPlay', 'bed']);
   for (const r of BEHAVIOUR_SWITCHES) { assert.ok(r.label && r.hint, r.key); assert.equal(typeof r.ready, 'boolean', r.key); }   // each feature task flips its own row (day and presence is ready)
   assert.equal(FOCUS_FIELD.ready, true);   // focus-companion
   const none = BEHAVIOUR_SWITCHES.map(r => ({ ...r, ready: false })), noFocus = { ...FOCUS_FIELD, ready: false };

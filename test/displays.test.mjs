@@ -218,3 +218,23 @@ test('frameCarriesSnow: a frame with snow (an object or null), a pile or a puff 
   assert.equal(frameCarriesSnow({ snow: undefined, pile: undefined }), false);
   assert.equal(frameCarriesSnow({ puffs: [] }), false);
 });
+
+test('2.0.0 surprises: the plough and the shooting star count where they are, so a screen with no cat still draws them', () => {
+  const plough = frameWith({ plough: { x: 500, y: 1040 } });
+  assert.equal(frameTouches(plough, screenA), true);
+  assert.equal(frameTouches(plough, screenB), false, 'outside the 320 px margin');
+  const star = frameWith({ star: { x: 2500, y: 100 } });
+  assert.equal(frameTouches(star, screenB), true);
+  assert.equal(frameTouches(star, screenA), false);
+});
+
+test('2.0.0 Santa: the sleigh counts where it is, so a screen whose rider was taken away still gets its last frames and clears it', () => {
+  const sleigh = frameWith({ santa: { x: 500, y: 150 } });
+  assert.equal(frameTouches(sleigh, screenA), true);
+  assert.equal(frameTouches(sleigh, screenB), false, 'outside the 320 px margin');
+  assert.equal(frameTouches(frameWith({ santa: { x: 2500, y: 150 } }), screenB), true);
+  // the sleigh is drawn up to 470 DIP from its seat: it must be framed from where it starts (500 off the edge) to where it ends, both ends and both sides
+  for (const x of [-500, 1920 + 500]) assert.equal(frameTouches(frameWith({ santa: { x, y: 150 } }), screenA), true, `seat at ${x}`);
+  for (const x of [1920 + 2560 + 500, 1920 - 500]) assert.equal(frameTouches(frameWith({ santa: { x, y: 150 } }), screenB), true, `seat at ${x}`);
+  assert.equal(frameTouches(frameWith({ santa: { x: -600, y: 150 } }), screenA), false);
+});

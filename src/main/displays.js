@@ -84,8 +84,9 @@ function loginItemOptions({ enabled, isPackaged, execPath, appPath, portableFile
 // Does anything in this frame need drawing on a screen with these bounds?
 // The margin matches the overlay's: a cat near the seam is drawn on both screens.
 const FRAME_MARGIN = 320;
+const SANTA_MARGIN = 520;   // the sleigh is drawn up to 470 DIP either side of its seat point (logic/santa.mjs OFF_MARGIN): no frame may be skipped while any of it is on screen
 function frameTouches(frame, b, margin = FRAME_MARGIN) {
-  const near = (x, y) => x > b.x - margin && x < b.x + b.width + margin && y > b.y - margin && y < b.y + b.height + margin;
+  const near = (x, y, m = margin) => x > b.x - m && x < b.x + b.width + m && y > b.y - m && y < b.y + b.height + m;
   return frame.cats.some(c => near(c.x, c.y)) ||
     (!!frame.toy && near(frame.toy.x, frame.toy.y)) ||
     (!!frame.cushion && near(frame.cushion.x, frame.cushion.y)) ||
@@ -94,6 +95,9 @@ function frameTouches(frame, b, margin = FRAME_MARGIN) {
     (!!frame.bird && near(frame.bird.x, frame.bird.y)) ||
     (!!frame.laser && near(frame.laser.x, frame.laser.y)) ||
     (!!frame.treat && near(frame.treat.x, frame.treat.y)) ||   // 1.10.0: the biscuit counts where it lies
+    (!!frame.plough && near(frame.plough.x, frame.plough.y)) ||   // 2.0.0 surprises: the snow plough and the shooting star count where they are,
+    (!!frame.star && near(frame.star.x, frame.star.y)) ||         // so a screen with no cat on it still draws them
+    (!!frame.santa && near(frame.santa.x, frame.santa.y, SANTA_MARGIN)) ||      // Santa's sleigh too: it flies on empty when the rider is grabbed away, and must clear the screen it was on
     (!!frame.bed && near(frame.bed.x, frame.bed.y)) ||
     (Array.isArray(frame.focus?.rings) && frame.focus.rings.some(g => near(g.x, g.y))) ||
     frame.floaties.some(f => near(f.x, f.y));

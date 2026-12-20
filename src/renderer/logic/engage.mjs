@@ -18,6 +18,7 @@
 // | 1 | cuddle     | transient | 30  | core       | the existing cuddle (a kind, so partner loss is generic)
 // | 1 | nap-beside | transient | 30  | friends    | a nap beside a sleeper
 // | 1 | snowwatch  | transient | 25  | snowpile   | she sits and watches the falling flakes, now and then bats at one
+// | 1 | surprise   | transient | 60  | surprises  | a free cat trots after the snow plough, or looks up at a shooting star
 // | 2 | play       | transient | 25  | friends    | two cats: stalk, tumble, chase (partner required)
 // | 2 | ambush     | transient | 40  | windowplay | clipped, lying in wait at a window side
 // | 2 | startle    | transient | 2   | windowplay | ride reaction (0.9 s); never cut short by a start
@@ -25,6 +26,7 @@
 // | 3 | greet      | transient | 12  | presence   | trot to the cursor, sit
 // | 3 | laser      | transient | 150 | laser      | crouch, chase, bat (session cap 120 s)
 // | 3 | treat      | transient | 40  | treat      | walk to the biscuit, sniff, eat (one eaten, 45 s on the floor)
+// | 3 | sleighride | transient | 60  | santa      | she rides Santa's sleigh across the screen (Dec 20-26): real state sit on her floor, drawn lifted; ends hopped down
 // | 4 | toy        | transient | 3   | core       | the existing bat
 //
 //   level 5  calm mode (quiet / focus): a global flag `ctx.calm`, not a per-cat kind; starting it ends every transient engagement
@@ -46,39 +48,41 @@
 //   older than MAX                                                              'timeout'
 // Interrupt reasons: 'steer' 'held' 'pet' 'toy' (the caller sets the cat's state) and 'calm' 'away' 'paused' 'blocked' 'world'
 // 'timeout' 'partner' 'removed' 'gone' (finish() settles the cat: always a finite state, never Infinity).
+// A rider whose engagement ends in the air ('calm' 'away' 'paused' 'world' 'blocked') falls from where she is drawn (the santa part's onBreak).
 //
 // Seams between parts (X): a part reads another part's flags (`on`, `out`, `sleepy`; never the part) through `api.part(kind)` (the laser SESSION flag is
 // `api.part('laser').on`: a session with no chaser still keeps a bird away and silences a greeting).
 
 export const PRIORITY = Object.freeze({
-  idlesleep: 1, bed: 1, cuddle: 1, 'nap-beside': 1, snowwatch: 1,
+  idlesleep: 1, bed: 1, cuddle: 1, 'nap-beside': 1, snowwatch: 1, surprise: 1,
   play: 2, ambush: 2, startle: 2, birdwatch: 2,
-  greet: 3, laser: 3, treat: 3,
+  greet: 3, laser: 3, treat: 3, sleighride: 3,
   toy: 4,
 });
 export const CLASS = Object.freeze({
   idlesleep: 'durable', bed: 'durable',
   cuddle: 'transient', 'nap-beside': 'transient', play: 'transient', ambush: 'transient', startle: 'transient',
-  birdwatch: 'transient', greet: 'transient', laser: 'transient', treat: 'transient', toy: 'transient', snowwatch: 'transient',
+  birdwatch: 'transient', greet: 'transient', laser: 'transient', treat: 'transient', sleighride: 'transient', toy: 'transient', snowwatch: 'transient', surprise: 'transient',
 });
 // The longest an engagement may last, in seconds (the ceiling: older ones are interrupted 'timeout').
 export const MAX = Object.freeze({
   idlesleep: Infinity, bed: Infinity, cuddle: 30, 'nap-beside': 30, play: 25, ambush: 40, startle: 2,
-  birdwatch: 45, greet: 12, laser: 150, treat: 40, toy: 3, snowwatch: 25,
+  birdwatch: 45, greet: 12, laser: 150, treat: 40, sleighride: 60, toy: 3, snowwatch: 25, surprise: 60,
 });
 // Levels of the non-kind things, for the docs and tests.
 export const LEVEL = Object.freeze({ calm: 5, user: 6, away: 7 });
 // A startle (0.9 s) is never cut short by a start; interrupt() still ends it.
 export const INTERRUPTIBLE = Object.freeze({
-  idlesleep: true, bed: true, cuddle: true, 'nap-beside': true, play: true, ambush: true, startle: false,
-  birdwatch: true, greet: true, laser: true, treat: true, toy: true, snowwatch: true,
+  idlesleep: true, bed: true, cuddle: true, 'nap-beside': true, play: true, ambush: true, startle: false, sleighride: false,
+  birdwatch: true, greet: true, laser: true, treat: true, toy: true, snowwatch: true, surprise: true,
 });
 export const KINDS = Object.freeze(Object.keys(PRIORITY));
 // Kinds that need a second cat (both must pass canStart, same surface, same display, neither steered).
 export const TWO_CAT = Object.freeze(new Set(['cuddle', 'nap-beside', 'play']));
 // Kinds reduce motion refuses to start (the laser dot may still show; the bird may still land; the treat is not here: cats walk to it, only a cat on a window stays up;
-// snowwatch is: she would stay, but the flakes do not fall under reduced motion).
-export const REDUCED_BLOCKED = Object.freeze(new Set(['play', 'ambush', 'greet', 'laser', 'startle', 'snowwatch']));
+// snowwatch is: she would stay, but the flakes do not fall under reduced motion; surprise is too: no event runs under Reduce motion anyway, this is the one place
+// the engine says so, so a later surprise that forgets the gate is still refused for the cats; sleighride is the same: Santa's flight never runs under Reduce motion).
+export const REDUCED_BLOCKED = Object.freeze(new Set(['play', 'ambush', 'greet', 'laser', 'startle', 'snowwatch', 'surprise', 'sleighride']));
 // Kinds that wait for / answer the cursor: refused when settings.cursorPlay is off.
 export const CURSOR_KINDS = Object.freeze(new Set(['ambush', 'greet']));
 // Durable kinds that are asleep already: quiet and focus do not move them.
@@ -87,7 +91,7 @@ export const CALM_KEEPS = Object.freeze(new Set(['bed', 'idlesleep']));
 export const SELF_HANDLED = Object.freeze(new Set(['steer', 'held', 'pet', 'toy', 'removed']));
 // How finish() lets a cat go: 'stand' (stands, decides next tick), 'rest' (sits or loafs 2-4 s, then decides), 'none'.
 export const RELEASE = Object.freeze({
-  cuddle: 'stand', 'nap-beside': 'stand', ambush: 'stand', startle: 'stand', birdwatch: 'stand', bed: 'stand', idlesleep: 'stand', toy: 'none',
+  cuddle: 'stand', 'nap-beside': 'stand', ambush: 'stand', startle: 'stand', birdwatch: 'stand', bed: 'stand', idlesleep: 'stand', sleighride: 'stand', toy: 'none',
 });
 export const releaseOf = kind => RELEASE[kind] || 'rest';
 

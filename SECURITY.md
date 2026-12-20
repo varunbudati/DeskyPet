@@ -6,7 +6,7 @@ Security fixes go into the latest release only. To update, use **Check for updat
 
 | Version | Supported |
 | ------- | --------- |
-| 1.11.x (latest release) | Yes |
+| 2.0.x (latest release) | Yes |
 | Anything older than the latest release | No |
 
 ## What counts
@@ -16,7 +16,7 @@ DesktopPet is a desktop app for Windows, macOS and Linux built with Electron. It
 Reports are welcome about:
 
 - the app itself, including its windows, the preload bridge and the main process;
-- the installer, the macOS .dmg, the AppImage and the .deb package;
+- the installer, the portable Windows zip, the macOS .dmg, the AppImage and the .deb package;
 - cat files and how the app loads them from `%APPDATA%\DesktopPet\cats` (on macOS `~/Library/Application Support/DesktopPet/cats`, on Linux `~/.config/DesktopPet/cats`) (for example, a cat folder that can make the app run code or read files it shouldn't);
 - `.deskycat` cat files, which the app reads from a stranger, and the in-app cut-out that saves photo poses;
 - the add-a-cat kit tools in `tools/` that ship with the app;

@@ -30,9 +30,9 @@ export const create = api => {
   const ride = W.createRideTracker();
   let displays = [];
   let winToy = null;            // { id, x, y, display, left0, top0, nextPlay }: the toy lying on a window top
-  let seenToy = null;           // the core toy object already looked at (a toy tossed to a window cat is a new object)
   let pounceAt = -1e9;
 
+  const off = () => api.settings().windowPlay === false;   // the Window play switch (Settings > Behaviours, tray > More > Behaviours)
   const blocked = id => !!api.world()?.blocked?.has(id);
   const present = c => c && !c.gone && !c.exit && !c.enter;
   const taken = except => {
@@ -67,6 +67,7 @@ export const create = api => {
   }
 
   function decide(c) {
+    if (off()) { pending.delete(c.id); return false; }
     const p = pending.get(c.id);
     if (p) {   // she has walked to her hiding place (or something else made her decide): lie down only if she is there
       pending.delete(c.id);
@@ -94,7 +95,10 @@ export const create = api => {
     // She lands short of the pointer by her own half-width and 16 px (the laser's body box), so the next click there cannot land on her.
     const st = api.settings(), stop = bodyBox(st.look, c.def, st.size, api.sizeOf(c)).half + 16;
     const reach = Math.max(0, Math.min(W.pounceReach(x, c.x), Math.abs(x - c.x) - stop));
-    l.pounce = { t0: api.now(), x0: c.x, tx: clampToFloor(f, c.x + c.facing * reach, api.halfWidth(c)) };
+    const limit = x - c.facing * stop;   // the nearest she may stand to the pointer
+    const tx = api.spaced(c, clampToFloor(f, c.x + c.facing * reach, api.halfWidth(c)));   // the walk's own spacing rule: she does not land on a cat standing in her way
+    if (c.facing * (tx - limit) > 0) return false;   // that spacing would push her past the stop line toward the pointer: no pounce, she keeps lying in wait
+    l.pounce = { t0: api.now(), x0: c.x, tx: clampToFloor(f, tx, api.halfWidth(c)) };
     api.set(c, 'stand', W.POUNCE_SECONDS);   // the engagement stays: it owns the clip until she is out
     pounceAt = api.now();
     return true;
@@ -103,14 +107,13 @@ export const create = api => {
   function cursor(x, y, moved) {
     if (!lie.size) return false;
     const s = api.settings(), t = api.now();
-    const near = cursorDisplay(x, y);
-    if (near) for (const [id, l] of lie) {   // a pointer close to a lying cat keeps the brain tick awake (it draws the leap), moved or not
+    const d = cursorDisplay(x, y);   // one lookup per poll
+    if (d) for (const [id, l] of lie) {   // a pointer close to a lying cat keeps the brain tick awake (it draws the leap), moved or not
       const c = api.cats.get(id);
-      if (c && api.displayOf(c) === near.id && W.cursorNear({ x, y }, c, heightOf(c))) l.alertAt = t;
+      if (c && api.displayOf(c) === d.id && W.cursorNear({ x, y }, c, heightOf(c))) l.alertAt = t;
     }
     if (!moved) return false;
     if (s.cursorPlay === false || s.paused || api.calm() || api.reduced() || t - pounceAt < W.POUNCE_GAP) return false;
-    const d = cursorDisplay(x, y);
     if (!d || d.covered) return false;   // the cursor is on her screen (and the screen is not given over to a full-screen app)
     for (const [id, l] of lie) {
       const c = api.cats.get(id);
@@ -123,6 +126,7 @@ export const create = api => {
   /* ---------- riding a dragged window ---------- */
 
   function startleOn(winId) {
+    if (off()) return;
     for (const c of api.cats.values()) {
       if (!present(c) || c.surface.type !== 'ledge' || c.surface.id !== winId || c.eng || !STARTLEABLE.has(c.state)) continue;
       if (!api.engage.canStart(c, 'startle')) continue;   // quiet or focus, steered, held, blocked screen, airborne, away
@@ -138,14 +142,13 @@ export const create = api => {
     winToy = null;
     const world = api.world();
     if (!w || !world || world.blocked.has(w.display) || !floorById(world, w.display)) return;
-    seenToy = { x: w.x, y: w.y, vx: 0, vy: 0, floor: w.display, nextPlay: t + delay };
-    api.toy.set(seenToy);   // the core toy falls from here, and the usual toy play takes over
+    api.toy.put({ x: w.x, y: w.y, vx: 0, vy: 0, floor: w.display, nextPlay: t + delay });   // the core toy falls from here, and the usual toy play takes over
   }
 
-  // A toy that has just been tossed (a new object, not moving yet) to a cat on a window top lies on that top instead.
+  // A toy that has just been tossed (api.toy.tossed(): once, still at rest) to a cat on a window top lies on that top instead.
   function tryLand(toy, t) {
     const world = api.world();
-    if (!world || api.calm() || toy.vx || toy.vy) return;
+    if (off() || !world || api.calm()) return;
     for (const c of api.cats.values()) {
       if (!present(c) || c.eng || c.surface.type !== 'ledge' || api.displayOf(c) !== toy.floor) continue;
       if (Math.abs(c.x + c.facing * 80 - toy.x) > 1.5) continue;   // tossToy puts it 80 px in front of the nearest cat
@@ -154,19 +157,19 @@ export const create = api => {
       const x = piece && W.toyLanding(piece, c.x, api.halfWidth(c));
       if (x == null || !w) return;
       winToy = { id: piece.id, x, y: piece.y - 7, display: piece.display, left0: w.left, top0: w.top, nextPlay: t + 0.8 };
-      api.toy.set(null);
+      api.toy.take();
       return;
     }
   }
 
   function toyTick(t) {
-    const toy = api.toy.get();
-    if (toy && toy !== seenToy) {
-      seenToy = toy;
+    const toy = api.toy.tossed();
+    if (toy) {
       winToy = null;   // a new toss replaces any toy lying on a window, as it replaces the one on the floor
       tryLand(toy, t);
     }
     if (!winToy) return;
+    if (off()) return handBack(t, 0.1);   // the switch was turned off with a toy on a window: it falls
     const world = api.world(), w = winToy, win = world.wins.get(w.id);
     const piece = win && world.ledges.find(l => l.id === w.id && w.x >= l.x0 && w.x <= l.x1 && !world.blocked.has(l.display));
     if (!win || !piece || Math.abs(win.left - w.left0) >= W.EDGE_MOVED || Math.abs(win.top - w.top0) >= W.EDGE_MOVED) return handBack(t, 0.1);   // closed, moved or covered: it falls
@@ -186,8 +189,7 @@ export const create = api => {
       api.set(best, 'bat', 0.45);
       api.engage.start(best, 'toy');
       winToy = null;
-      seenToy = { x: w.x, y: w.y, vx: plan.speed, vy: -120, floor: w.display, nextPlay: t + 0.4 };
-      api.toy.set(seenToy);
+      api.toy.put({ x: w.x, y: w.y, vx: plan.speed, vy: -120, floor: w.display, nextPlay: t + 0.4 });
     }
     w.nextPlay = t + 0.4;
   }
@@ -222,6 +224,7 @@ export const create = api => {
     },
 
     valid(c, world, ctx) {
+      if (off()) return false;   // the switch: lying cats and startles end in one sweep
       if (c.eng.kind === 'startle') return true;
       const l = lie.get(c.id);
       if (!l || ctx.reduced || ctx.cursorPlay === false) return false;   // reduce motion or cursor play turned off: nothing to wait for
@@ -253,6 +256,7 @@ export const create = api => {
 
     tick(t) {
       for (const map of [lie, pending, cool]) for (const id of map.keys()) if (!api.cats.has(id)) map.delete(id);
+      for (const [id, l] of lie) if (api.cats.get(id)?.eng?.kind !== 'ambush') lie.delete(id);   // M4: she lost her ambush by a path that skipped onBreak
       toyTick(t);
     },
 

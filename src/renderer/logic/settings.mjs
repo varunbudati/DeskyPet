@@ -4,6 +4,7 @@
 import { slugify, MAX_SHOWN } from './catdef.mjs';
 import { normalizeAccessory } from './accessories.mjs';
 import { SNOW_MODES, FALL_MODES } from './snow.mjs';
+import { GRAPHICS, GRAPHICS_DEFAULT } from './graphics.mjs';
 
 export const LOOKS = ['pixel', 'photo', '3d'];
 export const FPS3D = [12, 20, 30, 60];   // frames a second while a 3D cat moves
@@ -48,6 +49,7 @@ export const DEFAULTS = Object.freeze({
   reduceMotion: 'auto',
   snow: 'auto',              // 'auto': snow in winter (Dec 1 to the end of Feb); 'off': never
   fallingSnow: 'all',        // flakes in snow season: 'off' | 'showers' | 'all'; ignored when snow is 'off'
+  graphics: GRAPHICS_DEFAULT,   // frame rate of falling snow and every surprise: light | balanced | smooth
   hideInPresentations: true,   // step out of the way during a presentation or a full-screen game (Windows)
   // 1.9.0 behaviours (the features read these; see logic/parts/ and app/behaviours.mjs)
   friendship: true,          // cats make friends: bonds grow, they play and nap side by side
@@ -57,6 +59,8 @@ export const DEFAULTS = Object.freeze({
   diary: true,               // counts per cat per day (kept on this PC, deleted when turned off)
   bed: Object.freeze({ on: false, x: null }),   // the cat bed: on/off and the placed x (a window top keeps its place relative to the window)
   birds: true,               // a bird visits now and then
+  surprises: true,           // small rare happenings: a snow plough, a shooting star, Santa's sleigh, cat facts
+  windowPlay: true,          // lying in wait beside a window, the startle when you drag one, a toy batted off a window top
   bondsAt: 0,                // epoch ms of the last friendship write, so the fade can count the time the app was off; 0 = unknown
   focusMinutes: 40,          // the third "Focus for..." length, 1..180
   cats: Object.freeze({}),   // per cat id: { shown?: bool, collar?: '#rrggbb', accessory?: 'none'|'santa'|..., size?: 0.7..1.3 }; absent means shown, design collar
@@ -173,6 +177,7 @@ export function normalizeSettings(raw) {
     reduceMotion: pick(r.reduceMotion, REDUCE_MOTION, DEFAULTS.reduceMotion),
     snow: pick(r.snow, SNOW_MODES, DEFAULTS.snow),
     fallingSnow: pick(r.fallingSnow, FALL_MODES, DEFAULTS.fallingSnow),
+    graphics: pick(r.graphics, GRAPHICS, DEFAULTS.graphics),
     hideInPresentations: bool(r.hideInPresentations, DEFAULTS.hideInPresentations),
     friendship: bool(r.friendship, DEFAULTS.friendship),
     bonds: normalizeBondMap(r.bonds),
@@ -182,6 +187,8 @@ export function normalizeSettings(raw) {
     diary: bool(r.diary, DEFAULTS.diary),
     bed: normalizeBed(r.bed),
     birds: bool(r.birds, DEFAULTS.birds),
+    surprises: bool(r.surprises, DEFAULTS.surprises),
+    windowPlay: bool(r.windowPlay, DEFAULTS.windowPlay),
     focusMinutes: typeof r.focusMinutes === 'number' && Number.isFinite(r.focusMinutes)
       ? Math.min(FOCUS_MINUTES.max, Math.max(FOCUS_MINUTES.min, Math.round(r.focusMinutes))) : FOCUS_MINUTES.default,
     cats,

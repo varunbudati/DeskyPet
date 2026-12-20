@@ -11,7 +11,7 @@
 // engagement kind of its own (`kind: 'focus'` only names this part for brain.part('focus')). Nothing persists: a restart ends a session.
 //
 // Hooks: tick/poll (the timer), decide (the cue walk), cursor (remembers the pointer), settings (Pause), frame (the ring), activities (tray).
-// frame.focus = { frac, minutes, paused, rings: [{ x, y, display }] } | absent. One ring per screen that has sleeping cats, over those cats (global x, y).
+// frame.focus = { frac, minutes, paused, rings: [{ x, y, display }] } | absent. One ring per screen that has sleeping cats, over the middle one (global x, y).
 import { createFocus, clampMinutes, FOCUS_PRESETS, BREAK_MINUTES } from '../focus.mjs';
 import { metrics } from '../metrics.mjs';
 
@@ -65,7 +65,7 @@ export function create(api) {
     if (was === 'break') api.quiet.playful(false);
     timer.stop();
     cue = null;
-    api.quiet.begin();                // ends every transient engagement; bed and idlesleep sleepers stay
+    if (was !== 'focus') api.quiet.begin();   // ends every transient engagement; bed and idlesleep sleepers stay. A restart of a running session keeps the sleepers asleep
     timer.start(m);
     timer.setPaused(!!api.settings().paused);
     return m;
@@ -88,6 +88,7 @@ export function create(api) {
 
   return {
     kind: 'focus',                    // names the part for brain.part('focus'); never an engagement kind
+    decideFirst: true,                // the cue cat is spoken for before any other part (a cuddle roll) can take her; decide() is false for everyone else
     start, stop, poll, info,
     listen(fn) { listener = typeof fn === 'function' ? fn : null; },
     setSecondsPerMinute: n => timer.setSecondsPerMinute(n),   // the preview sim compresses a minute
@@ -116,18 +117,22 @@ export function create(api) {
     // The ring: while a session runs and someone is asleep. One per screen, over the sleepers of that screen (also on a window top).
     frame() {
       if (timer.phase !== 'focus') return null;
-      const groups = new Map();
+      const groups = new Map();   // display -> its sleepers, each { x, top }
       for (const c of api.cats.values()) {
         if (c.state !== 'sleep' || !present(c) || blocked(c)) continue;
         const d = api.displayOf(c);
         if (d == null) continue;
         const top = c.y - metrics(api.settings().look, c.def, 'sleep', api.settings().size, c.pick, api.sizeOf(c)).height;
-        const g = groups.get(d) || { n: 0, sx: 0, top: Infinity };
-        g.n++; g.sx += c.x; g.top = Math.min(g.top, top);
-        groups.set(d, g);
+        if (!groups.has(d)) groups.set(d, []);
+        groups.get(d).push({ x: c.x, top });
       }
       if (!groups.size) return null;
-      const rings = [...groups].map(([display, g]) => ({ x: g.sx / g.n, y: g.top - 20, display }));
+      // One ring per screen, over the middle sleeper (the lower median by x) at that cat's own height: never floating between two far-apart cats.
+      const rings = [...groups].map(([display, list]) => {
+        list.sort((a, b) => a.x - b.x);
+        const mid = list[Math.ceil(list.length / 2) - 1];
+        return { x: mid.x, y: mid.top - 20, display };
+      });
       return { focus: { frac: Math.min(1, timer.remaining / (timer.total || 1)), minutes: timer.minutesLeft, paused: timer.paused, rings } };
     },
 

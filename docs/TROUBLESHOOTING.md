@@ -46,7 +46,7 @@ The welcome opens by itself once, the first time DesktopPet runs on a PC with no
 
 ## The cats don't show on my second monitor
 
-- Tray icon > **More > Screens**: make sure it says **All screens (roam freely)**, not **Only** one screen.
+- Right-click the tray icon > **More > Screens**: make sure it says **All screens (roam freely)**, not **Only** one screen.
 - Plug-in and unplug are noticed while the app runs, but if a screen still gets no cats, quit DesktopPet from the tray and start it again.
 - On Linux X11 the compositor rule above applies to every screen.
 
@@ -56,7 +56,7 @@ That's on purpose. When a window covers a whole screen, the cats on that screen 
 
 On Windows, while a presentation or a full-screen game is running, all the cats step out and the tray says so, with **Show them anyway** if you want them back. To turn that off, untick **Hide in presentations** under **Quiet & away** in the tray, or in Settings.
 
-To hide the cats everywhere yourself: tray icon > **Pause (hide cats)**, or **Quiet & away > Hide for 15 minutes** (also an hour, until tomorrow, or until you bring them back).
+To hide the cats everywhere yourself: right-click the tray icon > **Pause (hide cats)**, or **Quiet & away > Hide for 15 minutes** (also an hour, until tomorrow, or until you bring them back).
 
 ## Ctrl+Alt+H doesn't hide the cats
 
@@ -87,11 +87,11 @@ Cats that are asleep, curled up or cuddling stay asleep. If nobody gets to the b
 
 In order of effect:
 
-1. Switch **Look** (tray icon, or the app's Settings) to **Pixel art**. In our measurements (6 large cats, see [ARCHITECTURE.md](ARCHITECTURE.md)) the 3D look used more CPU than pixel art at every smoothness setting. The photo look hasn't been measured.
+1. Switch **Look** (right-click the tray icon, or the app's Settings) to **Pixel art**. In our measurements (6 large cats, see [ARCHITECTURE.md](ARCHITECTURE.md)) the 3D look used more CPU than pixel art at every smoothness setting. The photo look hasn't been measured.
 2. In the 3D look, lower **3D smoothness** in Settings: 12 frames a second cost a little more than the pixel look, and 60 cost the most. Cats at rest are redrawn only about 4 times a second in the pixel and 3D looks.
 3. Use a smaller **Size** and fewer cats (up to six can be out; untick the ones you don't want in the tray menu).
 4. Use **Pause (hide cats)** when you need every bit of the machine. The cats also stop by themselves when the PC sleeps or the screen is locked (Windows and macOS), and run at a lower frame rate on battery.
-5. In winter, falling snow is a CPU cost of its own (it is on by default, and a bit more during Let it snow): set **Falling snow** to **Showers** or **Off** (Settings, or Look & feel in the tray).
+5. In winter, falling snow is a CPU cost of its own (it is on by default, and a bit more during Let it snow): set **Graphics** to **Light** first (Settings, or Look & feel in the tray; Light is the default and costs the least: measured at +7.4% total CPU over no snow in the Pixel look and -2.7% (within noise) in the Photo look, and +10.7% for a two-minute Let it snow in the Pixel look; Balanced measured +27.1% and Smooth +28.3% in the Pixel look, and +9.0% and +11.4% in the Photo look. The Photo figures are noisy (its no-snow baseline varied by 35% between rounds); see the table in the README), then set **Falling snow** to **Showers** or **Off** (Settings, or Look & feel in the tray).
 
 If 3D can't run on your graphics setup, the cats draw as pixel art by themselves.
 
@@ -132,7 +132,7 @@ Restore is all-or-nothing: if anything in the file is wrong, nothing changes. Th
 
 Before you remove it, you can switch off **Start with Windows** (**Start at login** on macOS and Linux) in the tray menu under **More**, so nothing is left in the login list. Then quit DesktopPet from the tray and remove it:
 
-- **Windows:** Settings > Apps > Installed apps, find DesktopPet, then **Uninstall**. The uninstaller keeps your settings and cats in `%APPDATA%\DesktopPet`; delete that folder if you want them gone too.
+- **Windows:** Settings > Apps > Installed apps, find DesktopPet, then **Uninstall**. The uninstaller keeps your settings and cats in `%APPDATA%\DesktopPet`; delete that folder if you want them gone too. **Portable zip:** quit DesktopPet and delete the folder you extracted it to; your settings and cats stay in `%APPDATA%\DesktopPet` as above. If Start with Windows is on, the copy you ran last is the one Windows starts: turn it off in the zip copy before deleting its folder, or start the installed app once afterwards.
 - **macOS:** quit DesktopPet, then drag it from Applications to the Trash. Your settings and cats stay in `~/Library/Application Support/DesktopPet`; delete that folder to remove them.
 - **Linux, .deb:** find the package name with `dpkg -l | grep -i -e desktoppet -e desktop-pet`, then `sudo apt remove <that name>`. **AppImage:** delete the `.AppImage` file. Either way your settings and cats stay in `~/.config/DesktopPet` (under `$XDG_CONFIG_HOME` if you set it); delete that folder to remove them.
 
