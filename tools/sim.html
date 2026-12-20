@@ -49,6 +49,7 @@
   import { normalizeCat, normalizePairs, pairKey } from '../src/renderer/logic/catdef.mjs';
   import { resolvePose, poseList } from '../src/renderer/logic/metrics.mjs';
   import { SIZE } from '../src/renderer/logic/settings.mjs';
+  import { GRAPHICS } from '../src/renderer/logic/graphics.mjs';
   import { driftHeight, dustHeight } from '../src/renderer/logic/snow.mjs';
   import { PILE_STEPS, pileLift, driftExtra } from '../src/renderer/logic/snowpile.mjs';
   const q = new URLSearchParams(location.search);
@@ -185,12 +186,18 @@
   if (q.get('only') === 'mc') settings.cats = { ...(settings.cats || {}), pumpkin: { shown: false } };
   if (q.get('friends') === 'off') settings.friendship = false;
   /* end T1 friends */
+  /* S1 surprises */
+  // ?surprises=off turns the Surprises switch off (the tray's and Settings' switch).
+  if (q.get('surprises') === 'off') settings.surprises = false;
+  /* end S1 surprises */
   /* T5 bed */
   // ?bed=<x> puts the cat bed on the floor at that global x (settings.bed); add &bedwin=<window id> to drop it on that window's top (&bedx=<x> where on it).
   if (q.has('bed')) settings.bed = { on: true, x: +q.get('bed') || null };
   /* end T5 bed */
   // Falling snow: ?fall=off|showers|all|heavy (heavy = all plus Let it snow at once), ?reduce=1 (Reduce motion), ?saver=1 (on battery).
   if (['off', 'showers', 'all', 'heavy'].includes(q.get('fall'))) settings.fallingSnow = q.get('fall') === 'heavy' ? 'all' : q.get('fall');
+  // ?graphics=light|balanced|smooth (Graphics option: rate of falling snow and of every moving surprise).
+  if (GRAPHICS.includes(q.get('graphics'))) settings.graphics = q.get('graphics');
   brain.setSettings(settings);
   if (q.get('fall') === 'heavy') brain.letItSnow();
   if (q.get('reduce') === '1') brain.setReduceMotion(true);
@@ -219,6 +226,33 @@
     setTimeout(() => { go(); if (q.get('birdagain')) setInterval(go, +q.get('birdagain') * 1000); }, +q.get('bird') * 1000);
   }
   /* end T9 bird */
+  /* S2 santa */
+  // ?santa=<s> sends Santa's sleigh <s> seconds in: it needs &date=2026-12-24 (the Santa hat's days, Dec 20-26) and tries again every 0.5 s until a free cat stands on a floor
+  // (&santagather=1 stands every cat on the left screen's floor first, so it starts at once); ?santaagain=<s> sends the next one <s> seconds after each flight ends.
+  // The gates still apply (Surprises off, Reduce motion, quiet time, away, paused): a refused call does nothing, as in the app. Needs the santa part (always there).
+  window.simSantaT0 = performance.now();   // the scripted events below count from here (the santa-abort scenario measures how fast the sleigh goes)
+  if (q.get('santa') && !['santa-ride', 'santa-off'].includes(q.get('scenario'))) {
+    const part = () => brain.part('sleighride');
+    const gather = () => { const f = brain.world.floors.find(f => f.id === 1); [...brain.cats.values()].forEach((c, i) => Object.assign(c, { x: f.x0 + 160 + 150 * i, y: f.y, surface: { type: 'floor', id: f.id }, state: 'sit', dur: 1e6, t0: performance.now() / 1000, data: {}, eng: null })); };
+    let gathered = false;
+    const go = () => {
+      const p = part();
+      if (!p || p.santa) return;
+      if (q.get('santagather') === '1' && !gathered) { gathered = true; gather(); }
+      if (!p.call()) setTimeout(go, 500);
+    };
+    setTimeout(go, +q.get('santa') * 1000);
+    if (q.get('santaagain')) { let was = false; setInterval(() => { const on = !!part()?.santa; if (was && !on) setTimeout(go, +q.get('santaagain') * 1000); was = on; }, 250); }
+  }
+  /* end S2 santa */
+  /* F cat fact */
+  // ?fact=3 shows a cat fact 3 s in (?factagain=12 shows another every 12 s; the surprise slot keeps 300 s between two surprises, so a repeat needs a
+  // longer gap or it is refused, as in the app). Needs the catfacts part (always there). The gates still apply, as in the app.
+  if (q.get('fact') && !['cat-fact', 'cat-fact-off'].includes(q.get('scenario'))) {
+    const go = () => brain.part('catfact')?.call({});
+    setTimeout(() => { go(); if (q.get('factagain')) setInterval(go, +q.get('factagain') * 1000); }, +q.get('fact') * 1000);
+  }
+  /* end F cat fact */
   /* T8 focus */
   // ?spm=2 compresses a focus "minute" to that many seconds (the break too); ?focus=25 starts a session 1.5 s in. The events the brain reports are kept in
   // window.simFocusEvents ('focusEnd:cue', 'focusEnd', 'breakEnd'). The focus-session scenario starts its own session.
@@ -256,6 +290,20 @@
     const drop = () => brain.giveTreat();
     setTimeout(() => { drop(); setInterval(drop, 25000); }, Math.max(0, +q.get('treat')) * 1000);
   }
+  /* S1 surprises */
+  // ?plough=4 seeds the snow deep and sends a snow plough 4 s in (&ploughmini=1: a small one along a window top; &ploughagain=40: another every 40 s);
+  // ?star=4 sends a shooting star 4 s in (use &hour=2 so the cats are in their night mood; &staragain=20: another every 20 s);
+  // ?surpriseme=4 does what the tray's Play > Surprise me does 4 s in (&surprisemeagain=<s> repeats it). Needs the surprises part (always there).
+  // The gates still apply (Surprises off, Reduce motion, quiet time, away, paused): a refused call does nothing, as in the app. Needs &date=2026-12-24 for the plough (snow season).
+  if (!['plough-run', 'star-streak', 'surprises-off', 'surprise-me'].includes(q.get('scenario'))) {
+    const part = () => brain.part('surprise');
+    const seedDeep = () => brain.part('snowwatch')?.seed({ f: 1, w: Object.fromEntries([...brain.world.wins.keys()].map(id => [id, 1])) });
+    const every = (param, again, go) => setTimeout(() => { go(); if (q.get(again)) setInterval(go, +q.get(again) * 1000); }, Math.max(0, +q.get(param)) * 1000);
+    if (q.get('plough')) every('plough', 'ploughagain', () => { seedDeep(); part()?.call('plough', { force: true, mini: q.get('ploughmini') === '1' }); });
+    if (q.get('star')) every('star', 'staragain', () => part()?.call('star', { force: true }));
+    if (q.get('surpriseme')) every('surpriseme', 'surprisemeagain', () => brain.surpriseNow());
+  }
+  /* end S1 surprises */
   // Energy-governor experiments (tools/measure-cpu.mjs): restms / movems / cap3d set its limits; sleepall keeps every cat asleep.
   brain.setGovernor({ restMs: +q.get('restms') || 0, movingMs: +q.get('movems') || 0, cap3d: +q.get('cap3d') || 0, saver: q.get('saver') === '1' });   // ?saver=1: on battery (no falling snow)
   // ?photocat=1: Pumpkin gets the photo pose the in-app cut-out page makes (test/fixtures/photocat/cat), to see a cut-out cat in the Photo look (?look=photo).
@@ -362,7 +410,7 @@
   window.simCT = true;
   window.pet = {
     onOrigin: cb => cb({ x: 0, y: 0 }),
-    onSettings: cb => setTimeout(() => cb(settings), 0),
+    onSettings: cb => { window.__simPushSettings = () => cb(settings); setTimeout(() => cb(settings), 0); },   // __simPushSettings: a scenario changes `settings`, then calls it (as the main process sends 'settings' after a change)
     onFrame: cb => { onFrame = cb; },
     onCursor: cb => { cursorCb = cb; },
     onCats: cb => setTimeout(() => cb({ cats, pairs }), 0),
@@ -828,7 +876,8 @@
       }
       report('photo-picks', fails.length === 0, fails.length ? `checked=${checked} failures=${fails.length}: ${fails.slice(0, 5).join('; ')}` : `checked=${checked}`);
     },
-    // Needs ?look=3d. Every state, both cats: the lowest opaque row sits on the anchor line (within 2 logical px).
+    // Needs ?look=3d&seasonal=0. Every state, both cats: the lowest opaque row sits on the anchor line (within 2 logical px).
+    // Bare cats only: from Dec 20 to 26 the clock gives them a Santa hat that hangs below the belly in bellyroll (extraFor), which is the hat, not the feet (3d-accessories checks the hats).
     // held and climb hang off the wall or the cursor, so they have their own checks (3d-held, climb-walls).
     async '3d-feet'() {
       const STATES = ['sit', 'stand', 'loaf', 'sleep', 'pet', 'stretch', 'bat', 'walk', 'jump', 'fall', 'sniff', 'bellyroll', 'cuddle'];
@@ -862,6 +911,7 @@
           }
           checked++;
           if (!sp) { fails.push(`${id}/${state}: not drawn as 3D`); continue; }
+          if (sp.worn) { fails.push(`${id}/${state}: wears ${sp.worn.item}; run with &seasonal=0 so the feet are measured bare`); continue; }
           let low = -1;
           if (state !== 'fall') await sleep(450);            // the clip's cross-fade settles (a fall keeps moving: its first frames count)
           if (['walk', 'jump', 'fall'].includes(state)) { force(); await sleep(60); }   // these leave their state by themselves
@@ -876,10 +926,12 @@
       }
       report('3d-feet', fails.length === 0, fails.length ? `checked=${checked} failures=${fails.length}: ${fails.slice(0, 40).join('; ')}` : `checked=${checked} states, tolerance ${tol} px`);
     },
-    // Needs ?look=3d. A held cat hangs from the cursor: the top-centre of her opaque shape is within 3 logical px of it.
+    // Needs ?look=3d. A held cat hangs from the cursor. The held 3D cat sways and turns, so the top-centre of her opaque shape
+    // moves a few px from moment to moment; it is measured 12 times, 100 ms apart, after the first second. Pass when she is held
+    // and 3D in every sample, the MEAN top-centre is within 3 logical px of the cursor, and every sample is within 22.5 px (2.5x; the worst sample seen in 20 cat-runs is 13 px).
     async '3d-held'() {
       const sleep = ms => new Promise(r => setTimeout(r, ms));
-      const o = globalThis.__petOverlay, tol = 3 * SIZE[settings.size].scale;
+      const o = globalThis.__petOverlay, sc = SIZE[settings.size].scale, tol = 3 * sc, loose = 2.5 * tol;
       const out = [];
       let ok = true;
       await new Promise(r => freeze('3d-held', r));
@@ -887,19 +939,31 @@
         const cx = 700, cy = 300;
         brain.input({ type: 'grab', id });
         for (let i = 0; i < 25; i++) { brain.setCursor(cx, cy); await sleep(40); }
-        const sp = o.sprites.get(id);
-        let top = -1;
-        for (let ly = 0; ly < sp.cssHeight && top < 0; ly += 0.5) for (let lx = 0; lx < sp.width; lx++) if (sp.hitTest(lx, ly)) { top = ly; break; }
-        let sx = 0, n = 0;                                    // centre of the opaque pixels in the topmost 3 logical px
-        for (let ly = top; ly < top + tol && top >= 0; ly += 0.5) for (let lx = 0; lx < sp.width; lx++) if (sp.hitTest(lx, ly)) { sx += lx; n++; }
-        const px = sp.left + (n ? sx / n : -999), py = sp.top + top;
-        const good = o.frame.cats.find(c => c.id === id)?.state === 'held' && sp.lookName === '3d' && top >= 0 && Math.abs(px - cx) <= tol && Math.abs(py - cy) <= tol;
-        out.push(`${id} top=(${Math.round(px)},${Math.round(py)}) cursor=(${cx},${cy})`);
+        await sleep(0);
+        const xs = [], ys = [];
+        let held3d = true;
+        for (let k = 0; k < 12; k++) {
+          if (k === 0) for (let i = 0; i < 15; i++) { brain.setCursor(cx, cy); await sleep(40); }   // the first second
+          else { brain.setCursor(cx, cy); await sleep(100); }
+          const sp = o.sprites.get(id);
+          let top = -1;
+          for (let ly = 0; ly < sp.cssHeight && top < 0; ly += 0.5) for (let lx = 0; lx < sp.width; lx++) if (sp.hitTest(lx, ly)) { top = ly; break; }
+          let sx = 0, n = 0;                                  // centre of the opaque pixels in the topmost 3 logical px
+          for (let ly = top; ly < top + tol && top >= 0; ly += 0.5) for (let lx = 0; lx < sp.width; lx++) if (sp.hitTest(lx, ly)) { sx += lx; n++; }
+          if (!(o.frame.cats.find(c => c.id === id)?.state === 'held' && sp.lookName === '3d' && top >= 0 && n > 0)) { held3d = false; continue; }
+          xs.push(sp.left + sx / n); ys.push(sp.top + top);
+        }
+        const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
+        const mx = xs.length ? mean(xs) : -999, my = ys.length ? mean(ys) : -999;
+        const worst = Math.max(0, ...xs.map(v => Math.abs(v - cx)), ...ys.map(v => Math.abs(v - cy)));
+        const good = held3d && xs.length === 12 && Math.abs(mx - cx) <= tol && Math.abs(my - cy) <= tol && worst <= loose;
+        const rng = a => a.length ? `${Math.round(Math.min(...a))}..${Math.round(Math.max(...a))}` : 'none';
+        out.push(`${id} mean=(${Math.round(mx)},${Math.round(my)}) x ${rng(xs)} y ${rng(ys)} worst ${worst.toFixed(1)} cursor=(${cx},${cy})${held3d ? '' : ' NOT HELD/3D'}`);
         ok = ok && good;
         brain.input({ type: 'release', id });
         await sleep(200);
       }
-      report('3d-held', ok, `${out.join('; ')} tolerance ${tol} px`);
+      report('3d-held', ok, `${out.join('; ')} tolerance ${tol} px (mean), ${loose} px (each sample)`);
     },
     'acc-bounds': () => accBounds('acc-bounds', false),
     '3d-accessories': () => accBounds('3d-accessories', true),
@@ -1166,6 +1230,34 @@
       report('snow-fall', drawn >= 8 && melts > 0 && inert && behind && ink > 50 && heavy > light && back === light,
         `drawn=${drawn} melts=${melts} canvases=${cv.length} inert=${inert} behind-cats=${behind} ink=${ink} light=${light} heavy=${heavy} after-120s=${back}`);
     },
+    // Needs &date=2026-12-24&graphics=<level>[&look=photo]. Counts the flake timer's draws for 10 s after 1 s of settling: the
+    // measured rate is the level's rate (within 30%), and it is still one canvas that takes no click.
+    async 'snow-fall-rate'() {
+      const f = globalThis.__petOverlay.fall, sleep = ms => new Promise(r => setTimeout(r, ms));
+      await sleep(1000); const a = f.frames; await sleep(10000); const rate = (f.frames - a) / 10;
+      const want = f.fps, cv = document.querySelectorAll('canvas.snow-fall'), ok = want > 0 && rate > want * 0.7 && rate < want * 1.3;
+      const [lvl, look] = [new URLSearchParams(location.search).get('graphics') || 'light', new URLSearchParams(location.search).get('look') || 'pixel'];
+      const expected = { light: look === 'pixel' ? 6 : 8, balanced: 15, smooth: 24 }[lvl];
+      report('snow-fall-rate', ok && want === expected && cv.length === 1 && cv[0].style.pointerEvents === 'none', `graphics=${lvl} look=${look} timer=${want} measured=${rate.toFixed(1)}/s expected=${expected} canvases=${cv.length}`);
+    },
+    // Needs &date=2026-12-24 (Light by default). Changes the Graphics level while it snows, as the tray or Settings does: Light, then Smooth, then Light again. Each change must reach
+    // the flake timer within 1 s (the restart path: stop, then a new interval at the new rate), leave exactly one canvas.snow-fall that takes no click, and the measured rate must follow the level.
+    async 'snow-fall-regrade'() {
+      const f = globalThis.__petOverlay.fall, sleep = ms => new Promise(r => setTimeout(r, ms));
+      const canvases = () => document.querySelectorAll('canvas.snow-fall');
+      const regrade = async (level, want) => {
+        settings.graphics = level; brain.setSettings({ graphics: level }); window.__simPushSettings();
+        await sleep(1000);
+        const at = f.fps, a = f.frames; await sleep(5000);
+        const rate = (f.frames - a) / 5, cv = canvases();
+        return { level, at, rate, n: cv.length, inert: cv.length === 1 && cv[0].style.pointerEvents === 'none', ok: at === want && cv.length === 1 && cv[0].style.pointerEvents === 'none' && rate > want * 0.7 && rate < want * 1.3 };
+      };
+      for (let i = 0; i < 100 && !f.fps; i++) await sleep(100);   // the first flakes start with the first frames that carry snow
+      await sleep(1000);
+      const first = { at: f.fps, n: canvases().length }, up = await regrade('smooth', 24), down = await regrade('light', 6);
+      report('snow-fall-regrade', first.at === 6 && first.n === 1 && up.ok && down.ok,
+        `start timer=${first.at} canvases=${first.n}; smooth timer=${up.at} measured=${up.rate.toFixed(1)}/s canvases=${up.n}; light again timer=${down.at} measured=${down.rate.toFixed(1)}/s canvases=${down.n}`);
+    },
     // Needs &date=2026-12-24&fall=off, or &fall=showers, or &reduce=1, or &saver=1, or &date=2026-06-15: no flake canvas, no flakes, for 25 s.
     async 'snow-fall-off'() {
       const o = globalThis.__petOverlay, sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1208,15 +1300,15 @@
       }, 240000);   // virtual time in headless Chrome: each starter needs to reach both displays
     },
     /* T3 presence */
-    // ?hour=23 (run with &seed=3): the starters sleep for a good part of a minute and a half; the same run at noon is checked by the unit tests.
+    // ?hour=23 (run with &seed=3&date=2026-06-15, a date out of snow season): the starters sleep for over a third of four minutes. Measured over 4 min (a 90 s window swung 28 to 83 % from run to run): 8 seeds at 23:00 gave 42 to 68 %, noon 7 to 33 %, so the bar of 35 % sits between them. The same run at noon is checked by the unit tests.
     'day-night'() {
       const ids = ['molly', 'ciggy'];
-      let n = 0, asleep = 0, bad = 0;
-      const iv = setInterval(() => { for (const id of ids) { const c = brain.cats.get(id); n++; if (c.state === 'sleep' || c.state === 'cuddle') asleep++; if (!Number.isFinite(c.x)) bad++; } }, 200);
+      let n = 0, asleep = 0, bad = 0, watching = 0;
+      const iv = setInterval(() => { for (const id of ids) { const c = brain.cats.get(id); n++; if (c.state === 'sleep' || c.state === 'cuddle') asleep++; if (c.eng?.kind === 'snowwatch') watching++; if (!Number.isFinite(c.x)) bad++; } }, 200);
       setTimeout(() => {
         clearInterval(iv);
-        report('day-night', n > 100 && bad === 0 && asleep / n > 0.4, `asleep ${asleep} of ${n} samples (${(100 * asleep / Math.max(1, n)).toFixed(0)} %) at ${presenceHour}:00`);
-      }, 90000);
+        report('day-night', n > 100 && bad === 0 && asleep / n > 0.35, `asleep ${asleep} of ${n} samples (${(100 * asleep / Math.max(1, n)).toFixed(0)} %) at ${presenceHour}:00, ${watching} watching the snow`);
+      }, 240000);
     },
     // ?idle=1: they curl up (one sleeps, the other cuddles), you come back with the pointer, they wake and one trots to the cursor.
     'you-come-back'() {
@@ -1362,6 +1454,361 @@
       report('bird-visit', ok, `look=${look} extra-loaded=${loaded} drawn=${drawn} watched=${[...watched]} crept=${crept} closest=${Math.round(minGap)}px (range ${4 * hw}) left=${left} standing=${standing} hidden-after=${hidden} click-through=${noClick} above=${above} shadow=${shadowShown} crisp=${crisp} errors=${problems.length}`);
     },
     /* end T9 bird */
+    /* F cat fact */
+    // cat-fact: run with &only=mc&personalities=molly:balanced,ciggy:balanced&friends=off&seed=5 in any look. A fact shows above molly: the overlay's extra loads and draws it
+    // (opaque, pointer-events none, z-index 4, aria-hidden), the text is the fact, it sits inside the viewport and above her, nobody can click it, she is not engaged, it
+    // stays about 8 s and then hides. The fit check renders every fact in this look at S, M and L and requires four lines at most.
+    async 'cat-fact'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const part = brain.part('catfact'), look = settings.look;
+      if (!part) return report('cat-fact', false, 'no catfacts part');
+      const until = async (cond, ms) => { for (let t = 0; t < ms; t += 50) { if (cond()) return true; await sleep(50); } return false; };
+      const f = brain.world.floors.find(f => f.id === 1);
+      const m = brain.cats.get('molly'), c = brain.cats.get('ciggy');
+      const stand = (cat, x) => Object.assign(cat, { x, y: f.y, surface: { type: 'floor', id: f.id }, state: 'sit', dur: 1e6, t0: performance.now() / 1000, data: {}, eng: null });
+      await until(() => [m, c].every(k => k.surface.type !== 'air' && !['jump', 'fall', 'climb', 'held'].includes(k.state)), 10000);
+      stand(c, f.x0 + 160); stand(m, f.x0 + 460);
+      await sleep(300);
+      if (!part.call({ id: 'molly' })) return report('cat-fact', false, 'the fact was refused');
+      const text = part.fact.text;
+      const el = () => document.querySelector('.fact-bubble');
+      const visible = () => !!el() && getComputedStyle(el()).display !== 'none';
+      const shown = await until(visible, 2000);
+      const t0 = performance.now();
+      let engaged = false, textOk = false, clickThrough = false, inside = false, aboveCat = false, opaque = false, flags = false, tall = 0;
+      const check = () => {
+        const b = el(); if (!b || !visible()) return;
+        if (m.eng) engaged = true;
+        const css = getComputedStyle(b), r = b.getBoundingClientRect(), s = globalThis.__petOverlay.sprites.get('molly');
+        textOk = b.children[0].textContent === text;
+        flags = css.pointerEvents === 'none' && css.zIndex === '4' && b.getAttribute('aria-hidden') === 'true';
+        opaque = css.backgroundColor === 'rgb(255, 253, 244)';
+        const pts = [[r.left + r.width / 2, r.top + r.height / 2], [r.left + 3, r.top + 3], [r.right - 3, r.top + 3], [r.left + 3, r.bottom - 12], [r.right - 3, r.bottom - 12]];
+        clickThrough = pts.every(([x, y]) => !document.elementFromPoint(x, y)?.closest('.fact-bubble'));
+        inside = r.left >= 4 && r.top >= 4 && r.right <= innerWidth - 4 && r.bottom <= innerHeight - 4;
+        aboveCat = r.bottom <= s.top && r.bottom < f.y;
+        tall = Math.max(tall, r.height);
+      };
+      await sleep(400); check();
+      const gone = await until(() => { check(); return !visible(); }, 12000);
+      const duration = (performance.now() - t0) / 1000;
+      // The fit check: every fact in this look at every size.
+      const { renderBubble } = await import('../src/renderer/extras/catfact.mjs');
+      const { FACTS, bubbleMetrics } = await import('../src/renderer/logic/catfacts.mjs');
+      let worst = 0, worstFact = '';
+      for (const size of ['S', 'M', 'L']) {
+        const root = document.createElement('div');
+        const tailDiv = document.createElement('div'); tailDiv.style.position = 'absolute';   // as in the extra: the tail takes no room
+        root.append(document.createElement('div'), tailDiv);
+        Object.assign(root.style, { position: 'absolute', left: '-9999px', top: '0', visibility: 'hidden', boxSizing: 'border-box' });
+        document.body.append(root);
+        const bm = bubbleMetrics(size);
+        for (const fact of FACTS) {
+          renderBubble(root, { text: fact, look, size });
+          const over = root.offsetHeight - (bm.maxHeight - bm.tail);
+          if (over > worst) { worst = over; worstFact = `${size}: ${fact}`; }
+        }
+        root.remove();
+      }
+      const ok = shown && textOk && flags && opaque && clickThrough && inside && aboveCat && !engaged && gone && duration >= 7 && duration <= 9.5 && worst <= 0 && problems.length === 0;
+      report('cat-fact', ok, `look=${look} shown=${shown} text-ok=${textOk} flags=${flags} opaque=${opaque} click-through=${clickThrough} inside=${inside} above-cat=${aboveCat} engaged=${engaged} duration=${duration.toFixed(1)}s hidden-after=${gone} height=${Math.round(tall)} worst-fact-over=${worst} ${worstFact} errors=${problems.length}`);
+    },
+    // cat-fact-off (Pixel is enough: the logic is look-independent): every way the bubble must stay away. Each gate is applied with no fact showing (the call is refused, nothing
+    // shows, the wait stands still) and with one showing (it is gone within 1.5 s). The surprise slot keeps 300 s between two surprises, so the brain's clock is skewed ahead
+    // after each fact (as the steer scenario does) and a refusal below is always the gate's, never the slot's.
+    async 'cat-fact-off'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const part = brain.part('catfact');
+      if (!part) return report('cat-fact-off', false, 'no catfacts part');
+      const until = async (cond, ms) => { for (let t = 0; t < ms; t += 50) { if (cond()) return true; await sleep(50); } return false; };
+      const f = brain.world.floors.find(f => f.id === 1);
+      const m = brain.cats.get('molly'), c = brain.cats.get('ciggy');
+      const stand = (cat, x) => Object.assign(cat, { x, y: f.y, surface: { type: 'floor', id: f.id }, state: 'sit', dur: 1e6, t0: performance.now() / 1000, data: {}, eng: null });
+      const place = async () => { await until(() => [m, c].every(k => !k.gone && !k.enter && k.surface.type !== 'air' && !['jump', 'fall', 'climb', 'held'].includes(k.state)), 10000); stand(c, f.x0 + 160); stand(m, f.x0 + 460); await sleep(200); };
+      const visible = () => { const b = document.querySelector('.fact-bubble'); return !!b && getComputedStyle(b).display !== 'none'; };
+      const conditions = [
+        ['switch', () => brain.setSettings({ ...brain.settings, surprises: false }), () => brain.setSettings({ ...brain.settings, surprises: true })],
+        ['reduce', () => brain.setReduceMotion(true), () => brain.setReduceMotion(false)],
+        ['away', () => brain.setAway(true), () => brain.setAway(false)],
+        ['quiet', () => brain.toggleQuiet(), () => brain.toggleQuiet()],
+        ['focus', () => brain.startFocus(1), () => brain.endFocus()],
+        ['paused', () => brain.setSettings({ ...brain.settings, paused: true }), () => brain.setSettings({ ...brain.settings, paused: false })],
+      ];
+      const failed = [];
+      const control = async tag => {
+        clockSkew += 301; await place();
+        const ok = part.call({ id: 'molly' }) && await until(visible, 2000);
+        part.breakAll();
+        await until(() => !visible(), 1500);
+        if (!ok) failed.push('control-' + tag);
+      };
+      await sleep(1500);
+      await control('start');
+      for (const [name, on, off] of conditions) {   // no fact showing
+        clockSkew += 301; await place();
+        on(); await sleep(300);
+        const n0 = part.nextIn;
+        const refused = part.call({ id: 'molly' }) === false;
+        await sleep(3000);
+        if (!(refused && !visible() && part.nextIn === n0)) failed.push('idle-' + name);
+        off(); await sleep(name === 'away' ? 4000 : 300);
+      }
+      for (const [name, on, off] of conditions) {   // a fact showing
+        clockSkew += 301; await place();
+        const started = part.call({ id: 'molly' }) && await until(visible, 2000);
+        on();
+        const hidden = started && await until(() => !visible(), 1500);
+        if (!(started && hidden)) failed.push('mid-' + name);
+        off(); await sleep(name === 'away' ? 4000 : 300);
+        part.breakAll();
+      }
+      await control('end');
+      report('cat-fact-off', failed.length === 0 && problems.length === 0, `failed=${failed.join(',') || 'none'} errors=${problems.length}`);
+    },
+    /* end F cat fact */
+    /* S1 surprises */
+    // plough-run: run with &date=2026-12-24&snowing=0&seed=5&only=mc&personalities=molly:balanced,ciggy:balanced&friends=off in any look. Deep snow lies; a forced plough
+    // drives along the floor: the overlay's extra loads and draws it (a canvas with ink, pointer-events none, z-index 0, mirrored when it drives left, crisp in
+    // the Pixel look), the drift thins as it goes and is gone at the end, the canvas is hidden after, and every gate (switch off, Reduce motion, quiet time, away)
+    // refuses a second one with nothing drawn afterwards.
+    async 'plough-run'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const part = brain.part('surprise'), pile = brain.part('snowwatch'), look = settings.look;
+      if (!part || !pile) return report('plough-run', false, 'no surprises part');
+      const until = async (cond, ms) => { for (let t = 0; t < ms; t += 50) { if (cond()) return true; await sleep(50); } return false; };
+      const f = brain.world.floors.find(f => f.id === 1);
+      const m = brain.cats.get('molly'), c = brain.cats.get('ciggy');
+      const stand = (cat, x) => Object.assign(cat, { x, y: f.y, surface: { type: 'floor', id: f.id }, state: 'sit', dur: 1e6, t0: performance.now() / 1000, data: {}, eng: null });
+      await until(() => [m, c].every(k => k.surface.type !== 'air' && !['jump', 'fall', 'climb', 'held'].includes(k.state)), 10000);
+      stand(m, f.x0 + 200); stand(c, f.x1 - 200);
+      pile.seed({ f: 1, w: Object.fromEntries([...brain.world.wins.keys()].map(id => [id, 1])) });
+      await sleep(300);
+      const drift0 = pile.pile.f;
+      if (!part.call('plough', { force: true, mini: false })) return report('plough-run', false, 'the plough was refused');
+      const cv = () => document.querySelector('canvas.plough');
+      const centroid = el => { const w = el.width, d = el.getContext('2d').getImageData(0, 0, w, el.height).data; let n = 0, sx = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) { n++; sx += (i / 4) % w; } return n ? sx / n / w : 0.5; };
+      const ink = el => { const d = el.getContext('2d').getImageData(0, 0, el.width, el.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) n++; return n / (el.width * el.height); };
+      const loaded = await until(() => !!cv(), 8000);
+      let frames = 0, drawn = false, mirrorOk = true, mirrors = 0, falling = true, last = drift0, followed = false, screens = 0, sample = 0;
+      const poll = setInterval(() => {
+        const e = part.event, el = cv();
+        for (const k of [m, c]) if (k.eng?.kind === 'surprise') followed = true;
+        const d = pile.pile.f; if (d > last) falling = false; last = d;
+        if (!e || !el) return;
+        const shown = getComputedStyle(el).display !== 'none';
+        if (!shown) return;
+        frames++;
+        if (ink(el) > 0.1) drawn = true;
+        if (sample++ % 5 === 0) { const left = centroid(el) < 0.5; mirrors++; if (left !== (e.run.dir > 0)) mirrorOk = false; }
+        screens = Math.max(screens, [...document.querySelectorAll('canvas.plough')].filter(k => getComputedStyle(k).display !== 'none').length);
+      }, 100);
+      const ended = await until(() => !part.event, 60000);
+      clearInterval(poll);
+      const el = cv();
+      await sleep(1500);
+      const hidden = !!el && getComputedStyle(el).display === 'none';
+      const css = el ? getComputedStyle(el) : null;
+      const noClick = !!css && css.pointerEvents === 'none', below = !!css && css.zIndex === '0';
+      const crisp = look === 'pixel' ? css?.imageRendering === 'pixelated' : true;
+      const gone = pile.pile.f === 0, driftAfter = pile.pile.f;
+      // the gates: each refuses a second plough, and nothing is drawn for 5 s afterwards
+      pile.seed({ f: 1 });
+      const refused = [];
+      const gate = async (name, on, off) => { on(); refused.push(`${name}=${!part.call('plough', { force: true })}`); await sleep(500); off(); };
+      await gate('switch', () => brain.setSettings({ surprises: false }), () => brain.setSettings({ surprises: true }));
+      await gate('reduce', () => brain.setReduceMotion(true), () => brain.setReduceMotion(false));
+      await gate('quiet', () => brain.toggleQuiet(), () => brain.toggleQuiet());
+      await gate('away', () => brain.setAway(true), () => brain.setAway(false));
+      await sleep(5000);
+      const stillHidden = !cv() || getComputedStyle(cv()).display === 'none';
+      const gatesOk = refused.every(s => s.endsWith('true'));
+      const ok = loaded && ended && drawn && frames > 20 && mirrorOk && falling && gone && hidden && noClick && below && crisp && screens === 1 && gatesOk && stillHidden && problems.length === 0;
+      report('plough-run', ok, `look=${look} extra-loaded=${loaded} frames=${frames} ink=${drawn} mirrored-ok=${mirrorOk}(${mirrors}) drift-before=${drift0} drift-after=${driftAfter} monotonic=${falling} followed=${followed} on-screens=${screens} click-through=${noClick} z0=${below} crisp=${crisp} hidden-after=${hidden} gates-refused=${refused.join(',')} nothing-after=${stillHidden} errors=${problems.length}`);
+    },
+    // star-streak: run with &hour=2&date=2026-12-24&seed=5&only=mc&personalities=molly:balanced,ciggy:balanced&friends=off in any look. A forced shooting star crosses the top of one screen:
+    // the extra draws it (ink, pointer-events none, z-index 2), an awake cat looks up with wide eyes, then it is hidden and the cats are free; the gates refuse another.
+    async 'star-streak'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const part = brain.part('surprise'), look = settings.look;
+      if (!part) return report('star-streak', false, 'no surprises part');
+      const until = async (cond, ms) => { for (let t = 0; t < ms; t += 50) { if (cond()) return true; await sleep(50); } return false; };
+      const f = brain.world.floors.find(f => f.id === 1);
+      const m = brain.cats.get('molly'), c = brain.cats.get('ciggy');
+      const stand = (cat, x) => Object.assign(cat, { x, y: f.y, surface: { type: 'floor', id: f.id }, state: 'sit', dur: 1e6, t0: performance.now() / 1000, data: {}, eng: null });
+      await until(() => [m, c].every(k => k.surface.type !== 'air' && !['jump', 'fall', 'climb', 'held'].includes(k.state)), 10000);
+      stand(m, f.x0 + 200); stand(c, f.x0 + 420);
+      await sleep(300);
+      if (!part.call('star', { force: true, roll: 1 })) return report('star-streak', false, 'the star was refused');
+      const cv = () => document.querySelector('canvas.star');
+      const ink = el => { const d = el.getContext('2d').getImageData(0, 0, el.width, el.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) n++; return n / (el.width * el.height); };
+      const loaded = await until(() => !!cv(), 8000);
+      let drawn = false, wide = false, frames = 0;
+      const poll = setInterval(() => {
+        const el = cv();
+        if (el && getComputedStyle(el).display !== 'none') { frames++; if (ink(el) > 0.02) drawn = true; }
+        for (const k of [m, c]) if (k.eng?.kind === 'surprise' && part.roles.includes(k.id)) wide = true;
+      }, 50);
+      const ended = await until(() => !part.event, 15000);
+      clearInterval(poll);
+      await sleep(1000);
+      const el = cv(), css = el ? getComputedStyle(el) : null;
+      const hidden = !!css && css.display === 'none', noClick = !!css && css.pointerEvents === 'none', above = !!css && css.zIndex === '2';
+      const free = ![m, c].some(k => k.eng);
+      const refused = [];
+      const gate = async (name, on, off) => { on(); refused.push(`${name}=${!part.call('star', { force: true })}`); await sleep(500); off(); };
+      await gate('switch', () => brain.setSettings({ surprises: false }), () => brain.setSettings({ surprises: true }));
+      await gate('reduce', () => brain.setReduceMotion(true), () => brain.setReduceMotion(false));
+      await gate('quiet', () => brain.toggleQuiet(), () => brain.toggleQuiet());
+      await sleep(3000);
+      const stillHidden = !cv() || getComputedStyle(cv()).display === 'none';
+      const ok = loaded && ended && drawn && frames > 5 && wide && hidden && noClick && above && free && refused.every(s => s.endsWith('true')) && stillHidden && problems.length === 0;
+      report('star-streak', ok, `look=${look} extra-loaded=${loaded} frames=${frames} ink=${drawn} looked-up=${wide} click-through=${noClick} z2=${above} hidden-after=${hidden} cats-free=${free} gates-refused=${refused.join(',')} errors=${problems.length}`);
+    },
+    // surprises-off: run with &date=2026-12-24&snowing=0&hour=2&seed=5 and &surprises=off (and once without, the control). Deep snow and night, 20 s: with the switch off
+    // nothing is ever drawn, call() is refused for both kinds, and the part never moves or frames; in the control the same script gets a plough, so the poll can see one.
+    async 'surprises-off'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const part = brain.part('surprise'), pile = brain.part('snowwatch'), off = settings.surprises === false;
+      if (!part) return report('surprises-off', false, 'no surprises part');
+      const until = async (cond, ms) => { for (let t = 0; t < ms; t += 50) { if (cond()) return true; await sleep(50); } return false; };
+      const f = brain.world.floors.find(f => f.id === 1), m = brain.cats.get('molly'), c = brain.cats.get('ciggy');
+      await until(() => [m, c].every(k => k.surface.type !== 'air' && !['jump', 'fall', 'climb', 'held'].includes(k.state)), 10000);
+      [[m, f.x0 + 200], [c, f.x1 - 200]].forEach(([cat, x]) => Object.assign(cat, { x, y: f.y, surface: { type: 'floor', id: f.id }, state: 'sit', dur: 1e6, t0: performance.now() / 1000, data: {}, eng: null }));   // both on screen 1: the one overlay draws that screen
+      pile.seed({ f: 1, w: Object.fromEntries([...brain.world.wins.keys()].map(id => [id, 1])) });
+      await sleep(300);
+      const plough = part.call('plough', { force: true, mini: false }), star = part.call('star', { force: true });
+      let seen = 0, moving = 0, framed = 0;
+      const poll = setInterval(() => {
+        for (const k of ['plough', 'star']) { const el = document.querySelector('canvas.' + k); if (el && getComputedStyle(el).display !== 'none') seen++; }
+        const t = performance.now() / 1000;
+        if (part.moving(t)) moving++;
+        if (part.frame(t)) framed++;
+      }, 100);
+      await sleep(20000);
+      clearInterval(poll);
+      const ok = off ? (!plough && !star && seen === 0 && moving === 0 && framed === 0) : (plough && seen > 0 && moving > 0 && framed > 0);
+      report('surprises-off', ok && problems.length === 0, `switch-off=${off} plough-call=${plough} star-call=${star} drawn-polls=${seen} moving-polls=${moving} framed-polls=${framed} errors=${problems.length}`);
+    },
+    // surprise-me: run with &date=2026-12-24&snowing=0&seed=5&only=mc&personalities=molly:balanced,ciggy:balanced&friends=off. Play > Surprise me: with deep snow it offers the plough
+    // and the star, starting one starts exactly one (the other cannot while it runs); with Surprises off, in quiet time or Reduce motion none is offered and nothing starts.
+    async 'surprise-me'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const part = brain.part('surprise'), pile = brain.part('snowwatch');
+      if (!part) return report('surprise-me', false, 'no surprises part');
+      const until = async (cond, ms) => { for (let t = 0; t < ms; t += 50) { if (cond()) return true; await sleep(50); } return false; };
+      await sleep(1500);
+      pile.seed({ f: 1, w: Object.fromEntries([...brain.world.wins.keys()].map(id => [id, 1])) });
+      const offered = brain.surpriseChoices();
+      const kind = brain.surpriseNow();
+      const sleigh = brain.part('sleighride');   // in December Surprise me may also pick Santa's sleigh (any December day): it counts as the one that runs
+      const running = kind === 'santa' ? !!sleigh?.santa : kind === 'catfact' ? !!brain.part('catfact')?.fact : !!part.event && part.event.kind === kind;   /* F cat fact: the fact joins Surprise me */
+      const second = brain.surpriseNow(), left = brain.surpriseChoices();
+      const ended = await until(() => !part.event && !sleigh?.santa && !brain.part('catfact')?.fact, 60000);
+      await sleep(500);
+      const refused = [];
+      const gate = (name, on, off) => { on(); refused.push(`${name}=${brain.surpriseChoices().length === 0 && brain.surpriseNow() === null}`); off(); };
+      gate('switch', () => brain.setSettings({ surprises: false }), () => brain.setSettings({ surprises: true }));
+      gate('reduce', () => brain.setReduceMotion(true), () => brain.setReduceMotion(false));
+      gate('quiet', () => brain.toggleQuiet(), () => brain.toggleQuiet());
+      const ok = offered.includes('plough') && offered.includes('star') && ['plough', 'star', 'santa', 'catfact'].includes(kind) && running && second === null && left.length === 0 && ended && refused.every(s => s.endsWith('true')) && problems.length === 0;
+      report('surprise-me', ok, `offered=${offered} started=${kind} running=${running} second=${second} while-running=${left.length} ended=${ended} gates-refused=${refused.join(',')} errors=${problems.length}`);
+    },
+    /* end S1 surprises */
+    /* S2 santa */
+    // santa-ride: run with &date=2026-12-24&only=mc&personalities=molly:balanced,ciggy:balanced&friends=off&seed=5&stage=clean&windows=0 in any look (a wide screen: on the default 720 px one a ride is too short and the flight is refused). One flight: the overlay's extra loads and draws the
+    // sleigh as two canvases (the sleigh behind the cat sprites with ink, the rail in front; both pointer-events none, hidden from assistive tech); the phases run in order
+    // in, board, ride, drop, out; the sleigh never goes back while it moves; the rider is lifted high above her floor and hops (the jump pose) and rides (sit), her x
+    // follows the sleigh's; afterwards both canvases are hidden, nobody is engaged, and she stands on her floor with no lift.
+    async 'santa-ride'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const part = brain.part('sleighride'), look = settings.look;
+      if (!part) return report('santa-ride', false, 'no santa part');
+      const until = async (cond, ms) => { for (let t = 0; t < ms; t += 50) { if (cond()) return true; await sleep(50); } return false; };
+      const f = brain.world.floors.find(f => f.id === 1);
+      const m = brain.cats.get('molly'), c = brain.cats.get('ciggy');
+      const stand = (cat, x) => Object.assign(cat, { x, y: f.y, surface: { type: 'floor', id: f.id }, state: 'sit', dur: 1e6, t0: performance.now() / 1000, data: {}, eng: null });
+      await until(() => [m, c].every(k => k.surface.type !== 'air' && !['jump', 'fall', 'climb', 'held'].includes(k.state)), 10000);
+      stand(c, f.x0 + 160); stand(m, f.x0 + 310);
+      const back = () => document.querySelector('#stage canvas.santa-back'), front = () => document.querySelector('#stage canvas.santa-front');
+      const loaded = await until(() => !!back() && !!front(), 8000);
+      await sleep(300);
+      if (!part.call()) return report('santa-ride', false, `the flight was refused (extra-loaded=${loaded})`);
+      const ink = el => { const d = el.getContext('2d').getImageData(0, 0, el.width, el.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) n++; return n / (el.width * el.height); };
+      const phases = [], poses = new Set();
+      let drawn = false, maxLift = 0, drift = 0, backs = 0, lastX = -Infinity, wentBack = false, rider = null, frontShown = false;
+      const poll = setInterval(() => {
+        const s = part.santa, fr = globalThis.__petOverlay.frame;
+        if (!s) return;
+        if (phases[phases.length - 1] !== s.phase) phases.push(s.phase);
+        if (s.phase !== 'board' && s.phase !== 'drop') { if (s.x < lastX - 1) wentBack = true; lastX = Math.max(lastX, s.x); }
+        const b = back(), fe = front();
+        if (b && getComputedStyle(b).display !== 'none') { backs++; if (ink(b) > 0.04) drawn = true; }
+        if (fe && getComputedStyle(fe).display !== 'none') frontShown = true;
+        rider = [m, c].find(k => k.eng?.kind === 'sleighride') || rider;
+        const fc = fr?.cats?.find(k => rider && k.id === rider.id);
+        if (fc && fr.santa) { poses.add(fc.pose); maxLift = Math.max(maxLift, fc.lift || 0); if (fr.santa.phase === 'ride') drift = Math.max(drift, Math.abs(fc.x - fr.santa.x)); }
+      }, 100);
+      const ended = await until(() => !part.santa, 60000);
+      clearInterval(poll);
+      await sleep(1500);
+      const b = back(), fe = front(), cs = b ? getComputedStyle(b) : null, cf = fe ? getComputedStyle(fe) : null;
+      const hidden = !!b && !!fe && cs.display === 'none' && cf.display === 'none';
+      const noClick = !!cs && !!cf && cs.pointerEvents === 'none' && cf.pointerEvents === 'none';
+      const aria = !!b && !!fe && b.getAttribute('aria-hidden') === 'true' && fe.getAttribute('aria-hidden') === 'true';
+      const layers = !!cs && !!cf && +cs.zIndex < 1 && +cf.zIndex > 1;
+      const crisp = look === 'pixel' ? cs?.imageRendering === 'pixelated' : true;
+      const free = ![m, c].some(k => k.eng) && !!rider && rider.surface.type === 'floor' && rider.y === f.y && !['fall', 'jump', 'held'].includes(rider.state);
+      const noLift = !(globalThis.__petOverlay.frame?.cats || []).some(k => k.lift);
+      const order = phases.join() === 'in,board,ride,drop,out';
+      const ok = loaded && ended && order && !wentBack && drawn && frontShown && maxLift > 300 && poses.has('jump') && poses.has('sit') && drift < 2 && hidden && noClick && aria && layers && crisp && free && noLift && problems.length === 0;
+      report('santa-ride', ok, `look=${look} extra-loaded=${loaded} phases=${phases} rider=${rider?.id} maxLift=${Math.round(maxLift)} poses=${[...poses]} drift=${drift.toFixed(1)} ink=${drawn} front=${frontShown} backward=${wentBack} click-through=${noClick} aria=${aria} layers=${layers} hidden-after=${hidden} landed=${free} no-lift=${noLift} errors=${problems.length}`);
+    },
+    // santa-off: run with &date=2026-12-24 (or another date) plus one gate in the URL (surprises=off, reduce=1, a date outside Dec 20-26, or a scripted away / quiet / pause).
+    // For 30 s nothing happens: call() is always refused, no frame has a sleigh, no canvas is shown, nobody is ever engaged in a sleigh ride.
+    async 'santa-off'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const part = brain.part('sleighride');
+      if (!part) return report('santa-off', false, 'no santa part');
+      const until = async (cond, ms) => { for (let t = 0; t < ms; t += 50) { if (cond()) return true; await sleep(50); } return false; };
+      const f = brain.world.floors.find(f => f.id === 1), m = brain.cats.get('molly'), c = brain.cats.get('ciggy');
+      await until(() => [m, c].every(k => k.surface.type !== 'air' && !['jump', 'fall', 'climb', 'held'].includes(k.state)), 10000);
+      [[m, f.x0 + 200], [c, f.x0 + 360]].forEach(([cat, x]) => Object.assign(cat, { x, y: f.y, surface: { type: 'floor', id: f.id }, state: 'sit', dur: 1e6, t0: performance.now() / 1000, data: {}, eng: null }));
+      let calls = 0, accepted = 0, framed = 0, shown = 0, engaged = 0;
+      const poll = setInterval(() => {
+        if (globalThis.__petOverlay.frame?.santa) framed++;
+        for (const k of ['back', 'front']) { const el = document.querySelector('#stage canvas.santa-' + k); if (el && getComputedStyle(el).display !== 'none') shown++; }
+        if ([m, c].some(k => k.eng?.kind === 'sleighride')) engaged++;
+      }, 100);
+      await sleep(2000);
+      for (let i = 0; i < 28; i++) { calls++; if (part.call()) accepted++; await sleep(1000); }
+      clearInterval(poll);
+      const ok = accepted === 0 && framed === 0 && shown === 0 && engaged === 0 && !part.santa && !part.moving(performance.now() / 1000);
+      report('santa-off', ok && problems.length === 0, `calls=${calls} accepted=${accepted} framed-polls=${framed} shown-polls=${shown} engaged-polls=${engaged} errors=${problems.length}`);
+    },
+    // santa-abort: run with &date=2026-12-24&stage=clean&windows=0&santa=1&santagather=1&only=mc&personalities=molly:balanced,ciggy:balanced&friends=off&seed=5 and one scripted gate at 9 s (quiet, away, pause or reduce).
+    // The flight starts by itself at 1 s; it is in its ride when the gate closes: within 1.3 s of the gate the sleigh and both canvases are gone, the rider is not engaged, and
+    // (except away: she walks off) she is on her floor and standing 4 s later.
+    async 'santa-abort'() {
+      const sleep = ms => new Promise(r => setTimeout(r, ms));
+      const part = brain.part('sleighride');
+      if (!part) return report('santa-abort', false, 'no santa part');
+      const until = async (cond, ms) => { for (let t = 0; t < ms; t += 50) { if (cond()) return true; await sleep(50); } return false; };
+      const f = brain.world.floors.find(f => f.id === 1), m = brain.cats.get('molly'), c = brain.cats.get('ciggy');
+      const away = (q.get('events') || '').includes('"away"');
+      const rode = await until(() => part.santa?.phase === 'ride', 30000);
+      const rider = [m, c].find(k => k.eng?.kind === 'sleighride');
+      const gone = await until(() => !part.santa, 12000);
+      const lag = performance.now() - (window.simSantaT0 + 9000);
+      await sleep(200);
+      const hidden = ['back', 'front'].every(k => { const el = document.querySelector('#stage canvas.santa-' + k); return !el || getComputedStyle(el).display === 'none'; });
+      const free = !!rider && !rider.eng;
+      const stateOk = !!rider && (away || ['fall', 'stand', 'sit', 'loaf', 'walk'].includes(rider.state));
+      await sleep(4000);
+      const landed = away || (!!rider && rider.surface.type === 'floor' && rider.y === f.y && !['fall', 'jump', 'held'].includes(rider.state));
+      const ok = rode && !!rider && gone && lag < 1300 && hidden && free && stateOk && landed && problems.length === 0;
+      report('santa-abort', ok, `rode=${rode} rider=${rider?.id} gone=${gone} lag=${Math.round(lag)}ms hidden=${hidden} free=${free} state=${rider?.state} landed=${landed} errors=${problems.length}`);
+    },
+    /* end S2 santa */
     /* T5 bed */
     // Run with &only=mc&personalities=molly:balanced,ciggy:balanced&friends=off&seed=7 in any look. The bed is on: it is painted (a canvas with ink, behind the cats, its front
     // rim above them), a cat walks in, circles and curls up raised in it, the second cat takes the other place (Real photos: the combined cuddle picture), a click on the bed

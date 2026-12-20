@@ -11,6 +11,8 @@ const { pathToFileURL } = require('node:url');
 const { loadSettings, saveSettings, normalize } = require('./store');
 const { displayIsCovered, loginItemOptions, frameTouches, frameCarriesSnow, displayLabel, physToDip, dipToPhys } = require('./displays');
 const { menuTemplate } = require('./tray');
+const { wireTrayClicks } = require('./trayclick');
+const { raiseWindow, raiseUnlessMovedOn } = require('./raise');
 const { createSteering, HOTKEY } = require('./steer');
 const { loadTracker, wantsXWayland } = require('./track');
 const { applyAutostart } = require('./autostart');
@@ -36,7 +38,7 @@ const tracker = loadTracker();
 const LOGIN_LABEL = process.platform === 'win32' ? 'Start with Windows' : 'Start at login';
 const MAC = process.platform === 'darwin';
 // How this copy was installed decides the file that updates it (null: it can't update itself).
-const UPDATE_KIND = updater.installKind({ platform: process.platform, arch: process.arch, isPackaged: app.isPackaged, env: process.env, execPath: process.execPath });
+const UPDATE_KIND = updater.installKind({ platform: process.platform, arch: process.arch, isPackaged: app.isPackaged, env: process.env, execPath: process.execPath, uninstaller: process.platform !== 'win32' || fs.existsSync(path.join(path.dirname(process.execPath), 'Uninstall DesktopPet.exe')) });
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 if (process.platform === 'win32') app.setAppUserModelId('app.deskypet.desktoppet');   // Windows only: other systems have no such call
@@ -414,6 +416,8 @@ function rebuildTray() {
     ...(behaviours ? behaviours.trayActions() : {}),   // the laser, focus, bed and perch commands of 1.9.0
     snowSeason: brain.snowSeason(), letItSnow: () => { try { brain.letItSnow(); } catch (err) { console.error('[DesktopPet] let it snow failed', err); } },
     giveTreat: () => { try { brain.giveTreat(); } catch (err) { console.error('[DesktopPet] the treat failed', err); } rebuildTray(); },
+    surpriseReady: (() => { try { return brain.surpriseChoices().length > 0; } catch { return false; } })(),   // Play > Surprise me: greyed when no surprise could run now
+    surpriseNow: () => { try { brain.surpriseNow(); } catch (err) { console.error('[DesktopPet] the surprise failed', err); } rebuildTray(); },
     steerSupported: !(tracker.kind === 'none' && !tracker.cursorKnown),
     steerables: catList.cats.filter(c => brain.cats.has(c.id)).map(({ id, name }) => ({ id, name })), steering: brain.steering,
     steer: id => { steering.start(id); rebuildTray(); }, stopSteer: () => { steering.stop(); rebuildTray(); },
@@ -432,11 +436,7 @@ function openApp() {
   wiring.wake();   // real input: someone is here
   if (process.env.DP_DEBUG) process.stdout.write('[app] window opened\n');
   if (MAC) app.focus({ steal: true });   // a menu bar app is never frontmost on its own
-  if (live(appWin)) {
-    if (appWin.isMinimized()) appWin.restore();
-    appWin.show(); appWin.moveTop(); appWin.focus();
-    return;
-  }
+  if (live(appWin)) { raiseWindow(appWin, process.platform); return; }
   appWin = new BrowserWindow({
     width: 920, height: 640, minWidth: 760, minHeight: 560, useContentSize: true, show: false, title: 'DesktopPet',
     backgroundColor: '#1f1d33', autoHideMenuBar: true, icon: path.join(ROOT, 'assets', 'icons', 'app.png'),
@@ -450,7 +450,10 @@ function openApp() {
   win.on('show', guarded(sendStatus));
   win.on('restore', guarded(sendStatus));
   win.loadURL(APP_URL + '#/cats');
-  win.once('ready-to-show', () => { if (live(win)) { win.show(); win.moveTop(); win.focus(); } });
+  win.show();   // at once, in the dark backgroundColor, so a click is answered before the page has painted
+  let movedOn = false;   // the window had focus and lost it since it opened: do not pull it back at ready-to-show
+  win.once('blur', () => { movedOn = true; });
+  win.once('ready-to-show', () => { if (live(win)) raiseUnlessMovedOn(win, process.platform, movedOn); });
   win.on('session-end', () => { try { if (behaviours) behaviours.endSession(); } catch { /* the session is ending */ } });
   win.on('closed', () => {
     if (appWin === win) appWin = null;
@@ -730,10 +733,9 @@ function start() {
     if (MAC) app.dock?.hide();
     tray = new Tray(nativeImage.createFromPath(path.join(ROOT, 'assets', 'icons', MAC ? 'trayTemplate.png' : 'tray.png')));
     applyTip('DesktopPet');
-    // Only Windows needs telling to open the menu on a left click; macOS and Linux trays do it themselves.
-    if (process.platform === 'win32') tray.on('click', () => { wiring.wake(); wiring.rebuildTray(); tray.popUpContextMenu(); });
-    else tray.on('click', () => wiring.wake());
-    tray.on('right-click', () => wiring.wake());
+    // Windows: a left or double click opens the app window and a right click shows the menu (Electron does that itself, so 'right-click'
+    // never fires there). macOS and Linux: a click shows the menu by itself; here it only wakes the pets.
+    wireTrayClicks(tray, { platform: process.platform, openApp, wake: () => wiring.wake() });
     if (process.env.DP_DEBUG) process.stdout.write(`[track] ${tracker.kind}\n`);
     guarded(checkCompositing)();
     reconcileOverlays();

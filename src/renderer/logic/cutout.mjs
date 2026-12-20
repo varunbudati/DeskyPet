@@ -378,3 +378,16 @@ export function workPlan(width, height, { work = 900, maxPixels = 400_000_000 } 
   const k = Math.min(1, work / Math.max(width, height));
   return { ok: true, w: Math.max(1, Math.round(width * k)), h: Math.max(1, Math.round(height * k)), resize: k < 1 };
 }
+
+// Keyboard painting: how far one arrow press moves the pen (half the brush, at least 2 pixels)...
+export function penStep(brush) { return Math.max(2, Math.round(brush / 2)); }
+
+// ...and where it lands: an arrow key moves the pen by `step` (4x with `coarse`), kept inside the picture.
+// Any other key gives null.
+const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+export function penMove(pos, key, { width, height, step, coarse = false }) {
+  const d = ARROWS[key];
+  if (!d) return null;
+  const s = step * (coarse ? 4 : 1);
+  return { x: Math.min(width - 1, Math.max(0, pos.x + d[0] * s)), y: Math.min(height - 1, Math.max(0, pos.y + d[1] * s)) };
+}

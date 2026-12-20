@@ -2,7 +2,7 @@
 //   - the renderer's main-thread time (DevTools Performance.getMetrics: TaskDuration, ScriptDuration), and
 //   - the total CPU seconds of every process of that Chrome instance (found by its throwaway --user-data-dir),
 // over a 60 s window after a 5 s settle. Windows only (uses PowerShell for the process times).
-//   node tools/measure-cpu.mjs --look pixel|3d [--size L] [--cats 6, the only count the simulator honours] [--fps3d 12|20|30|60] [--runs 3] [--port 8765] [--extra 'sleepall=1&restms=1000'  (more sim.html query params)] [--gpu auto|on|off] [--seconds 60]
+//   node tools/measure-cpu.mjs --look pixel|3d [--size L] [--cats 6, the only count the simulator honours] [--fps3d 12|20|30|60] [--runs 3] [--port 8765] [--extra 'sleepall=1&restms=1000'  (more sim.html query params)] [--gpu auto|on|off] [--seconds 60] [--width 1600] [--height 900]
 // --gpu on tries a hardware-backed WebGL (ANGLE/D3D11); off forces SwiftShader (CPU WebGL, pessimistic).
 // Prints per-run lines and the medians as one JSON line. Serves the repo itself unless port 8765 answers.
 import { spawn, spawnSync } from 'node:child_process';
@@ -43,7 +43,7 @@ async function once(n) {
   const url = `http://127.0.0.1:${PORT}/tools/sim.html?look=${look}&size=${size}&cats=${cats}&activity=playful&fps3d=${fps3d}${extra ? '&' + extra : ''}`;
   const port = 9300 + n + Math.floor(Math.random() * 500);
   const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, '--no-first-run',
-    '--window-size=1600,900', '--disable-background-timer-throttling', ...flags, url], { stdio: 'ignore' });
+    `--window-size=${arg('width', '1600')},${arg('height', '900')}`, '--disable-background-timer-throttling', ...flags, url], { stdio: 'ignore' });
   try {
     let ws;
     for (let i = 0; i < 60 && !ws; i++) {

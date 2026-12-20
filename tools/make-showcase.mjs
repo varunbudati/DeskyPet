@@ -18,16 +18,25 @@ const work = join(tmp, 'make-showcase-' + process.pid);
 const FIXED = 'seasonal=0&snow=off&date=2026-06-15&only=mc&seed=7';
 mkdirSync(out, { recursive: true });
 const hooks = { loaded: '!!window.__showcase', ready: 'window.__showcase.ready()', prepare: 'window.__showcase.prepare()', go: 'window.__showcase.start()', until: 'window.__showcase.done',
-  after: '({ marks: window.__showcase.marks, done: window.__showcase.done, error: window.__showcase.error })' };
+  after: '({ marks: window.__showcase.marks, done: window.__showcase.done, error: window.__showcase.error, gaps: window.__showcase.gaps })' };
 const mb = n => (n / 1024 / 1024).toFixed(2) + ' MB';
+// The looks scenes measure the clear space between the two cats' drawn sprites (prepare, mid-cuddle, end); under MIN_GAP px is a bad recording.
+const MIN_GAP = 8;
+const tooClose = gaps => (gaps || []).find(g => g != null && g < MIN_GAP);
 const kb = n => Math.round(n / 1024) + ' KB';
 
 // A scene that did not finish, or whose GIF came out nearly still (the cats never showed), is recorded again, up to three times.
 // `encode(rec)` writes the GIF(s) and returns the fewest frames any of them has.
-async function scene(name, query, size, seconds, encode) {
+async function scene(name, query, size, seconds, encode, { checkGaps = false } = {}) {
   for (let attempt = 1; ; attempt++) {
     const rec = await recordFrames({ url: `${base}/tools/sim.html?${query}&${FIXED}`, size, seconds, dir: join(work, name), tmp, ...hooks });
     const done = rec.result?.done && !rec.result.error && rec.frames.length > 30;
+    const close = checkGaps ? tooClose(rec.result?.gaps) : undefined;
+    if (close !== undefined) {
+      if (attempt === 3) throw new Error(`${name}: the cats' sprites came within ${close} px of each other (under ${MIN_GAP}; gaps ${JSON.stringify(rec.result.gaps)})`);
+      console.log(`${name}: attempt ${attempt} had the cats ${close} px apart (gaps ${JSON.stringify(rec.result.gaps)}), recording again`);
+      continue;
+    }
     if (done && encode(rec) >= 12) return;
     if (attempt === 3) throw new Error(`${name}: no usable recording after 3 tries (${JSON.stringify(rec.result)}, ${rec.frames.length} frames)`);
     console.log(`${name}: attempt ${attempt} was not usable (${JSON.stringify(rec.result)}, ${rec.frames.length} frames), recording again`);
@@ -60,7 +69,7 @@ try {
   if (!only || only === 'looks') {
     for (const look of ['pixel', 'photo', '3d'])
       await scene('looks-' + look, `look=${look}&size=M&stage=clean&windows=0&show=looks`, '520x300', 20, rec =>
-        report('looks-' + look, encodeGif({ dir: rec.dir, frames: rec.frames, out: join(out, `looks-${look}.gif`), fps: 12, gifWidth: 360, colors: 128 })) && encodeGif.last.frames);
+        report('looks-' + look, encodeGif({ dir: rec.dir, frames: rec.frames, out: join(out, `looks-${look}.gif`), fps: 12, gifWidth: 360, colors: 128 })) && encodeGif.last.frames, { checkGaps: true });
   }
   if (!only) { console.log(`total ${(total / 1e6).toFixed(2)} MB`); if (total > 4e6) throw new Error('the eight GIFs are over 4 MB'); }
 } finally {

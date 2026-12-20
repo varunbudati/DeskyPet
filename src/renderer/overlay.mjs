@@ -499,7 +499,7 @@ const snowSize = { get scale() { return SIZE[settings.size].scale; }, get round(
 api.onFrame(f => {
   frame = f;
   snow.update(f, origin, snowSize);
-  fall.update(f, origin, snowSize, settings.look, snow.surfaces);
+  fall.update(f, origin, snowSize, settings.look, snow.surfaces, settings.graphics);
   if (!!f.placing !== placing) {
     placing = !!f.placing;
     setStyle(document.body, 'cursor', placing ? 'crosshair' : '');

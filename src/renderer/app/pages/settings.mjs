@@ -3,6 +3,7 @@
 import { h, segmented, toggle } from '../ui.mjs';
 import { helpBox } from './help.mjs';
 import { FPS3D } from '../../logic/settings.mjs';
+import { GRAPHICS_DEFAULT } from '../../logic/graphics.mjs';
 import { sharedAwayStore } from '../away.mjs';
 import { mountBehaviours } from '../behaviours.mjs';
 
@@ -16,6 +17,8 @@ const switchList = platform => [
   ['startWithWindows', loginLabel(platform), 'Opens DesktopPet when you sign in.'],
 ];
 // Shown only where main can tell a presentation or full-screen game is running (away.presentingSupported).
+// The Graphics note. The measured cost per level is in the README.
+const GRAPHICS_NOTE = 'Light uses the least CPU; Smooth looks best and uses clearly more (see the table in the README). It sets how smoothly falling snow and the little surprises move (snow: Light 8 pictures a second, Balanced 15, Smooth 24; surprises: 15, 24 and 30). The 3D look keeps its own smoothness setting.';
 const PRESENT = ['hideInPresentations', 'Hide in presentations', 'Cats step out of the way during a presentation or a full-screen game.'];
 const ENERGY = 'Paused when the PC sleeps, and on Windows and macOS also while the screen is locked. The cats move at a lower frame rate on battery (within a minute of unplugging on Windows, and on Linux where the system reports battery status).';
 
@@ -163,6 +166,7 @@ export function mount(root, app) {
   const behaviours = mountBehaviours(app);   // null until a behaviour is installed
   const field = (id, title, ...kids) => h('div', { class: 'field' }, h('h2', { class: 'lbl', id, text: title }), ...kids);
   // Falling snow sits right under Snow in winter and is hidden while that is Off.
+  const graphicsSeg = segmented('graphics', [['light', 'LIGHT', 'Light: uses the least CPU'], ['balanced', 'BALANCED', 'Balanced: smoother snow and surprises'], ['smooth', 'SMOOTH', 'Smooth: looks best, uses the most CPU']], v => set({ graphics: v }), { labelledBy: 'graphics-h' });
   const fallSeg = segmented('fallingSnow', [['off', 'OFF', 'Off: no falling snow'], ['showers', 'SHOWERS', 'Showers: now and then a shower'], ['all', 'ALL WINTER', 'All winter: light snow all winter']], v => set({ fallingSnow: v }), { labelledBy: 'fall-h' });
   const fallField = h('div', { class: 'switch-row fall-row' },
     h('b', { id: 'fall-h', text: 'Falling snow' }),
@@ -177,7 +181,8 @@ export function mount(root, app) {
         field('look-h', 'LOOK', looks.look.el, h('p', { class: 'note', text: 'In the Photo look, a cat without photos stays in pixel art.' })),
         smoothField,
         field('size-h', 'SIZE', looks.size.el),
-        field('activity-h', 'ACTIVITY', looks.activity.el)),
+        field('activity-h', 'ACTIVITY', looks.activity.el),
+        field('graphics-h', 'GRAPHICS', graphicsSeg.el, h('p', { class: 'note', text: GRAPHICS_NOTE }))),
       h('div', { class: 'box' },
         h('h2', { class: 'lbl', text: 'BEHAVIOUR' }), ...behaviourRows,
         h('p', { class: 'note energy', text: ENERGY }),
@@ -194,6 +199,7 @@ export function mount(root, app) {
     motion.set(s.reduceMotion ?? 'auto');
     smooth.set(s.fps3d ?? 30);
     smoothField.hidden = s.look !== '3d';
+    graphicsSeg.set(s.graphics ?? GRAPHICS_DEFAULT);
     fallSeg.set(s.fallingSnow ?? 'all'); fallField.hidden = s.snow === 'off';
     // A saved screen that isn't plugged in counts as all screens (main does the same).
     screens.set(state.displays.some(d => d.id === s.display) ? s.display : '');

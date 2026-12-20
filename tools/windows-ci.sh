@@ -24,6 +24,7 @@ running() { tasklist //FI "IMAGENAME eq DesktopPet.exe" //NH | grep -c DesktopPe
 for _ in $(seq 60); do [ -f "$EXE" ] && break; sleep 1; done
 [ -f "$EXE" ] || fail "the installer did not install"
 echo "installed version: $(version)"
+[ -f "$LOCALAPPDATA/Programs/desktop-pet/Uninstall DesktopPet.exe" ] || fail "no Uninstall DesktopPet.exe beside the installed app (installKind relies on it)"
 
 echo "== Download and install"
 PORT=8777
@@ -44,6 +45,25 @@ echo "installed version after the update: $v"
 [ "$v" = "9.9.9" ] || fail "the installed app is still $v"
 for _ in $(seq 60); do [ "$(running)" -gt 0 ] && break; sleep 1; done
 [ "$(running)" -gt 0 ] || fail "the updated app did not start"
+taskkill //F //IM DesktopPet.exe >/dev/null 2>&1 || true
+kill "$feed" 2>/dev/null || true
+
+echo "== portable zip"
+npx electron-builder --win zip --publish never >"$OUT/build-zip.log" 2>&1 || { tail -n 40 "$OUT/build-zip.log"; fail "the zip build failed"; }
+bash tools/check-portable.sh dist/DesktopPet-Portable-*.zip
+PORT2=8778
+node tools/update-feed.mjs "$FEED" "http://127.0.0.1:$PORT2" 9.9.9   # the download links must name the port the portable copy reads, or its prefix check rejects every file and the "no install button" check below could never fail
+ZIPDIR="$(mktemp -d)/Desktop Pet Portable"
+mkdir -p "$ZIPDIR"
+ZIP="$(ls dist/DesktopPet-Portable-*.zip)"
+powershell -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$ZIP")' -DestinationPath '$(cygpath -w "$ZIPDIR")'"
+[ -f "$ZIPDIR/DesktopPet.exe" ] || fail "the zip did not extract a DesktopPet.exe"
+DP_DEBUG=1 DP_UPDATE_FEED="http://127.0.0.1:$PORT2" "$ZIPDIR/DesktopPet.exe" --remote-debugging-port=9224 >"$OUT/portable.log" 2>&1 &
+python -m http.server "$PORT2" --bind 127.0.0.1 --directory "$FEED" >"$OUT/feed2.log" 2>&1 &
+feed=$!
+sleep 15
+"$ZIPDIR/DesktopPet.exe" >/dev/null 2>&1 &   # as in the install section: a second launch opens the running app's window (the settings folder is shared with the installed copy, so this is not a first run)
+node tools/update-e2e.mjs 9224 9.9.9 --portable || { cat "$OUT/portable.log"; kill "$feed"; fail "the portable copy offers the installer"; }
 taskkill //F //IM DesktopPet.exe >/dev/null 2>&1 || true
 kill "$feed" 2>/dev/null || true
 echo "all Windows update checks passed"

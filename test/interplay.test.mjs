@@ -46,9 +46,9 @@ function catDefs(n = 2, pers = {}) {
 }
 
 // The whole registry (every part), on one or two displays. `run` asserts the invariants after every tick.
-function rig({ displays = [A], windows = [], settings = {}, seed = 7, n = 2, pers = {}, cursor = null, snowing = () => 0 } = {}) {   // snowing: what api.snowing() says (default none, so a run does not depend on today's date)
+function rig({ displays = [A], windows = [], settings = {}, seed = 7, n = 2, pers = {}, cursor = null, snowing = () => 0, today = () => new Date(2026, 5, 15, 12) } = {}) {   // snowing: what api.snowing() says (default none) and today: the calendar (default a June day, no Santa hat), so a run does not depend on the real date
   let clock = 100, wall = 100;
-  const brain = createBrain({ now: () => clock, wall: () => wall, random: seeded(seed), pickRandom: seeded(seed + 1), partRandom: seeded(seed + 2), cats: catDefs(n, pers), snowing });
+  const brain = createBrain({ now: () => clock, wall: () => wall, random: seeded(seed), pickRandom: seeded(seed + 1), partRandom: seeded(seed + 2), cats: catDefs(n, pers), snowing, today });
   brain.setSettings({ activity: 'normal', ...settings });
   let ws = windows, ds = displays;
   const push = () => brain.setWorld({ windows: ws, displays: ds });
@@ -975,13 +975,13 @@ const RATE = Number(process.env.INTERPLAY_RATE) || 1;   // event spacing factor:
 // A seed is hashed before it feeds the generator, so any prefix of seeds (the default run) is as representative as the whole.
 const hashSeed = n => { let h = (n ^ 0x9e3779b9) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x85ebca6b); h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35); return (h ^ (h >>> 16)) >>> 0; };
 
-export function fuzzRun(seed, { seconds = FUZZ_SECONDS, log = [], stats = { kinds: {}, events: {}, sub: {} }, probe = {}, snowing } = {}) {
+export function fuzzRun(seed, { seconds = FUZZ_SECONDS, log = [], stats = { kinds: {}, events: {}, sub: {} }, probe = {}, snowing, santa = false } = {}) {   // santa: run on Dec 24 (the Santa hat's days) with a `santaNow` event, so Santa's sleigh is part of the run; the default is a June day, whose random stream the other fuzz thresholds were set on
   const rnd = seeded(hashSeed(seed));
   const pick = list => list[Math.floor(rnd() * list.length)];
   const pers = {};
   for (const id of IDS.slice(0, 4)) pers[id] = pick(PERSONALITIES);
   const bonds = {}; for (const [a, b] of [['ciggy', 'molly'], ['molly', 'tom'], ['kit', 'tom'], ['ciggy', 'kit']]) if (rnd() < 0.7) bonds[`${a}+${b}`] = 20 + Math.floor(rnd() * 70);
-  const r = rig({ displays: [A, B], windows: WINDOWS, n: 4, seed: hashSeed(seed + 1), pers, settings: { activity: pick(['calm', 'normal', 'playful']), bonds }, snowing });
+  const r = rig({ displays: [A, B], windows: WINDOWS, n: 4, seed: hashSeed(seed + 1), pers, settings: { activity: pick(['calm', 'normal', 'playful']), bonds }, snowing, today: santa ? () => new Date(2026, 11, 24, 12) : undefined });
   const brain = r.brain; probe.r = r;
   const ids = IDS.slice(0, 4);
   const hour = pick([2, 12, 23, 9]);
@@ -1015,7 +1015,7 @@ export function fuzzRun(seed, { seconds = FUZZ_SECONDS, log = [], stats = { kind
     block() { const d = pick([1, 2]); if (st.covered.has(d)) st.covered.delete(d); else st.covered.add(d); world(); say('block', d, st.covered.has(d)); },
     unplug() { st.unplugged = !st.unplugged; world(); say('unplug', st.unplugged); },
     reduce() { st.reduced = !st.reduced; brain.setReduceMotion(st.reduced); say('reduce', st.reduced); },
-    flip() { const k = pick(['cursorPlay', 'friendship', 'birds', 'dayPresence', 'diary']); st.settings[k] = !(st.settings[k] ?? true); r.set({ [k]: st.settings[k] }); say('flip', k, st.settings[k]); },
+    flip() { const k = pick(['cursorPlay', 'friendship', 'birds', 'surprises', 'dayPresence', 'diary', 'windowPlay']); st.settings[k] = !(st.settings[k] ?? true); r.set({ [k]: st.settings[k] }); say('flip', k, st.settings[k]); },
     activity() { r.set({ activity: pick(['calm', 'normal', 'playful']) }); say('activity'); },
     remove() { const id = pick(ids); st.shown[id] = { shown: false }; r.set({ cats: { ...st.shown } }); say('remove', id); },
     add() { const id = pick(ids); delete st.shown[id]; r.set({ cats: { ...st.shown } }); say('add', id); },
@@ -1038,6 +1038,9 @@ export function fuzzRun(seed, { seconds = FUZZ_SECONDS, log = [], stats = { kind
     pounceBait() { for (const c of brain.cats.values()) { const l = c.eng?.kind === 'ambush' && r.part('ambush').lying(c.id); if (!l) continue; const x = c.x + c.facing * 110; brain.setCursor(x - 30, FLOOR - 10); brain.setCursor(x, FLOOR - 10); say('pounceBait', c.id); return; } },
     bedSetup() { r.part('bed').placeAt(300 + rnd() * 1300, FLOOR - 4); for (const id of live()) { const c = brain.cats.get(id); if (!c.eng && rnd() < 0.8) r.part('bed').napped(c, { type: 'sleep' }); } say('bedSetup'); },
     birdNear() { const id = pick(live()); say('birdNear', id, r.part('birdwatch').call({ nearCat: id })); },
+    // S1 surprises: a forced star (any time) or plough (only in snow season: the date is today's, so it may refuse), the gates still apply
+    surpriseNow() { r.part('snowwatch').seed({ f: 1, w: Object.fromEntries(st.wins.map(w => [w.id, 1])) }); say('surprise', r.part('surprise').call(pick(['plough', 'star']), { force: true, mini: rnd() < 0.5 })); },
+    santaNow() { say('santa', r.part('sleighride').call({ cat: pick(live()) })); },   // 2.0.0 Santa: a flight now for one cat (the gates still apply; false when she cannot ride)
     ambushNow() { for (const id of live()) { const c = brain.cats.get(id), sp = r.part('ambush').spotsFor(id)[0]; if (sp && c.surface.type === 'floor' && !c.eng) { say('ambushNow', id, r.part('ambush').ambushAt(id, { id: sp.id, side: sp.side }, { instant: rnd() < 0.5 })); return; } } },
   };
   // More than the 12: what the user and the screens always win (plan 2.2 levels 5-7), checked after every tick
@@ -1062,6 +1065,10 @@ export function fuzzRun(seed, { seconds = FUZZ_SECONDS, log = [], stats = { kind
       if (f.laser) bad.push('a laser dot in the frame while paused or away');
       for (const fc of f.cats) if (fc.clip || fc.tilt) bad.push(`${fc.id}: clip/tilt in the frame while paused or away`);
     }
+    if (f.santa && !r.part('sleighride').santa) bad.push('a sleigh in the frame without a flight');
+    if (f.santa && (st.paused || st.away || calm || brain.world?.blocked.has(f.santa.display))) bad.push('a sleigh in the frame while paused, away, calm or on a covered screen');
+    if ((f.plough || f.star) && !r.part('surprise').event) bad.push('a surprise in the frame without an event');
+    if ((f.plough || f.star) && (st.paused || st.away || calm || brain.world?.blocked.has((f.plough || f.star).display))) bad.push('a surprise in the frame while paused, away, calm or on a covered screen');
     const tp = r.part('treat');
     if (!!f.treat !== tp.out) bad.push('frame.treat disagrees with the part');
     if (f.treat && (st.paused || st.away)) bad.push('a treat in the frame while paused or away');
@@ -1073,9 +1080,9 @@ export function fuzzRun(seed, { seconds = FUZZ_SECONDS, log = [], stats = { kind
     if (!!f.bird !== !!r.part('birdwatch').bird) bad.push('frame.bird disagrees with the visit');
     for (const fc of f.cats) if (fc.clip && !brain.cats.get(fc.id)?.eng) bad.push(`${fc.id}: clip with no engagement`);
   };
-  const NAMES = Object.keys(EVENTS);
+  const NAMES = Object.keys(EVENTS).filter(k => santa || k !== 'santaNow');
   // a few events matter more (the user's hand, the laser, the bird): sample them more often
-  const WEIGHTED = [...NAMES, 'grab', 'release', 'steer', 'stopSteer', 'laserOn', 'treat', 'treat', 'treat', 'bird', 'quiet', 'away', 'pause', 'idle', 'winRide', 'winRide', 'focusOn', 'nap', 'nap', 'bedNap', 'bedNap', 'playNow', 'pointerBack', 'pointerBack', 'bedSetup', 'ambushNow', 'pounceBait', 'forceState', 'winShrink', 'jump'];
+  const WEIGHTED = [...NAMES, 'grab', 'release', 'steer', 'stopSteer', 'laserOn', 'treat', 'treat', 'treat', 'bird', 'quiet', 'away', 'pause', 'idle', 'winRide', 'winRide', 'focusOn', 'nap', 'nap', 'bedNap', 'bedNap', 'playNow', 'pointerBack', 'pointerBack', 'bedSetup', 'ambushNow', 'pounceBait', 'forceState', 'winShrink', 'jump', 'surpriseNow', 'surpriseNow', ...(santa ? ['santaNow', 'santaNow', 'santaNow', 'santaNow'] : [])];
   // What is going on right now decides what happens to it next (half of the time): the rich states get hit by the rest of the plan's events
   const BED_PRESSURE = ['birdNear', 'birdNear', 'steer', 'away', 'away', 'away', 'focusOn', 'pause', 'laserOn', 'quiet', 'winCover', 'jump', 'grab', 'pet', 'bedRemove', 'winDrag'];
   const pressure = () => {
@@ -1087,6 +1094,7 @@ export function fuzzRun(seed, { seconds = FUZZ_SECONDS, log = [], stats = { kind
     if (cs.some(c => c.eng?.kind === 'birdwatch')) return pick(['steer', 'away', 'pause', 'laserOn', 'grab', 'quiet', 'jump', 'reduce']);
     if (cs.some(c => c.eng?.kind === 'play' || c.eng?.kind === 'cuddle' || c.eng?.kind === 'nap-beside')) return pick(['grab', 'steer', 'pet', 'forceState', 'forceState', 'winShrink', 'toss', 'jump', 'away', 'block']);
     if (cs.some(c => c.eng?.kind === 'treat')) return pick(['steer', 'away', 'pause', 'laserOn', 'grab', 'pet', 'quiet', 'focusOn', 'block', 'unplug', 'reduce', 'winDrag', 'jump', 'treat']);
+    if (cs.some(c => c.eng?.kind === 'surprise')) return pick(['steer', 'away', 'pause', 'quiet', 'grab', 'jump', 'block', 'unplug', 'reduce', 'winDrag', 'winCover', 'flip', 'remove']);
     if (cs.some(c => c.eng?.kind === 'laser')) return pick(['steer', 'away', 'pause', 'grab', 'quiet', 'focusOn', 'jump', 'winDrag']);
     return null;
   };
@@ -1125,7 +1133,7 @@ export function fuzzRun(seed, { seconds = FUZZ_SECONDS, log = [], stats = { kind
   brain.input({ type: 'release', x: 600, y: 900 }); brain.steer(null);
   if (st.away) brain.setAway(false); st.away = false;
   st.paused = false; st.idle = false;
-  r.set({ paused: false, cursorPlay: true, friendship: true, birds: true, dayPresence: true, diary: true, activity: 'normal', cats: {}, bed: { on: false, x: null } });
+  r.set({ paused: false, cursorPlay: true, friendship: true, birds: true, surprises: true, dayPresence: true, diary: true, activity: 'normal', cats: {}, bed: { on: false, x: null } });
   brain.setReduceMotion(false);
   r.part('laser').stop(); brain.endFocus();
   if (brain.activities.quiet) brain.toggleQuiet();
@@ -1176,7 +1184,7 @@ test(`interplay fuzz: ${FUZZ_SEEDS} seeds x ${FUZZ_SECONDS} s virtual, every eve
   console.log(`# fuzz sub-state ticks: ${JSON.stringify(stats.sub)}`);
   // per-sub-state minimums (ticks of 0.05 s, over the DEFAULT 100 seeds; the full run only has more)
   if (FUZZ_SEEDS >= 100 && RATE === 1) for (const [k, min] of Object.entries(SUB_MIN)) assert.ok((stats.sub[k] || 0) >= min, `the fuzz reached "${k}" only ${stats.sub[k] || 0} ticks (minimum ${min}): it is not testing it`);
-  for (const k of E.KINDS) if (k !== 'snowwatch') assert.ok(stats.kinds[k] > 0, `the fuzz never reached the engagement "${k}": it is not testing it`);   // snowwatch needs snow: the next test
+  for (const k of E.KINDS) if (!['snowwatch', 'sleighride'].includes(k)) assert.ok(stats.kinds[k] > 0, `the fuzz never reached the engagement "${k}": it is not testing it`);   // snowwatch needs snow, sleighride needs Dec 20-26 and the Surprises gate: their own tests
   for (const ev of Object.keys(stats.events)) assert.ok(stats.events[ev] > 0);
 });
 test('interplay fuzz: 20 seeds with light snow all the time (the snowpile part: watchers, lift, shed windows; the invariants after every tick)', () => {
@@ -1186,6 +1194,14 @@ test('interplay fuzz: 20 seeds with light snow all the time (the snowpile part: 
     try { fuzzRun(seed, { log, stats, snowing: () => 1 }); } catch (e) { throw new Error(`FUZZ FAILED seed ${seed} with snow: ${e.message}\n  last events:\n    ${log.join('\n    ')}`, { cause: e }); }
   }
   assert.ok(stats.kinds.snowwatch > 0, 'the fuzz never reached snowwatch');
+});
+test('interplay fuzz: 30 seeds on Dec 24 with Santa flights (the sleigh part: riders, gates, grabs, covered screens; the invariants after every tick)', () => {
+  const stats = { kinds: {}, events: {}, sub: {} };
+  for (const seed of seeds(30)) {
+    const log = [];
+    try { fuzzRun(seed, { log, stats, santa: true }); } catch (e) { throw new Error(`FUZZ FAILED seed ${seed} with Santa: ${e.message}\n  last events:\n    ${log.join('\n    ')}`, { cause: e }); }
+  }
+  assert.ok(stats.kinds.sleighride > 0, 'the fuzz never reached sleighride');
 });
 
 /* ================================================================== 4. one test per matrix row */

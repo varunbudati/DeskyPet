@@ -83,9 +83,9 @@ test('windowplay: the ride tracker needs two fast samples, one per drag, and ign
 
 /* ---- the brain ---- */
 
-function rig({ windows = [], settings = {}, hide = ['ciggy'], seed = 11, displays = [A], parts = [createWindowPlay] } = {}) {
+function rig({ windows = [], settings = {}, hide = ['ciggy'], seed = 11, displays = [A], parts = [createWindowPlay], partRandom = null } = {}) {
   const clock = { t: 100 };
-  const brain = createBrain({ now: () => clock.t, random: seeded(seed), partRandom: seeded(seed + 500), cats: starters, partFactories: parts, modSources: [] });
+  const brain = createBrain({ now: () => clock.t, random: seeded(seed), partRandom: partRandom || seeded(seed + 500), cats: starters, partFactories: parts, modSources: [] });
   brain.setSettings({ activity: 'playful', ...settings, cats: Object.fromEntries(hide.map(id => [id, { shown: false }])) });
   let wins = windows;
   const world = () => brain.setWorld({ windows: wins, displays });
@@ -617,4 +617,156 @@ test('windowplay: reduce motion: a dragged window does not startle the cat on it
   for (let i = 0; i < 10; i++) { r.move(w, 60); r.run(0.1, f => seen.push(r.entry(f))); }
   assert.ok(seen.every(c => !c.lift && !c.tilt), 'no hop or shake');
   assert.notEqual(m.eng?.kind, 'startle');
+});
+
+/* ---- Task 3 (2.0.0): the Window play switch, the narrower toy seam, M4, M5 ---- */
+
+test('windowplay: the switch (a): with Window play off nobody lies in wait, even when the chance is certain', () => {
+  const always = () => () => 0;   // every draw is 0: the ambush chance is 1, the first spot is taken
+  const on = rig({ windows: [TALL()], partRandom: always });
+  on.floorCat('molly', 1000, { dur: 0.1 });
+  let lay = false;
+  on.run(60, f => { if (on.entry(f).clip) lay = true; });
+  assert.ok(lay, 'control: with the switch on, a cat does lie in wait with these draws');
+  const r = rig({ windows: [TALL()], partRandom: always, settings: { windowPlay: false } });
+  r.floorCat('molly', 1000, { dur: 0.1 });
+  let clip = false, ever = false;
+  r.run(60, f => { if (r.entry(f).clip) clip = true; if (r.part().lying('molly')) ever = true; });
+  assert.equal(clip, false);
+  assert.equal(ever, false);
+});
+
+test('windowplay: the switch (b): a cat lying in wait is released within one tick when it is turned off', () => {
+  const r = rig({ windows: [TALL()] });
+  assert.ok(r.lie('molly', { id: 1, side: 'left' }));
+  r.run(1);
+  assert.ok(r.part().lying('molly'));
+  r.brain.setSettings({ windowPlay: false });
+  r.run(0.1);
+  assert.equal(r.part().lying('molly'), null);
+  assert.equal(r.cat('molly').eng, null);
+  assert.equal(r.entry(r.frame()).clip, undefined);
+});
+
+test('windowplay: the switch (c): off, a window dragged fast startles nobody', () => {
+  const w = win(1, 300, 400, 900, 1080);
+  const r = rig({ windows: [w], settings: { windowPlay: false } });
+  const m = r.seat('molly', w, 600);
+  r.run(0.5);
+  const seen = [];
+  for (let i = 0; i < 10; i++) { r.move(w, 60); r.run(0.1, f => seen.push(r.entry(f))); }
+  assert.ok(seen.every(c => !c.lift && !c.tilt));
+  assert.notEqual(m.eng?.kind, 'startle');
+});
+
+test('windowplay: the switch (d): off, a toy tossed to a cat on a window top does not land on it', () => {
+  const w = win(1, 300, 400, 1100, 1080);
+  const r = rig({ windows: [w], settings: { windowPlay: false } });
+  r.seat('molly', w, 700);
+  r.brain.tossToy();
+  r.run(0.1);
+  assert.equal(r.part().toyOnWindow, null);
+  r.run(3);
+  const f = r.frame();
+  assert.ok(f.toy && f.toy.y > 1000, `the core toy fell (y ${f.toy?.y})`);
+});
+
+test('windowplay: the switch (e): a toy lying on a window top is handed back to fall when it is turned off', () => {
+  const w = win(1, 300, 400, 1100, 1080);
+  const r = rig({ windows: [w] });
+  r.seat('molly', w, 700);
+  r.brain.tossToy();
+  r.run(0.1);
+  assert.ok(r.part().toyOnWindow);
+  r.put('molly', { x: 200, y: 1080, surface: { type: 'floor', id: 1 }, state: 'sit', dur: 600 });   // nobody to bat it
+  r.brain.setSettings({ windowPlay: false });
+  r.run(0.2);
+  assert.equal(r.part().toyOnWindow, null);
+  r.run(2);
+  assert.ok(r.frame().toy.y > 1000, 'it fell to the floor');
+});
+
+test('windowplay: the switch (f): turned on again, the toy and the startle work as before', () => {
+  const w = win(1, 300, 400, 1100, 1080);
+  const r = rig({ windows: [w], settings: { windowPlay: false } });
+  r.brain.setSettings({ windowPlay: true });
+  r.seat('molly', w, 700);
+  r.brain.tossToy();
+  r.run(0.1);
+  assert.ok(r.part().toyOnWindow);
+});
+
+test('windowplay: (g) the part cannot reach the live toy: api.toy is put, take and tossed only', () => {
+  let seen = null;
+  const spy = api => { seen = api; return { kinds: [] }; };
+  rig({ parts: [createWindowPlay, spy] });
+  assert.deepEqual(Object.keys(seen.toy), ['put', 'take', 'tossed']);
+  const t0 = seen.toy.tossed();
+  assert.equal(t0, null, 'no toss yet');
+});
+
+test('windowplay: (g) tossed() reports a toss once, only while the toy is at rest; take() removes it; put() ignores junk', () => {
+  let seen = null;
+  const spy = api => { seen = api; return { kinds: [] }; };
+  const r = rig({ parts: [spy] });
+  r.floorCat('molly', 1000);
+  r.brain.tossToy();
+  const a = seen.toy.tossed();
+  assert.ok(a && Number.isFinite(a.x) && Number.isFinite(a.floor));
+  assert.equal(seen.toy.tossed(), null, 'once');
+  r.brain.tossToy();
+  seen.toy.take();
+  assert.equal(r.frame().toy, null);
+  assert.equal(seen.toy.tossed(), null, 'a taken toy is not reported');
+  seen.toy.put({ x: 500, y: 900, vx: 0, vy: 0, floor: 1, nextPlay: 0 });
+  assert.equal(r.frame().toy.x, 500);
+  seen.toy.take();
+  seen.toy.put({ x: NaN, y: 900, vx: 0, vy: 0, floor: 1, nextPlay: 0 });
+  assert.equal(r.frame().toy, null, 'a non-finite toy is ignored');
+  r.brain.tossToy();
+  r.run(0.05);
+  const live = r.frame().toy;
+  assert.ok(live);
+  r.run(0.2);
+  assert.ok(r.frame().toy, 'still falling');
+  assert.equal(seen.toy.tossed(), null, 'a toy that has moved is not reported');
+});
+
+test('windowplay: (h) M4: a lie entry whose cat lost her ambush by another path is pruned, so the edge is free for another cat', () => {
+  const r = rig({ windows: [TALL()], hide: [] });
+  assert.ok(r.lie('molly', { id: 1, side: 'left' }));
+  r.floorCat('ciggy', 1000, { dur: 600 });
+  const edges = id => r.part().spotsFor(id).filter(s => s.id === 1 && s.side === 'left').length;
+  assert.equal(edges('ciggy'), 0, 'the edge is taken');
+  r.cat('molly').eng = null;   // a path that skips onBreak
+  r.put('molly', { x: 200, y: 1080, surface: { type: 'floor', id: 1 }, state: 'sit', dur: 600 });
+  r.floorCat('ciggy', 1000, { dur: 600 });
+  r.run(0.1);
+  assert.equal(r.part().lying('molly'), null);
+  assert.equal(edges('ciggy'), 1, 'the edge is free again');
+});
+
+test('windowplay: (i) M5: the pounce keeps the ordinary spacing from a cat standing in her way', () => {
+  let seen = null;
+  const spy = api => { seen = api; return { kinds: [] }; };
+  const r = rig({ windows: [TALL()], hide: [], parts: [createWindowPlay, spy] });
+  assert.ok(r.lie('molly', { id: 1, side: 'left' }));
+  r.floorCat('ciggy', 690, { dur: 600 });
+  r.run(1.6);
+  r.floorCat('ciggy', 690, { dur: 600 });
+  const m = r.cat('molly'), c = r.cat('ciggy');
+  r.brain.setCursor(570, 1050); r.brain.setCursor(560, 1050);
+  const half = bodyBox(r.brain.settings.look, m.def, r.brain.settings.size, 1).half;
+  let closest = Infinity, landed = null;
+  for (let i = 0; i < 40 && landed === null; i++) {   // step to the moment she lands (the engagement ends), watching how near the pointer she gets
+    r.run(0.05);
+    closest = Math.min(closest, Math.abs(m.x - 560));
+    if (m.eng === null) landed = m.x;
+  }
+  r.run(1.5);
+  assert.ok(closest >= half + 16 - 1, `she came within ${closest.toFixed(0)} px of the pointer (needs >= ${half + 16})`);
+  if (landed !== null) {
+    const hw = Math.max(seen.halfWidth(m), seen.halfWidth(c));
+    assert.ok(Math.abs(landed - c.x) >= 1.6 * hw - 1, `landed ${landed.toFixed(0)}, ciggy ${c.x.toFixed(0)}, half ${hw.toFixed(0)}`);
+  }
 });

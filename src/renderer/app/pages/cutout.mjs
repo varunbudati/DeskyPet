@@ -6,7 +6,7 @@
 // The AI route (docs/ADD_A_CAT.md) cuts out better; this one needs no assistant.
 import { POSE_HEIGHT } from '../../logic/catdef.mjs';
 import { POSE_STATES, SUGGESTED_HEIGHT, freePoseName, poseFile } from '../../logic/addpose.mjs';
-import { newMask, stampLine, refineMask, trimMask, cutOut, imageSize, workPlan } from '../../logic/cutout.mjs';
+import { newMask, stampLine, refineMask, trimMask, cutOut, imageSize, workPlan, penStep, penMove } from '../../logic/cutout.mjs';
 import { photoUrl } from '../../logic/metrics.mjs';
 import { errorText, poseTiles } from '../catinfo.mjs';
 import { h, segmented, gonePanel } from '../ui.mjs';
@@ -40,7 +40,7 @@ export function mount(root, app, route) {
   const cutCanvas = document.createElement('canvas');   // the cut-out at its own size (saved, and drawn in the ruler)
   let heightPx = SUGGESTED_HEIGHT.sit, heightTouched = false, facing = 0;
   const states = new Set(['sit']);
-  let hover = null, painting = null, raf = 0, tmr = 0, saving = false, destroyed = false;
+  let hover = null, kb = null, pen = false, focused = false, painting = null, raf = 0, tmr = 0, saving = false, destroyed = false;
 
   /* ---------- step 1: the photo and the paint ---------- */
   const pick = h('input', { type: 'file', id: 'cutout-file', accept: 'image/png,image/jpeg,image/webp', class: 'cut-file', tabindex: '-1', 'aria-label': 'Choose a photo of the cat' });
@@ -52,8 +52,9 @@ export function mount(root, app, route) {
     choose, pick);
   const loadMsg = h('p', { class: 'err', role: 'alert' });
 
-  const stage = h('canvas', { class: 'cut-stage', width: STAGE.w, height: STAGE.h, 'aria-label': 'The photo. Paint over the cat with the mouse.', tabindex: '-1' });
+  const stage = h('canvas', { class: 'cut-stage', width: STAGE.w, height: STAGE.h, 'aria-label': 'The photo. Paint over the cat with the mouse, or press Space and use the arrow keys.', tabindex: '0' });
   const sctx = stage.getContext('2d');
+  stage.dataset.pen = 'up';
   const work = document.createElement('canvas');   // the photo with the paint shown on it, at working size
   const tool = segmented('tool', [['paint', 'PAINT', 'Paint the cat'], ['erase', 'ERASE', 'Erase paint']], v => { erase = v === 'erase'; }, { label: 'Brush', cls: 'compact' });
   tool.set('paint');
@@ -160,6 +161,7 @@ export function mount(root, app, route) {
     const d = wc.getImageData(0, 0, w, hh);
     img = { width: w, height: hh, data: d.data };
     mask = newMask(w, hh); lock = newMask(w, hh); undo = [];
+    kb = { x: Math.floor(w / 2), y: Math.floor(hh / 2) }; setPen(false);
     const f = Math.min(STAGE.w / w, STAGE.h / hh);
     stage.width = Math.round(w * f); stage.height = Math.round(hh * f);
     stage.dataset.work = `${w}x${hh}`;   // the working size, for the checks
@@ -186,8 +188,10 @@ export function mount(root, app, route) {
     if (!img || e.button > 0) return;
     e.preventDefault();
     try { stage.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ }
+    setPen(false);
     pushUndo();
     const [x, y] = toImg(e);
+    kb = { x, y };
     painting = { x, y };
     stampLine(mask, img.width, img.height, x, y, x, y, brush, { erase, lock });
     snapMsg.textContent = '';
@@ -197,13 +201,53 @@ export function mount(root, app, route) {
     if (!img) return;
     const [x, y] = toImg(e);
     hover = { x, y };
+    if (painting) kb = { x, y };
     if (painting) { stampLine(mask, img.width, img.height, painting.x, painting.y, x, y, brush, { erase, lock }); painting = { x, y }; }
     schedule();
   });
   const end = () => { painting = null; };
+  /* ---------- painting with the keys: Space lowers or lifts the pen, arrows move it, Shift moves it further, Esc lifts it ---------- */
+  function setPen(down, say = false) {
+    if (pen === down && !say) return;
+    pen = down;
+    stage.dataset.pen = down ? 'down' : 'up';
+    if (say) snapMsg.textContent = down ? 'Pen down. Arrow keys paint.' : 'Pen up.';
+  }
+  stage.addEventListener('keydown', e => {
+    if (!img || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (!kb) kb = { x: Math.floor(img.width / 2), y: Math.floor(img.height / 2) };
+      painting = null;
+      if (pen) setPen(false, true);
+      else {
+        setPen(true, true);
+        pushUndo();   // one lowered pen is one undo step, like one pointer stroke
+        stampLine(mask, img.width, img.height, kb.x, kb.y, kb.x, kb.y, brush, { erase, lock });
+      }
+      hover = { ...kb }; schedule();
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (!pen) return;   // nothing to lift: Esc goes on to the page
+      e.preventDefault(); e.stopPropagation();
+      setPen(false, true); schedule();
+      return;
+    }
+    if (!kb) kb = { x: Math.floor(img.width / 2), y: Math.floor(img.height / 2) };
+    const to = penMove(kb, e.key, { width: img.width, height: img.height, step: penStep(brush), coarse: e.shiftKey });
+    if (!to) return;
+    e.preventDefault();
+    if (pen) stampLine(mask, img.width, img.height, kb.x, kb.y, to.x, to.y, brush, { erase, lock });
+    kb = to; hover = { ...to };
+    schedule();
+  });
+  stage.addEventListener('focus', () => { focused = true; if (img && kb) { hover = { ...kb }; schedule(); } });
+  stage.addEventListener('blur', () => { focused = false; if (pen) setPen(false, true); hover = null; schedule(); });
   stage.addEventListener('pointerup', end);
   stage.addEventListener('pointercancel', end);
-  stage.addEventListener('pointerleave', () => { hover = null; schedule(); });
+  stage.addEventListener('pointerleave', () => { hover = focused && kb ? { ...kb } : null; schedule(); });
   undoBtn.addEventListener('click', () => { if (undo.length) { [mask, lock] = undo.pop(); schedule(); } });
   clearBtn.addEventListener('click', () => { if (mask) { pushUndo(); mask.fill(0); lock.fill(0); snapMsg.textContent = ''; schedule(); } });
   snap.addEventListener('click', () => {
@@ -359,6 +403,6 @@ export function mount(root, app, route) {
       if (!now) { destroyed = true; root.replaceChildren(gonePanel()); return; }
       cat = now; schedule();
     },
-    unmount() { destroyed = true; cancelAnimationFrame(raf); clearTimeout(tmr); },
+    unmount() { destroyed = true; setPen(false); cancelAnimationFrame(raf); clearTimeout(tmr); },
   };
 }

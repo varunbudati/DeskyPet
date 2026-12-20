@@ -4,8 +4,12 @@
 // available.", presses DOWNLOAD AND INSTALL and waits for the outcome.
 // Exits 0 when the app says it is installing (it then quits, and the update
 // starts it again; the caller checks that).
-// Usage: node tools/update-e2e.mjs <port> <version>
-const [port, version] = process.argv.slice(2);
+// With --portable (a copy from the zip, which cannot update itself) it expects
+// the check to answer and DOWNLOAD AND INSTALL to be absent or hidden, and
+// exits 0 then.
+// Usage: node tools/update-e2e.mjs <port> <version> [--portable]
+const [port, version] = process.argv.slice(2).filter(a => a !== '--portable');
+const portable = process.argv.includes('--portable');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const fail = msg => { console.log(`update-e2e: FAIL ${msg}`); process.exit(1); };
 setTimeout(() => fail('timed out'), 10 * 60 * 1000).unref();
@@ -29,7 +33,7 @@ ws.onclose = () => { for (const done of waiting.values()) done({ closed: true })
 const send = (method, params) => new Promise(done => { const id = ++next; waiting.set(id, done); ws.send(JSON.stringify({ id, method, params })); });
 
 // Runs in the app window.
-async function drive(version) {
+async function drive(version, portable) {
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const button = text => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text);
   const msg = () => document.querySelector('.upd-msg')?.textContent || '';
@@ -40,6 +44,7 @@ async function drive(version) {
   for (let i = 0; i < 300 && (msg() === '' || msg() === 'Checking...'); i++) await wait(100);
   if (msg() !== `Version ${version} is available.`) return `check said: ${msg()}`;
   const install = button('DOWNLOAD AND INSTALL');
+  if (portable) return !install || install.hidden ? 'portable: no install button offered' : 'portable copy offers DOWNLOAD AND INSTALL';
   if (!install || install.hidden) return 'no DOWNLOAD AND INSTALL button';
   install.click();
   // "Downloading the update...", then "Installing the update...", then the answer.
@@ -47,7 +52,7 @@ async function drive(version) {
   return msg().startsWith('Installing. DesktopPet will close') ? `installing: ${msg()}` : `ended: ${msg()}`;
 }
 
-const r = await send('Runtime.evaluate', { expression: `(${drive})(${JSON.stringify(version)})`, awaitPromise: true, returnByValue: true });
+const r = await send('Runtime.evaluate', { expression: `(${drive})(${JSON.stringify(version)}, ${portable})`, awaitPromise: true, returnByValue: true });
 const said = r.closed ? 'the window closed before answering' : (r.result?.result?.value ?? JSON.stringify(r.result?.exceptionDetails ?? r.error));
 console.log(`update-e2e: ${said}`);
-process.exit(said.startsWith('installing:') ? 0 : 1);
+process.exit(said.startsWith('installing:') || said.startsWith('portable: no install') ? 0 : 1);

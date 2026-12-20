@@ -29,7 +29,7 @@ export const create = api => {
   const rng = () => (r ??= api.random('treat'))();
   let tr = null;                 // { fl, x, born, landT, eatenAt, side } while a biscuit is out
   const listeners = new Set();
-  const recs = new Map();        // cat id -> { slot, sniffSince, tries }
+  const recs = new Map();        // cat id -> { slot, k, sniffSince, tries }
   const hopping = new Map();     // cat id -> time she was sent down from a window
   let busy = false;              // inside decide(): a walk that ends at once must not decide into itself
 
@@ -113,10 +113,13 @@ export const create = api => {
   function slotFor(c, f) {
     const hw = api.halfWidth(c);
     if (tr.side === 0) tr.side = c.x < tr.x ? -1 : 1;
-    const n = [...recs.keys()].filter(id => id !== c.id && api.cats.get(id)?.eng?.kind === 'treat').length;   // the OTHER cats holding it now (a released cat's old record does not count)
-    const out = hw * (1.5 + 1.4 * Math.floor(n / 2));
-    const side = n % 2 === 0 ? tr.side : -tr.side;
-    return clampToFloor(f, tr.x + side * out, hw);
+    const taken = new Set();   // the places the OTHER cats holding it now stand on (a released cat's old record does not count)
+    for (const [id, q] of recs) if (id !== c.id && api.cats.get(id)?.eng?.kind === 'treat') taken.add(q.k);
+    let k = 0;
+    while (taken.has(k)) k++;
+    const out = hw * (1.5 + 1.4 * Math.floor(k / 2));
+    const side = k % 2 === 0 ? tr.side : -tr.side;
+    return { k, x: clampToFloor(f, tr.x + side * out, hw) };
   }
 
   function invite(c, f, t) {
@@ -137,8 +140,8 @@ export const create = api => {
     if (c.eng) api.engage.interrupt(c, 'treat');   // a play fight or an ambush gives way; her partner is released finite
     api.engage.start(c, 'treat');
     hopping.delete(c.id);
-    const slot = slotFor(c, f);
-    recs.set(c.id, { slot, sniffSince: null, tries: 0 });
+    const { k, x: slot } = slotFor(c, f);
+    recs.set(c.id, { slot, k, sniffSince: null, tries: 0 });
     api.walkTo(c, slot, { then: 'treat' });
   }
 

@@ -22,6 +22,8 @@ const ASSET = { name: 'DesktopPet-Setup-1.3.0.exe', url: 'https://github.com/x',
 test('installKind: how this copy was installed', () => {
   const k = o => installKind({ platform: 'linux', arch: 'x64', isPackaged: true, env: {}, execPath: '/x', ...o });
   assert.equal(k({ platform: 'win32' }), 'nsis');
+  assert.equal(k({ platform: 'win32', uninstaller: false }), null, 'a zip copy');
+  assert.equal(k({ platform: 'win32', uninstaller: true }), 'nsis');
   assert.equal(k({ platform: 'win32', env: { PORTABLE_EXECUTABLE_FILE: 'D:/p.exe' } }), null, 'portable build');
   assert.equal(k({ platform: 'darwin', arch: 'arm64' }), 'mac-arm64');
   assert.equal(k({ platform: 'darwin', arch: 'x64' }), 'mac-x64');

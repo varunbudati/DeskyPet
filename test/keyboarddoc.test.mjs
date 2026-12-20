@@ -20,10 +20,14 @@ test('keyboard doc: names the hotkeys, every steering key, Tab and Space, one se
   assert.ok(!/on this PC/.test(doc), 'no wording that reads as the reader\'s own PC');
 });
 
-test('keyboard doc: says what still needs a mouse (bed, perch, laser, petting, cut-out)', () => {
+test('keyboard doc: says what still needs a mouse (bed, perch, laser, petting), and that the cut-out is painted by keys', () => {
   const doc = read('docs/KEYBOARD.md');
   assert.ok(doc.split(/\r?\n/).includes('## What still needs a mouse'));
-  for (const w of ['Petting', 'perch', 'cat bed', 'laser', 'cut-out']) assert.ok(doc.includes(w), w);
+  for (const w of ['Petting', 'perch', 'cat bed', 'laser']) assert.ok(doc.includes(w), w);
+  assert.ok(/Space/.test(doc) && /pen/i.test(doc), 'the cut-out page\'s keyboard painting is described');
+  assert.ok(!/planned for 2\.0\.0/.test(doc), 'keyboard painting is no longer a plan');
+  const mouse = doc.split(/^## /m).find(x => x.startsWith('What still needs a mouse'));
+  assert.ok(mouse && !/cut-out/.test(mouse), 'the cut-out is not listed under what needs a mouse');
 });
 
 test('keyboard doc: the README links it', () => {

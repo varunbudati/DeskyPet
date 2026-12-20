@@ -9,7 +9,11 @@ export const BEHAVIOUR_SWITCHES = [
   /* T9 bird */
   { key: 'birds', label: 'Bird visitors', hint: 'Now and then a small bird flies in and lands on a window top or the bottom of the screen. The cats freeze and creep towards it, but it always flies off before they can catch it.', ready: true },
   /* end T9 bird */
+  /* S1 surprises */
+  { key: 'surprises', label: 'Surprises', hint: 'Now and then something small happens on your desktop: a snow plough clears deep snow, a shooting star crosses the sky at night, Santa\'s sleigh flies by Dec 20-26 with one of the cats riding, and now and then a cat shares a fun cat fact. Rare, silent, and it never blocks a click. Turn it off to stop them all.', ready: true },
+  /* end S1 surprises */
   { key: 'diary', label: 'Keep a diary', hint: 'Counts what each cat did today. Kept on this PC, deleted when you turn it off.', ready: true },
+  { key: 'windowPlay', label: 'Window play', hint: 'A cat may lie in wait behind the side of a window and pounce when the pointer comes close, hop and shake when you drag her window, and bat a toy off a window top. Nothing moves or covers your windows.', ready: true },
   // The cat bed is stored as { on, x }: the row reads and writes `on` and keeps the placed x.
   { key: 'bed', label: 'Cat bed', hint: 'A round bed on the floor or a window top. Cats curl up in it for naps, two at a time. Place it from the tray (Look & feel) to choose the spot; switching it on puts it on the floor first.', ready: true,
     get: s => !!s.bed?.on, patch: (s, on) => ({ bed: { ...(s.bed || {}), on } }) },

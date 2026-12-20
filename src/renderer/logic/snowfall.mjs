@@ -2,6 +2,7 @@
 // there are, where a flake lands, where a flake is at a given time, and when the overlay must stop drawing.
 // looks/snowfall.mjs draws.
 import { driftHeight, DUST_HEIGHT } from './snow.mjs';
+import { GRAPHICS, GRAPHICS_FPS } from './graphics.mjs';
 
 export const FALL_FPS = 8;                 // flakes are redrawn this often, on their own timer (frames arrive at 4/s at rest)
 export const LIGHT_FALL_FPS = 6;           // the Pixel look's light fall is redrawn this often (flakes are placed by time, so their speed is unchanged)
@@ -111,11 +112,31 @@ export function flakeAt(i, t, geom, out) {
   return out;
 }
 
-// How a fall is drawn: the Pixel look's light fall (level 1) is fill-only and redrawn at LIGHT_FALL_FPS (cheaper); a heavy
-// fall keeps its outline and FALL_FPS; the Photo and 3D looks (round flakes) are unchanged.
-// Two shared, frozen styles: draw() asks on every redraw, so nothing is allocated per frame.
-const LIGHT_PIXEL = Object.freeze({ fps: LIGHT_FALL_FPS, outline: false }), FULL = Object.freeze({ fps: FALL_FPS, outline: true });
-export const fallStyle = (level, look) => (look === 'pixel' && level === 1 ? LIGHT_PIXEL : FULL);
+// How a fall is drawn: the Pixel look's light fall (level 1) is fill-only; a heavy fall keeps its outline; the Photo and 3D
+// looks (round flakes) keep theirs. The rate follows the Graphics level: Light is today's (LIGHT_FALL_FPS for the Pixel look's
+// light fall, FALL_FPS otherwise), Balanced and Smooth are GRAPHICS_FPS. An unknown level is Light. The outline never depends
+// on the level (the setting changes smoothness, not how the snow looks).
+// Shared, frozen styles built once: draw() asks on every redraw, so nothing is allocated per frame.
+const STYLES = {};
+for (const g of GRAPHICS) {
+  const rate = g === 'light' ? null : GRAPHICS_FPS[g];
+  STYLES[g] = { light: Object.freeze({ fps: rate ?? LIGHT_FALL_FPS, outline: false }), full: Object.freeze({ fps: rate ?? FALL_FPS, outline: true }) };
+}
+export const fallStyle = (level, look, graphics = 'light') => {
+  const st = STYLES[GRAPHICS.includes(graphics) ? graphics : 'light'];
+  return look === 'pixel' && level === 1 ? st.light : st.full;
+};
+
+// The geometry of one flake's sprite in DIP: `kind`, the image size and the anchor (the pixel of the image that sits on the
+// flake's own point: the top-left of the square, the centre of the round flake).
+export function flakeSprite(look, big, scale, outline) {
+  if (flakeShape(look) === 'square') {
+    const s = scale * (1 + big), pad = outline ? 1 : 0;
+    return { kind: 'square', w: s + 2 * pad, h: s + 2 * pad, ax: pad, ay: pad };
+  }
+  const r = 1.1 + 1.4 * big, w = Math.ceil(2 * (r + 0.5));
+  return { kind: 'round', w, h: w, ax: w / 2, ay: w / 2 };
+}
 
 export const flakeShape = look => (look === 'pixel' ? 'square' : 'round');
 

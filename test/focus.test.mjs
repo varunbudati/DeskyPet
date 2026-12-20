@@ -13,6 +13,7 @@ import { create as createBird } from '../src/renderer/logic/parts/bird.mjs';
 import { notifyBreak } from '../src/main/focusnote.mjs';
 import { focusMenuItems, focusMenuEntry, focusTooltip } from '../src/main/focusmenu.mjs';
 import { visibleRings, ringGradient } from '../src/renderer/extras/ring.mjs';
+import { metrics } from '../src/renderer/logic/metrics.mjs';
 import { normalizeSettings } from '../src/renderer/logic/settings.mjs';
 import { invariants } from '../src/renderer/logic/engage.mjs';
 import { FOCUS_FIELD } from '../src/renderer/app/behaviours.mjs';
@@ -114,11 +115,11 @@ test('focus: custom length clamps 1..180 and bad values -> 40; a minute can be c
 /* ---------- the part in the brain ---------- */
 
 // The focus part alone (plus any others a test names). clock = the brain's clock; wallT = the wall clock. `run` moves both; `lock` moves the wall only.
-function rig({ displays = [A], windows = [], settings = {}, seed = 7, parts = [], cats = starters, cursor = [900, 700] } = {}) {
+function rig({ displays = [A], windows = [], settings = {}, seed = 7, parts = [], cats = starters, cursor = [900, 700], partRandom = seeded(seed + 2) } = {}) {
   let clock = 100, wallT = 5000, api = null;
   const events = [];
   const grab = a => { api = a; return null; };
-  const brain = createBrain({ now: () => clock, wall: () => wallT, random: seeded(seed), pickRandom: seeded(seed + 1), partRandom: seeded(seed + 2),
+  const brain = createBrain({ now: () => clock, wall: () => wallT, random: seeded(seed), pickRandom: seeded(seed + 1), partRandom,
     cats, partFactories: [grab, ...parts, createFocusPart] });
   brain.setSettings({ activity: 'normal', ...settings });
   brain.setWorld({ windows, displays });
@@ -296,9 +297,6 @@ test('focus: break is Playful for 5 min then restores the saved activity', () =>
   assert.equal(r.brain.focus.state, 'idle');
   assert.equal(r.brain.focus.activity, null);
   assert.deepEqual(r.events.map(e => e.type), ['focusEnd', 'breakEnd']);
-  // reduce motion still wins over the break's Playful
-  const src = readFileSync(new URL('../src/renderer/logic/brain.mjs', import.meta.url), 'utf8');
-  assert.ok(/reduced \? 'reduced' : \(breakPlay \? 'playful' : settings\.activity\)/.test(src), 'reduced is checked before the break');
 });
 
 test('focus: ending early is a plain stretch: no cue, no event, no break', () => {
@@ -458,7 +456,7 @@ test('focus: the ring helpers draw only what is on this screen and empty as time
   assert.match(ringGradient(0.25), /90deg/);
   assert.match(ringGradient(0), /\b0deg/);
   assert.match(ringGradient(7), /360deg/, 'clamped');
-  assert.deepEqual([...EXTRA_NAMES], ['bird', 'bed', 'ring', 'laser', 'treat']);   // the bed's extra sits between them; the laser dot, then the treat, come last
+  assert.deepEqual([...EXTRA_NAMES], ['bird', 'bed', 'ring', 'laser', 'treat', 'plough', 'star', 'santa', 'catfact']);   // the bed's extra sits between them; the laser dot, then the treat, come last
 });
 
 test('focus: the tray contract: actions.focus = { state, minutesLeft, presets, custom }', () => {
@@ -610,3 +608,93 @@ test('focus: the Behaviours field is switched on; the tray offers Focus for... a
   assert.ok(!src.includes('Settle down for'), 'the old tray entry is gone');
   assert.ok(src.includes('focusMenuEntry'), 'tray.js builds the Focus for... entry');
 });
+
+/* ---------- 1.9.0-L113: the six minors ---------- */
+
+test('ring: over the middle sleeper, at its own height', () => {
+  const t = rig({ cats: [...starters, third], windows: [{ id: 11, left: 1300, top: 400, right: 1800, bottom: 800 }] });
+  t.brain.startFocus(25);
+  const f = t.brain.world.floors[0], w = t.brain.world.wins.get(11);
+  const [a, b, d] = ['molly', 'ciggy', 'pumpkin'].map(id => t.cat(id));
+  const sleep = (cat, x, y, surface) => Object.assign(cat, { x, y, surface, state: 'sleep', dur: Infinity, t0: t.now(), data: { settled: true } });
+  sleep(a, 100, f.y, { type: 'floor', id: f.id });
+  sleep(b, 140, f.y, { type: 'floor', id: f.id });
+  sleep(d, 1500, w.top, { type: 'ledge', id: 11, y: w.top, offset: 200 });
+  const ring = t.run(0.1).focus;
+  assert.equal(ring.rings.length, 1);
+  assert.equal(ring.rings[0].x, 140, 'the lower median of 100, 140, 1500');
+  const top = b.y - metrics(t.brain.settings.look, b.def, 'sleep', t.brain.settings.size, b.pick, t.api().sizeOf(b)).height;
+  assert.ok(Math.abs(ring.rings[0].y - (top - 20)) < 0.5, `at that cat's own top: ${ring.rings[0].y} vs ${top - 20}`);
+});
+
+test('focus: restart while asleep keeps everyone asleep', () => {
+  const r = rig();
+  r.brain.startFocus(25);
+  r.run(100);
+  assert.equal(sleepers(r).length, 2);
+  r.brain.startFocus(50);
+  assert.deepEqual(r.states(), ['sleep', 'sleep'], 'nobody is stood up by the restart itself');
+  for (let i = 0; i < 30; i++) { r.run(0.1); assert.deepEqual(r.states(), ['sleep', 'sleep'], `tick ${i}`); }
+  assert.equal(r.brain.focus.total, 50 * 60);
+});
+
+test('focus: the cue cat sits for the cue even when a bonded friend could roll a cuddle', () => {
+  const bonds = { 'ciggy+molly': 90 };
+  const r = rig({ parts: [createFriends], settings: { bonds }, partRandom: () => 0 });
+  r.brain.startFocus(25);
+  r.run(100);
+  assert.equal(sleepers(r).length, 2);
+  r.lock(1600);
+  r.run(0.1);
+  const cueCats = () => [...r.brain.cats.values()].filter(c => c.data?.cue === true);
+  assert.equal(cueCats().length, 1);
+  const id = cueCats()[0].id;
+  const friend = [...r.brain.cats.values()].find(c => c.id !== id);
+  Object.assign(friend, { state: 'sit', dur: 9999, t0: r.now(), data: {}, eng: null });   // a calm friend beside her: the cuddle roll's target
+  let first = null;
+  r.run(40, 0.1, () => {
+    const cat = r.cat(id);
+    if (!first && (cat.state === 'cuddle' || cat.eng || (cat.state === 'sit' && cat.data?.cue))) first = cat.state === 'sit' ? 'cue' : 'cuddle';
+  });
+  assert.equal(first, 'cue', 'the cue sit comes before any cuddle');
+});
+
+test('focus: a standing cat at the first spot is not given again', () => {
+  const r = rig();
+  r.brain.startFocus(25);
+  const f = r.brain.world.floors[0];
+  const [m, c] = [r.cat('molly'), r.cat('ciggy')];   // molly decides first in the tick
+  const hw = r.api().halfWidth(m);
+  const on = (cat, x) => Object.assign(cat, { x, y: f.y, surface: { type: 'floor', id: f.id }, state: 'stand', dur: 0, t0: 0, data: {}, eng: null });
+  on(c, f.x0 + hw); on(m, f.x0 + 900);
+  r.run(0.1);
+  const tx = m.state === 'walk' ? m.data.target : m.x;
+  assert.ok(Math.abs(tx - c.x) >= 2.1 * hw * 0.8, `targets differ: ${tx} vs ${c.x}`);
+});
+
+test('focus: choosing Calm during the break neither ends the break nor survives it as Playful', () => {
+  const r = rig({ settings: { activity: 'playful' } });
+  r.brain.startFocus(1); r.run(30); r.lock(60); r.run(0.1);
+  assert.equal(r.brain.focus.state, 'break');
+  r.brain.setSettings({ activity: 'calm' });
+  r.run(5);
+  assert.equal(r.brain.focus.state, 'break', 'the break goes on');
+  assert.equal(r.brain.focus.activity, 'playful', 'still Playful for the break');
+  r.lock(300); r.run(0.1);
+  assert.equal(r.brain.focus.state, 'idle');
+  assert.equal(r.brain.focus.activity, null);
+  assert.equal(r.brain.settings.activity, 'calm');
+});
+
+test('focus: reduced motion in a break: no Playful walks toward the pointer', () => {
+  const r = rig({ settings: { activity: 'normal' }, cursor: [900, 700] });
+  r.brain.setReduceMotion(true);
+  r.brain.startFocus(1); r.run(30); r.lock(60); r.run(0.1);
+  assert.equal(r.brain.focus.state, 'break');
+  const q = rig({ settings: { activity: 'normal' }, cursor: [900, 700] });
+  q.brain.startFocus(1); q.run(30); q.lock(60); q.run(0.1);
+  // the same break without reduced motion walks more than with it
+  const walks = rg => { let n = 0, was = new Map(); rg.run(120, 0.1, f => { for (const c of f.cats) { if (c.state === 'walk' && was.get(c.id) !== 'walk') n++; was.set(c.id, c.state); } }); return n; };
+  const reducedWalks = walks(r), plainWalks = walks(q);
+  assert.ok(reducedWalks < plainWalks, `reduced ${reducedWalks} vs plain ${plainWalks}`);
+  });

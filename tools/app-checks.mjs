@@ -828,6 +828,33 @@ const CHECKS = {
     return 'Falling snow: three labelled choices under Snow in winter, All winter by default, saves, follows the tray, hidden when Snow in winter is Off';
   },
 
+  // Graphics: three choices after Activity, Light/Balanced/Smooth with the visible word first in the spoken name, GRAPHICS_DEFAULT unless saved, saves, follows the tray, shown even with Snow in winter off.
+  async 'settings-graphics'() {
+    const { GRAPHICS_DEFAULT } = await import('../src/renderer/logic/graphics.mjs');
+    await go('#/settings');
+    await wait(30);
+    for (const [v, visible, spoken] of [['light', 'LIGHT', 'Light: uses the least CPU'], ['balanced', 'BALANCED', 'Balanced: smoother snow and surprises'], ['smooth', 'SMOOTH', 'Smooth: looks best, uses the most CPU']]) {
+      const r = radio('graphics', v);
+      expect(r, `no ${v} radio`);
+      expect(r.getAttribute('aria-label') === spoken, `option ${v} is not spoken as "${spoken}": "${r.getAttribute('aria-label')}"`);
+      expect(r.getAttribute('aria-label').toLowerCase().startsWith(visible.toLowerCase()), `option ${v}: the spoken name does not start with the visible word`);
+    }
+    expect(radio('graphics', GRAPHICS_DEFAULT).checked && (stub().settings.graphics ?? GRAPHICS_DEFAULT) === GRAPHICS_DEFAULT, `${GRAPHICS_DEFAULT} is not the default`);
+    const field = radio('graphics', 'light').closest('.field');
+    expect(field && $('#graphics-h')?.textContent === 'GRAPHICS', 'no GRAPHICS field');
+    expect($('#activity-h').closest('.field').compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING, 'Graphics is not after Activity');
+    radio('graphics', 'smooth').click();
+    await wait(30);
+    expect(stub().settings.graphics === 'smooth' && radio('graphics', 'smooth').checked, 'Smooth did not save');
+    stub().tray({ graphics: 'light' });
+    await wait(30);
+    expect(radio('graphics', 'light').checked, 'a change from the tray did not show');
+    stub().tray({ snow: 'off' });
+    await wait(30);
+    expect(field.offsetParent, 'the Graphics field is hidden while Snow in winter is Off');
+    return 'Graphics: three labelled choices after Activity, default level, saves, follows the tray, always shown';
+  },
+
   // help.js answers failures as { status: 'error' }: the Help box must say so, never "[object Object]", "Copied." or "back to defaults".
   async 'help-errors'() {
     await go('#/settings');
@@ -1004,6 +1031,25 @@ const CHECKS = {
     expect(stub().settings.dayPresence === true && sw.checked, 'turning it on did not save');
     return 'Day and presence: a switch with a hint in the Behaviours box, saves both ways, follows the tray';
   },
+  /* S1 surprises */
+  // Settings > Behaviours: "Surprises" is a switch with a hint, saves surprises, follows the tray.
+  async 'surprises-row'() {
+    await go('#/settings');
+    await wait(30);
+    const sw = $('input[role="switch"][aria-label="Surprises"]');
+    expect(sw && sw.offsetParent, 'the Surprises switch is missing');
+    expect(sw.checked, 'Surprises is not on by default');
+    expect($$('.behaviours-box .switch-row small').some(t => /snow plough/.test(t.textContent) && /shooting star/.test(t.textContent)), 'its hint is missing');
+    const before = count('setSettings');
+    sw.click();
+    await wait(30);
+    expect(stub().settings.surprises === false && !sw.checked && count('setSettings') === before + 1, 'turning it off did not save');
+    stub().tray({ surprises: true });
+    await wait(30);
+    expect(sw.checked, 'a saved On from the tray did not show');
+    return 'Surprises: a switch with a hint in the Behaviours box, on by default, saves, follows the tray';
+  },
+  /* end S1 surprises */
   /* T1 friends */
   // The friends line on the cat page ("♥♥♥♥ Friends with Ciggy"): none until bonded, hearts from the saved bond, on the cat page only,
   // gone when friendships are off; and the Behaviours box carries the friendship switch. Run with &bond=70 (app-preview gives Molly and Ciggy that bond).
@@ -1281,6 +1327,30 @@ const CHECKS = {
     return 'Cat bed: a switch with a hint in the Behaviours box, writes on and keeps x, follows the tray';
   },
   /* end T5 bed */
+  /* T3 windowplay */
+  // Settings > Behaviours: "Window play" is a switch with a hint, on by default; it writes windowPlay and follows the tray.
+  async 'windowplay-row'() {
+    await go('#/settings');
+    await wait(30);
+    const sw = $$('.behaviours-box input[role="switch"]').find(i => i.getAttribute('aria-label') === 'Window play');
+    expect(sw && sw.offsetParent, 'the Window play switch is missing');
+    expect(sw.checked, 'Window play starts off');
+    expect(/pounce/.test(sw.closest('.switch-row').textContent), 'its hint does not mention the pounce');
+    sw.click();
+    await wait(40);
+    expect(stub().settings.windowPlay === false && !sw.checked, `turning it off wrote ${JSON.stringify(stub().settings.windowPlay)}`);
+    sw.click();
+    await wait(40);
+    expect(stub().settings.windowPlay === true && sw.checked, `turning it on wrote ${JSON.stringify(stub().settings.windowPlay)}`);
+    stub().tray({ windowPlay: false });
+    await wait(40);
+    expect(!sw.checked, 'a change from the tray did not show');
+    stub().tray({ windowPlay: true });
+    await wait(40);
+    expect(sw.checked, 'turning it back on from the tray did not show');
+    return 'Window play: a switch with a hint in the Behaviours box, on by default, writes windowPlay and follows the tray';
+  },
+  /* end T3 windowplay */
   // Cat files: a hostile file is refused with its reason and adds nothing; a good one adds a cat and opens her page; the
   // export button asks main for that cat only and says what happened; a starter cat has no export button; a .deskycat dropped
   // on the window adds a cat and any other file does nothing.
@@ -1603,6 +1673,73 @@ const CHECKS = {
     await wait(200);
     expect($('.cut-stage').dataset.work === '200x100', `working size ${$('.cut-stage').dataset.work}, expected 200x100 (the second photo)`);
     return 'the second of two quick photos is the one shown; the file input is not a tab stop';
+  },
+  // The cut-out page can be painted with the keyboard: Tab to the photo, Space lowers/lifts the pen, arrows move it,
+  // Esc or leaving the photo lifts it, one lowered pen is one undo step.
+  async 'cutout-keys'() {
+    const until = async (f, ms = 4000) => { for (let t = 0; t < ms && !f(); t += 30) await wait(30); return f(); };
+    await go('#/cutout?cat=pumpkin');
+    const openPhoto = async () => {
+      const W = 300, H = 240, c = document.createElement('canvas');
+      c.width = W; c.height = H;
+      const x = c.getContext('2d');
+      for (let i = 0; i < 20; i++) { x.fillStyle = i % 2 ? '#3b5a8c' : '#6d7fa8'; x.fillRect(i * 15, 0, 15, H); }
+      x.fillStyle = '#e0842a'; x.beginPath(); x.arc(150, 120, 70, 0, Math.PI * 2); x.fill();
+      const file = new File([await new Promise(r => c.toBlob(r, 'image/png'))], 'cat.png', { type: 'image/png' });
+      let done = false;
+      $('#page').addEventListener('cutout-loaded', () => { done = true; }, { once: true });
+      const dt = new DataTransfer(); dt.items.add(file);
+      $('#cutout-file').files = dt.files;
+      $('#cutout-file').dispatchEvent(new Event('change', { bubbles: true }));
+      await until(() => done && !$('.cut-editor').hidden, 6000);
+    };
+    await openPhoto();
+    const stage = $('.cut-stage'), save = button('SAVE POSE'), note = () => $('.cut-box .note[role=status]').textContent;
+    expect(stage.tabIndex === 0, `the photo is not a tab stop (tabIndex ${stage.tabIndex})`);
+    expect(save.disabled, 'SAVE POSE is on before anything is painted');
+    $('#brush').value = '30'; $('#brush').dispatchEvent(new Event('input'));
+    stage.focus();
+    const key = (k, extra = {}) => { const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...extra }); stage.dispatchEvent(e); return e; };
+    const cutPixels = async () => {
+      await wait(250);
+      const d = $('.cut-preview').getContext('2d').getImageData(0, 0, 300, 190).data;
+      let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++;
+      return n;
+    };
+    expect(stage.dataset.pen !== 'down', 'the pen starts down');
+    expect(key(' ').defaultPrevented, 'Space was not swallowed');
+    expect(stage.dataset.pen === 'down' && note().startsWith('Pen down'), `Space: pen ${stage.dataset.pen}, note "${note()}"`);
+    for (let i = 0; i < 8; i++) expect(key('ArrowRight').defaultPrevented, 'ArrowRight was not swallowed');
+    for (let i = 0; i < 4; i++) expect(key('ArrowDown').defaultPrevented, 'ArrowDown was not swallowed');
+    expect(await until(() => !save.disabled), 'SAVE POSE is still off after painting with the keys');
+    expect(key(' ').defaultPrevented, 'the second Space was not swallowed');
+    expect(stage.dataset.pen === 'up' && note().startsWith('Pen up.'), `second Space: pen ${stage.dataset.pen}, note "${note()}"`);
+    const before = await cutPixels();
+    expect(before > 0, 'nothing was cut out');
+    for (const k of ['ArrowLeft', 'ArrowUp', 'ArrowLeft']) key(k);
+    expect(await cutPixels() === before, 'arrows with the pen up painted');
+    key('Enter');
+    expect(stage.dataset.pen === 'down', 'Enter did not lower the pen');
+    key('Enter');
+    expect(stage.dataset.pen === 'up', 'Enter did not lift the pen');
+    key(' ');
+    const esc = key('Escape');
+    expect(esc.defaultPrevented && stage.dataset.pen === 'up', `Escape with the pen down: swallowed ${esc.defaultPrevented}, pen ${stage.dataset.pen}`);
+    expect(!key('Escape').defaultPrevented, 'Escape with the pen up was swallowed (it must reach the page)');
+    expect(!key('a').defaultPrevented, 'a letter key was swallowed');
+    key(' ');
+    stage.dispatchEvent(new Event('blur'));
+    expect(stage.dataset.pen === 'up', 'blur did not lift the pen');
+    key(' ');
+    expect(stage.dataset.pen === 'down', 'the pen did not go down again');
+    await openPhoto();
+    expect(stage.dataset.pen === 'up', 'a new photo left the pen down');
+    expect(await until(() => save.disabled), 'SAVE POSE is on for a fresh photo');
+    key(' '); for (let i = 0; i < 3; i++) key('ArrowRight'); key(' ');
+    expect(await until(() => !save.disabled), 'SAVE POSE is off after a second stroke');
+    button('UNDO').click();
+    expect(await until(() => save.disabled), 'UNDO did not take back the whole keyboard stroke');
+    return 'the photo is a tab stop; Space/Enter lower and lift the pen, arrows paint only while it is down, Esc/blur/new photo lift it, one stroke is one undo';
   },
 };
 

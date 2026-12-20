@@ -149,6 +149,15 @@ export function create(api) {
 
     breakAll() { watcher = null; },
 
+    // The one seam another part may use (api.offer('snowwatch'), the surprises' plough): read the depths and LOWER them (never raise); the next tick shows
+    // the new step. These are the only writes another part may make to the pile.
+    offer: Object.freeze({
+      floorDepth: () => floor,
+      windowDepth: id => wins.get(id) ?? 0,
+      lowerFloor(d) { if (d < floor) { floor = Math.max(0, d); quantize(); } },
+      lowerWindow(id, d) { const p = wins.get(id); if (p !== undefined && d < p) { wins.set(id, Math.max(0, d)); quantize(); } },
+    }),
+
     frame(t) {
       const zero = steps.f === 0 && steps.w.size === 0;
       if (!puffs.length && !dirty && sig === sentSig && (zero || t - sentAt < RESEND)) return null;   // nothing to say: no allocation out of season

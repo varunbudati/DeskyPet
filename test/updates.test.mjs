@@ -16,6 +16,7 @@ test('compareVersions: patch, minor and major differences', () => {
   assert.equal(compareVersions('2.0.0', '1.99.99'), 1);
   assert.equal(compareVersions('1.99.99', '2.0.0'), -1);
   assert.equal(compareVersions('1.10.0', '1.9.0'), 1, 'numbers, not strings');
+  assert.equal(compareVersions('1.11.0', '2.0.0'), -1);
 });
 
 test('compareVersions: invalid input throws', () => {
@@ -147,4 +148,16 @@ test('a local feed is asked instead of GitHub, and its files are accepted', asyn
   const r = await checkForUpdate({ fetch: async url => { seen.push(url); return { ok: true, json: async () => body }; }, version: '1.2.0', kind: 'nsis', feed });
   assert.deepEqual(seen, ['http://127.0.0.1:8777/releases/latest']);
   assert.equal(r.asset.url, 'http://127.0.0.1:8777/download/v1.3.0/DesktopPet-Setup-1.3.0.exe');
+});
+
+test('2.0.0 is offered to 1.11.0 and 1.11.1, and the installer is picked over the portable zip', async () => {
+  const body = { tag_name: 'v2.0.0', assets: [
+    { name: 'DesktopPet-Portable-2.0.0.zip', size: 1000, digest: `sha256:${SHA}`, browser_download_url: `${DOWNLOAD_PREFIX}v2.0.0/DesktopPet-Portable-2.0.0.zip` },
+    { name: 'DesktopPet-Setup-2.0.0.exe', size: 1000, digest: `sha256:${SHA}`, browser_download_url: `${DOWNLOAD_PREFIX}v2.0.0/DesktopPet-Setup-2.0.0.exe` },
+  ] };
+  const fetch = async () => ({ ok: true, json: async () => body });
+  for (const version of ['1.11.0', '1.11.1']) {
+    const r = await checkForUpdate({ fetch, version, kind: 'nsis' });
+    assert.equal(r.status, 'available'); assert.equal(r.latest, '2.0.0'); assert.equal(r.asset.name, 'DesktopPet-Setup-2.0.0.exe');
+  }
 });

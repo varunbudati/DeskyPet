@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createBrain } from '../src/renderer/logic/brain.mjs';
 import { computeWorld } from '../src/renderer/logic/surfaces.mjs';
-import { FALL_FPS, LIGHT_FALL_FPS, fallStyle, createFallClock, flakeCount, landingY, flakeAt, flakeShape, fallAlive } from '../src/renderer/logic/snowfall.mjs';
+import { FALL_FPS, LIGHT_FALL_FPS, fallStyle, createFallClock, flakeCount, landingY, flakeAt, flakeShape, fallAlive, flakeSprite } from '../src/renderer/logic/snowfall.mjs';
 
 const rnd = v => () => v;   // constant random: 0 picks the low end of every range, 1 the high end
 test('fallLevel: off, out of season and calm are 0 whatever else is set', () => {
@@ -44,6 +44,7 @@ test('flakeCount: 10 flakes per 1000 DIP of width light, 28 heavy, at least 6, n
   assert.equal(flakeCount(1, 1600), 16); assert.equal(flakeCount(2, 1600), 45);
   assert.equal(flakeCount(1, 1920), 16); assert.equal(flakeCount(2, 1920), 45);   // capped at the measured screen
   assert.equal(flakeCount(1, 3840), 16); assert.equal(flakeCount(2, 3840), 45);
+  assert.equal(flakeCount(1, 7680), 16); assert.equal(flakeCount(2, 7680), 45);   // the cap holds on a very wide screen (Graphics wide-screen gate)
   assert.equal(flakeCount(1, 1000), 10); assert.equal(flakeCount(2, 1000), 28);   // below the cap: the density
   assert.equal(flakeCount(1, 300), 6); assert.equal(flakeCount(2, 300), 8);   // 28 * 0.3 = 8.4 -> 8
 });
@@ -208,4 +209,23 @@ test('fallStyle: the Pixel look draws a light fall with no outline at the light 
   for (const look of ['photo', '3d']) for (const level of [1, 2]) assert.deepEqual(fallStyle(level, look), { fps: FALL_FPS, outline: true }, `${look} ${level} unchanged`);
   assert.equal(fallStyle(1, 'pixel'), fallStyle(1, 'pixel'), 'the same shared object every redraw (no allocation per frame)');
   assert.equal(fallStyle(2, 'photo'), fallStyle(1, '3d'), 'one shared full style');
+});
+
+test('fallStyle with graphics: light is today\'s; balanced 15 and smooth 24 at every level and look; the outline rule does not change', () => {
+  assert.deepEqual(fallStyle(1, 'pixel', 'light'), { fps: 6, outline: false });
+  assert.equal(fallStyle(1, 'pixel'), fallStyle(1, 'pixel', 'light'));
+  for (const [g, fps] of [['balanced', 15], ['smooth', 24]]) {
+    assert.deepEqual(fallStyle(1, 'pixel', g), { fps, outline: false });
+    assert.deepEqual(fallStyle(2, 'pixel', g), { fps, outline: true });
+    for (const look of ['photo', '3d']) for (const level of [1, 2]) assert.deepEqual(fallStyle(level, look, g), { fps, outline: true });
+    assert.equal(fallStyle(2, 'photo', g), fallStyle(1, '3d', g), 'shared frozen object per level');
+  }
+  assert.deepEqual(fallStyle(1, 'pixel', 'bogus'), { fps: 6, outline: false });   // unknown = Light
+});
+test('flakeSprite: geometry in DIP, anchored on the flake\'s point', () => {
+  assert.deepEqual(flakeSprite('pixel', 0, 3, true), { kind: 'square', w: 5, h: 5, ax: 1, ay: 1 });    // 3 DIP flake + 1 DIP outline each side
+  assert.deepEqual(flakeSprite('pixel', 1, 3, true), { kind: 'square', w: 8, h: 8, ax: 1, ay: 1 });
+  assert.deepEqual(flakeSprite('pixel', 1, 3, false), { kind: 'square', w: 6, h: 6, ax: 0, ay: 0 });   // light fall: fill only
+  assert.deepEqual(flakeSprite('photo', 0, 3, true), { kind: 'round', w: 4, h: 4, ax: 2, ay: 2 });     // radius 1.1, w = ceil(2 * (r + 0.5))
+  assert.deepEqual(flakeSprite('3d', 1, 4, true), { kind: 'round', w: 6, h: 6, ax: 3, ay: 3 });        // radius 2.5; scale does not size a round flake
 });
