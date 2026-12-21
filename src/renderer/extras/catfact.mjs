@@ -12,6 +12,8 @@ export function renderBubble(el, { text, look, size }) {
   const m = bubbleMetrics(size), pixel = look === 'pixel', st = el.style;
   const [body, tail] = el.children;
   body.textContent = text;
+  body.style.maxHeight = 4 * m.line + 'px';   // a fallback font that wraps to a fifth line is clipped, not allowed to grow past the room reserved
+  body.style.overflow = 'hidden';               // on the text div, not the root: the tail sits outside the root's box
   st.width = m.width + 'px';
   st.padding = m.pad + 'px';
   st.fontSize = m.font + 'px';

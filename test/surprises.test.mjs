@@ -230,6 +230,89 @@ test('plough: a forced run drives the floor, lowers the drift in step, releases 
   assert.ok(noSurpriseEng(r));
 });
 
+// A scheduled event: the rig waits for the plough to come by itself (the wait counts allowed, ready time only).
+function naturalPlough() {
+  const r = rig({ snow: 0 }); r.deep(); r.put('molly', 120); r.put('ciggy', 1500);
+  let n = 0; while (!r.surprise.event && n++ < 600) { r.deep(); r.run(1, 1); }
+  assert.ok(r.surprise.event, 'it came by itself');
+  return r;
+}
+
+test('plough: a gate that cuts it before half-way gets the short retry, not the long wait; cut late or finished keeps the long wait', () => {
+  const cutAt = (secs, finish) => {
+    const r = naturalPlough();
+    if (finish) { for (let i = 0; i < 80 && r.surprise.event; i++) r.run(1, 0.25); assert.equal(r.surprise.event, null); }
+    else { r.run(secs, 0.25); assert.ok(r.surprise.event, 'still running'); r.brain.setAway(true, { instant: true }); r.run(0.5, 0.05); assert.equal(r.surprise.event, null); }
+    return r.surprise.nextIn.plough;
+  };
+  const early = cutAt(2);
+  assert.ok(early <= 60, `cut early: ${early}`);
+  assert.ok(cutAt(0, true) >= 1200, 'finished: the full wait');
+  const probe = naturalPlough(), run = probe.surprise.event.run, total = (run.x1 - run.x0) / run.speed; assert.ok(total > 4, 'total ' + total);
+  assert.ok(cutAt(total * 0.7) >= 1200, 'cut after half-way: the full wait');
+});
+
+test('plough: after an early cut the 300 s gap between surprises still holds (the retry never beats it)', () => {
+  const r = naturalPlough(); r.run(2, 0.25);
+  r.brain.setAway(true, { instant: true }); r.run(0.5, 0.05); assert.equal(r.surprise.event, null);
+  r.brain.setAway(false, { instant: true });
+  let first = null; const t0 = r.now();
+  for (let i = 0; i < 400 && first == null; i++) { r.deep(); r.run(1, 1); if (r.surprise.event) first = r.now() - t0; }
+  assert.ok(first != null && first >= 299 && first <= 420, `second plough at +${first} s`);
+});
+
+test('plough: a Surprise me event cut early keeps the natural wait (only a scheduled one gets the short retry)', () => {
+  const r = rig({ snow: 0 }); r.deep(); r.put('molly', 120); r.put('ciggy', 1500);
+  r.run(5, 1);
+  const before = r.surprise.nextIn.plough; assert.ok(before > 100, `natural wait ${before}`);
+  assert.equal(r.surprise.call('plough', { force: true }), true); r.run(1, 0.25);
+  r.brain.setAway(true, { instant: true }); r.run(0.5, 0.05); assert.equal(r.surprise.event, null);
+  assert.equal(r.surprise.nextIn.plough, before, 'the wait is as it was');
+});
+
+// A natural star at night, with the chance of looking forced on (roll 1 is a test seam of call(), so here the cats look by luck of the seed).
+function naturalStar(gate) {
+  const r = rig({ hour: 2, snow: 0 }); r.put('molly', 400); r.put('ciggy', 800);
+  let n = 0; while (!r.surprise.event && n++ < 6000) r.run(1, 1);
+  assert.ok(r.surprise.event, 'a star came by itself');
+  return r;
+}
+test('star: cut before half of its streak, or by a covered screen or the switch, gets the short retry; cut after the streak keeps the wait', () => {
+  const cut = (secs, how) => {
+    const r = naturalStar(); r.run(secs, 0.1);
+    assert.ok(r.surprise.event, 'still running');
+    if (how === 'cover') r.world([WIN7], [{ ...SCREEN, covered: true }]);
+    else if (how === 'off') r.brain.setSettings({ surprises: false });
+    else r.brain.setAway(true, { instant: true });
+    r.run(0.5, 0.05); assert.equal(r.surprise.event, null);
+    return r.surprise.nextIn.star;
+  };
+  assert.ok(cut(0.3, 'away') <= 60, 'early, away');
+  assert.ok(cut(0.3, 'cover') <= 60, 'early, covered screen');
+  assert.ok(cut(0.3, 'off') <= 60, 'early, switched off');
+});
+test('star: half-way is measured on the 1.8 s streak, not on the time the cats spend looking up', () => {
+  let tried = 0;
+  for (let seed = 1; seed < 40; seed++) {
+    const r = rig({ hour: 2, snow: 0, seed }); r.put('molly', 400); r.put('ciggy', 800);
+    let n = 0; while (!r.surprise.event && n++ < 6000) r.run(1, 1);
+    if (!r.surprise.event || !r.surprise.roles.length) continue;   // want a star the cats look up at
+    tried++;
+    r.run(2.0, 0.1); assert.ok(r.surprise.event, 'the lookers keep it open past the streak');
+    r.brain.setAway(true, { instant: true }); r.run(0.5, 0.05); assert.equal(r.surprise.event, null);
+    assert.ok(r.surprise.nextIn.star >= 1200, `the whole streak was shown, so the full wait (seed ${seed}): ${r.surprise.nextIn.star}`);
+    if (tried >= 2) break;
+  }
+  assert.ok(tried >= 1, 'found a star with lookers');
+});
+test('star: a Surprise me star cut early keeps the natural wait', () => {
+  const r = rig({ hour: 2, snow: 0 }); r.put('molly', 400); r.put('ciggy', 800); r.run(5, 1);
+  const before = r.surprise.nextIn.star; assert.ok(before > 100, `natural wait ${before}`);
+  assert.equal(r.surprise.call('star', { force: true, roll: 0 }), true); r.run(0.3, 0.1);
+  r.brain.setAway(true, { instant: true }); r.run(0.5, 0.05); assert.equal(r.surprise.event, null);
+  assert.equal(r.surprise.nextIn.star, before);
+});
+
 test('plough: a deep drift is needed unless forced; a thin one refuses; one event at a time', () => {
   const r = rig({ snow: 0 }); r.brain.part('snowwatch').seed({ f: 0.5 });
   assert.equal(r.surprise.call('plough'), false); assert.equal(r.surprise.call('plough', { force: true }), true);
@@ -455,7 +538,7 @@ test('star extra: draws frame.star rotated and faded, above the cats, takes no c
   } finally { d.done(); }
 });
 
-test('the extras are installed', () => assert.deepEqual([...EXTRA_NAMES], ['bird', 'bed', 'ring', 'laser', 'treat', 'plough', 'star', 'santa', 'catfact']));
+test('the extras are installed', () => { for (const n of ['plough', 'star', 'santa']) assert.ok(EXTRA_NAMES.includes(n), n); });
 
 /* ---------- "Surprise me": one surprise right now, through the registry later surprises add themselves to ---------- */
 
@@ -531,10 +614,10 @@ test('tray key: the surprise state is part of brain.activities, so the Surprise 
   assert.notEqual(activityKey(r.brain), during, 'it ends: the key changes again');
   // the gate: cats away then back (Bring the cats back) changes the key and the choices come back with it
   const open = activityKey(r.brain);
-  r.brain.setAway(true, { instant: true }); r.run(0.2, 0.05); const shut = activityKey(r.brain); assert.notEqual(shut, open);
+  r.brain.setAway(true, { instant: true }); r.run(0.2, 0.05); const shut = activityKey(r.brain); assert.notEqual(shut, open); assert.ok(shut.includes('surprise="shut"'), shut);
   r.brain.setAway(false, { instant: true }); r.run(0.2, 0.05);
   let back = activityKey(r.brain); for (let i = 0; i < 100 && r.brain.surpriseChoices().length === 0; i++) { r.run(0.1, 0.05); back = activityKey(r.brain); }
-  assert.ok(r.brain.surpriseChoices().length > 0); assert.equal(back.includes('surprise=open') || back.includes('surprise='), true);
+  assert.ok(r.brain.surpriseChoices().length > 0); assert.ok(back.includes('surprise="open"'), back);
   assert.equal(r.brain.activities.surprise, 'open');
 });
 

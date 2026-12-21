@@ -215,7 +215,7 @@ test('treat: three cats take three different slots, and a re-invited cat takes t
   Object.assign(r.cat('ciggy'), { eng: null, state: 'sit', t0: r.now(), dur: 9999, data: {} });   // she loses it, as after a hop
   assert.ok(r.until(all, 30), 'she is invited again');
   const xs = ids.map(id => r.cat(id).x).sort((a, b) => a - b);
-  const half = 18 * catScale(r.brain.settings?.size ?? 'M');   // one body-width of the default size
+  const half = 18 * catScale(r.brain.settings.size);   // one body-width of the default size
   for (let i = 1; i < 3; i++) assert.ok(xs[i] - xs[i - 1] >= half, `slots apart: ${xs.join()}`);
 });
 

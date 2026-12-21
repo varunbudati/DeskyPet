@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { opaqueSpan, screenSpan, spanGap, startSpots } from '../tools/showcase-director.mjs';
+import { opaqueSpan, screenSpan, spanGap, startSpots, NOT_CHECKED, tooClose } from '../tools/showcase-director.mjs';
 
 test('opaqueSpan finds the first and last column with a visible pixel', () => {
   const w = 10, h = 2, buf = new Uint8ClampedArray(w * h * 4);
@@ -31,4 +31,11 @@ test('screenSpan: a left-facing (flipped) sprite has its opaque columns mirrored
   assert.deepEqual(screenSpan({ x0: 90, x1: 99 }, 100, 500, 100, true), { x0: 500, x1: 509 });
   assert.deepEqual(screenSpan(span, 50, 0, 100, true), { x0: 80, x1: 99 });        // a canvas drawn at 2x
   assert.equal(screenSpan(null, 100, 0, 100, true), null);
+});
+
+test('tooClose: finds the first measured gap under the minimum; null and "not checked" marks never count', () => {
+  assert.equal(tooClose([null, NOT_CHECKED, 12, 5, 3], 8), 5);
+  assert.equal(tooClose([NOT_CHECKED, NOT_CHECKED, null], 8), undefined);
+  assert.equal(tooClose(undefined, 8), undefined);
+  assert.equal(typeof NOT_CHECKED, 'string');
 });

@@ -1706,7 +1706,7 @@ const CHECKS = {
       let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++;
       return n;
     };
-    expect(stage.dataset.pen !== 'down', 'the pen starts down');
+    expect(stage.dataset.pen === 'up', `the pen starts up (got ${stage.dataset.pen})`);
     expect(key(' ').defaultPrevented, 'Space was not swallowed');
     expect(stage.dataset.pen === 'down' && note().startsWith('Pen down'), `Space: pen ${stage.dataset.pen}, note "${note()}"`);
     for (let i = 0; i < 8; i++) expect(key('ArrowRight').defaultPrevented, 'ArrowRight was not swallowed');

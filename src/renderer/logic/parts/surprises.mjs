@@ -14,7 +14,7 @@
 // ever hit-tested; the frame keys are `frame.plough = { x, y, dir, mini, mound, display, owner }` and `frame.star = { x, y, ang, alpha,
 // display, owner }` (`owner`: the origin { x, y } of the display whose overlay draws it), both absent unless an event runs.
 //
-// Seams: `api.offer('surprise')` is the shared slot { allowed, claim, release, holder } (see logic/surprises.mjs `createSlot`); the plough
+// Seams: `api.offer('surprise')` is the shared slot { allowed, claim, release, holder, register } (see logic/surprises.mjs `createSlot`); the plough
 // thins the snow only through the snow pile's own `offer` (it can only lower). `surprise: true` asks the brain for the Graphics-set rate.
 import { walkStep, followAttachment } from '../attach.mjs';
 import { catScale } from '../settings.mjs';
@@ -148,15 +148,25 @@ export function create(api) {
     return true;
   }
 
-  const begin = (kind, t, opts = {}) => (kind === 'plough' ? beginPlough(t, opts) : kind === 'star' ? beginStar(t, opts) : false);
+  // A scheduled start (the countdown) has no opts; Surprise me, a demand or a force is on demand and must not disturb the natural wait.
+  function begin(kind, t, opts = {}) {
+    const prior = sched.left(kind);
+    const ok = kind === 'plough' ? beginPlough(t, opts) : kind === 'star' ? beginStar(t, opts) : false;
+    if (ok && event) { event.onDemand = !!(opts.force || opts.demand); event.prior = prior; }
+    return ok;
+  }
 
-  function stop() {
+  // `cut`: a gate closed it (not its own end). Cut before half-way it counts as not having happened: a scheduled event is tried again after
+  // 60 s of allowed, ready time (never inside the slot's 300 s gap), an on-demand one leaves the natural wait as it was. Half-way is measured
+  // on the streak for the star (the cats looking up keep the event open longer).
+  function stop(cut = false) {
     const e = event;
     if (!e) return;
     event = null; endedAt = api.now();
     for (const id of [...roles.keys()]) { const c = api.cats.get(id); if (c?.eng?.kind === 'surprise') api.engage.interrupt(c, 'done'); }
     roles.clear();
-    sched.done(e.kind);
+    const span = e.kind === 'star' ? Math.min(STAR_SECONDS, e.endAt) : e.endAt;
+    if (cut && (api.now() - e.t0) / span < 0.5) { if (e.onDemand) sched.keep(e.kind, e.prior); else sched.done(e.kind, true); } else sched.done(e.kind);
     slot.release(e.kind, api.now());
   }
 
@@ -217,20 +227,21 @@ export function create(api) {
         return;
       }
       const world = api.world();
-      if (!world || !allowedNow(world)) { stop(); return; }
+      if (!world || !allowedNow(world)) { stop(true); return; }
       if (event.kind === 'plough') {
         const run = event.run, o = pile();
-        if (!api.snowSeason() || !runStillValid(run, world)) { stop(); return; }
+        if (!api.snowSeason() || !runStillValid(run, world)) { stop(true); return; }
         if (run.kind === 'window') { const l = world.ledges.find(k => k.id === run.id); if (l) event.y = l.y; }
         const p = ploughProgress(run, t - event.t0);
         if (o) { if (run.kind === 'floor') o.lowerFloor(ploughDepth(event.depth0, p)); else o.lowerWindow(run.id, ploughDepth(event.depth0, p)); }
         if (p >= 1) stop();
-      } else if (world.blocked.has(event.display) || t - event.t0 >= event.endAt) stop();
+      } else if (world.blocked.has(event.display)) stop(true);
+      else if (t - event.t0 >= event.endAt) stop();
     },
 
     // Away, pause, quiet and a lost world end the event at once: the next frame has none.
-    breakAll() { stop(); },
-    settings(s) { if (s.surprises === false) stop(); },
+    breakAll() { stop(true); },
+    settings(s) { if (s.surprises === false) stop(true); },
     world(input) { displays = input?.displays || []; },
 
     moving: t => !!event || t - endedAt < TAIL,

@@ -16,7 +16,7 @@ const { displayLabel } = require('./displays');
 const { focusMenuEntry } = require('./focusmenu');
 // The Graphics default (a pure ES module with no imports, so require() can load it).
 let GRAPHICS_DEFAULT = 'light';
-try { ({ GRAPHICS_DEFAULT } = require('../renderer/logic/graphics.mjs')); } catch { /* keep Light */ }
+try { ({ GRAPHICS_DEFAULT } = require('../renderer/logic/graphics.mjs')); } catch { console.warn('graphics module not loadable: using Light'); }
 
 const INLINE_CATS = 3;   // up to this many cats are listed in the menu itself; more fold into "Cats (n of m out)"
 const realEntries = items => items.filter(i => i.type !== 'separator');

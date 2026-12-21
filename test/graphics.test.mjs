@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import Module from 'node:module';
 import { GRAPHICS, GRAPHICS_FPS, GRAPHICS_DEFAULT, SURPRISE_FPS, surpriseFps } from '../src/renderer/logic/graphics.mjs';
 
 test('graphics: three levels, rising rates, Light is today\'s 8', () => {
@@ -48,9 +50,28 @@ test('brain: a moving surprise runs the tick at the Graphics level\'s rate; ordi
   Object.assign(c, { state: 'walk', dur: 9999, data: {} });
   const f = r.brain.tick();
   assert.equal(f.rate, 50, 'walking cat + 15 fps surprise: 50');
+  // at Balanced and Smooth the surprise is faster than 50 ms, so the smaller one wins
+  r.brain.setSettings({ graphics: 'balanced' });
+  assert.equal(r.brain.tick().rate, 42, 'walking cat + 24 fps surprise: 42');
+  r.brain.setSettings({ graphics: 'smooth' });
+  assert.equal(r.brain.tick().rate, 33, 'walking cat + 30 fps surprise: 33');
 });
 
 test('brain: a part that moves without `surprise: true` keeps the moving rate at every level', () => {
   const r = rateRig([() => ({ kind: 'stubplain', moving: () => true })]);
   for (const g of GRAPHICS) { r.brain.setSettings({ graphics: g }); assert.equal(r.rate(), 50, g); }
+});
+
+test('tray: when the graphics module cannot be loaded it warns once and the Graphics radios fall back to Light', () => {
+  const require = createRequire(import.meta.url), trayPath = require.resolve('../src/main/tray.js');
+  const load = Module._load, warn = console.warn, warnings = [], saved = require.cache[trayPath];
+  Module._load = function (request, ...rest) { if (/graphics\.mjs$/.test(request)) throw new Error('ERR_REQUIRE_ESM'); return load.call(this, request, ...rest); };
+  console.warn = (...a) => warnings.push(a.join(' '));
+  let tray;
+  try { delete require.cache[trayPath]; tray = require(trayPath); } finally { Module._load = load; console.warn = warn; delete require.cache[trayPath]; if (saved) require.cache[trayPath] = saved; }
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /graphics module not loadable: using Light/);
+  const t = tray.menuTemplate({ cats: {} }, [], 1, () => {}, { openApp() {} }, [], 2);
+  const lf = t.find(i => i.label === 'Look && feel').submenu;
+  assert.deepEqual(lf.filter(i => ['Light', 'Balanced', 'Smooth'].includes(i.label)).map(i => i.checked), [true, false, false]);
 });

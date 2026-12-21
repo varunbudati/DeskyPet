@@ -241,8 +241,9 @@ test('santa part: steering the rider takes her out with a fall from her drawn he
 });
 test('santa part: a thrown toy reason also takes her out with a fall, not an instant drop', () => {
   const h = harness(); h.part.call(); h.runUntil(() => h.part.santa?.phase === 'ride'); h.run(2);
-  const rider = ridersOf(h)[0]; h.brain.setSettings({}); const E2 = rider.eng;
-  h.part.onBreak(rider, 'toy'); assert.equal(rider.state, 'fall'); assert.ok(rider.y < 400, String(rider.y)); assert.ok(E2);
+  const rider = ridersOf(h)[0]; const E2 = rider.eng; assert.equal(E2.kind, 'sleighride');
+  h.part.onBreak(rider, 'toy'); assert.equal(rider.state, 'fall'); assert.ok(rider.y < 400, String(rider.y));
+  assert.equal(h.part.santa.rider, null); assert.ok(h.part.santa, 'the sleigh flies on empty'); assert.equal(rider.surface.type, 'air');
 });
 test('santa part: when the sleigh\'s display is unplugged after the rider was grabbed out, the empty sleigh goes away at once', () => {
   const h = harness({ twoDisplays: true, onDisplay: 2, states: { ciggy: 'sleep' } }); h.part.call(); h.runUntil(() => h.part.santa?.phase === 'ride'); h.run(1);
@@ -331,14 +332,17 @@ test('santa part: a display that shrinks under the rider does not leave her abov
   assert.equal(h.part.santa, null); assert.ok(rider.y >= 0, `y ${rider.y}`); assert.ok(Number.isFinite(rider.y));
 });
 
-import * as SANTA from '../src/renderer/logic/santa.mjs'; const SLEIGH_K = SANTA.SLEIGH_K ?? 2.4;
+import * as SANTA from '../src/renderer/logic/santa.mjs'; const SLEIGH_K = SANTA.SLEIGH_K;
+import { SIZE } from '../src/renderer/logic/settings.mjs';
+import { sleighCell } from '../src/renderer/extras/santa.mjs';
 test('off screen at both ends: at size L, in both directions and every device ratio, the whole drawn sleigh (reindeer included) is outside the display at the first and last frame', () => {
   // The painted columns of the sheet, and the cell the extra draws them at (the same numbers as extras/santa.mjs: the size's cell times SLEIGH_K, Pixel rounded to device pixels).
   let minCol = W, maxCol = -1;
   for (const l of LAYERS) for (const f of FRAMES[l]) f.forEach(row => { for (let x = 0; x < W; x++) if (row[x] !== '.') { minCol = Math.min(minCol, x); maxCol = Math.max(maxCol, x); } });
-  const L = { scale: 4, photo: 1.33 };
+  assert.ok(Number.isFinite(SLEIGH_K) && SLEIGH_K > 0, 'SLEIGH_K is exported');
+  const L = SIZE.L;
   const cells = [];
-  for (const dpr of [1, 1.25, 1.5, 2, 3]) { cells.push(Math.max(1, Math.round(L.scale * SLEIGH_K * dpr)) / dpr); cells.push(L.photo * 3 * SLEIGH_K); }
+  for (const dpr of [1, 1.25, 1.5, 2, 3]) for (const look of ['pixel', 'smooth', 'photo']) cells.push(sleighCell(look, L, dpr));
   for (const bounds of [B, { x: 1920, y: 0, width: 2560, height: 1440 }]) {
     const floor = { id: 1, x0: bounds.x, x1: bounds.x + bounds.width, y: bounds.y + bounds.height - 40 };
     for (const catX of [bounds.x + 300, bounds.x + bounds.width - 300]) {
@@ -353,6 +357,38 @@ test('off screen at both ends: at size L, in both directions and every device ra
       }
     }
   }
+});
+
+test('santa part: the sleigh\'s floor changes width under the rider: the flight ends at once and she falls from where she is drawn, finite', () => {
+  const h = harness(); h.part.call(); h.runUntil(() => h.part.santa?.phase === 'ride'); h.run(2);
+  const rider = ridersOf(h)[0];
+  h.brain.setWorld({ windows: [], displays: [{ ...S1, bounds: { ...S1.bounds, width: 1000 }, work: { ...S1.work, width: 1000 } }] }); h.run(0.1);
+  assert.equal(h.part.santa, null); assert.equal(h.api.offer('surprise').holder(), null); assert.equal(rider.eng, null);
+  assert.ok(Number.isFinite(rider.x) && Number.isFinite(rider.y) && rider.y >= 0, `${rider.x},${rider.y}`);
+  assert.ok(rider.state === 'fall' || rider.y > 0, rider.state); h.run(4);
+  assert.ok(Number.isFinite(rider.x) && Number.isFinite(rider.y) && rider.y >= 0); assert.notEqual(rider.state, 'fall');
+});
+test('santa part: a rider whose floor is gone is unseen: she is not dropped from stale height, the flight ends, nothing is non-finite', () => {
+  const h = harness(); h.part.call(); h.runUntil(() => h.part.santa?.phase === 'ride'); h.run(2);
+  const rider = ridersOf(h)[0]; rider.gone = true; h.run(0.2);
+  assert.notEqual(rider.state, 'fall'); assert.ok(h.part.santa === null || h.part.santa.rider === null);
+  for (const c of h.brain.cats.values()) assert.ok(Number.isFinite(c.x) && Number.isFinite(c.y));
+});
+test('santa part: unplugging the display with the rider aboard: the flight ends, the slot is free, she is released and finite', () => {
+  const h = harness({ twoDisplays: true, onDisplay: 2, states: { ciggy: 'sleep' } }); h.part.call(); h.runUntil(() => h.part.santa?.phase === 'ride'); h.run(1);
+  const rider = ridersOf(h)[0]; assert.ok(rider); assert.equal(h.part.santa.display, 2);
+  h.brain.setWorld({ windows: [], displays: [S1] }); h.run(0.2);
+  assert.equal(h.part.santa, null); assert.equal(h.api.offer('surprise').holder(), null); assert.equal(rider.eng, null);
+  assert.ok(['fall', 'stand', 'sit', 'loaf'].includes(rider.state), rider.state);
+  for (const c of h.brain.cats.values()) assert.ok(Number.isFinite(c.x) && Number.isFinite(c.y));
+  h.run(4); assert.ok(Number.isFinite(rider.y));
+});
+test('santa part: the floor moves mid-ride: the flight ends and she ends on the floor', () => {
+  const h = harness(); h.part.call(); h.runUntil(() => h.part.santa?.phase === 'ride'); h.run(2);
+  const rider = ridersOf(h)[0];
+  h.brain.setWorld({ windows: [], displays: [{ ...S1, work: { ...S1.work, height: 1010 } }] }); h.run(0.1);
+  assert.equal(h.part.santa, null); assert.equal(rider.eng, null); assert.ok(Number.isFinite(rider.y));
+  h.run(5); assert.equal(rider.surface.type, 'floor'); assert.ok(Math.abs(rider.y - 1010) < 1.5, String(rider.y));
 });
 
 // ---- the Pixel sleigh art is cached per gallop frame (no canvas realloc, one drawImage) ----

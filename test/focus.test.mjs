@@ -456,7 +456,7 @@ test('focus: the ring helpers draw only what is on this screen and empty as time
   assert.match(ringGradient(0.25), /90deg/);
   assert.match(ringGradient(0), /\b0deg/);
   assert.match(ringGradient(7), /360deg/, 'clamped');
-  assert.deepEqual([...EXTRA_NAMES], ['bird', 'bed', 'ring', 'laser', 'treat', 'plough', 'star', 'santa', 'catfact']);   // the bed's extra sits between them; the laser dot, then the treat, come last
+  for (const n of ['bird', 'bed', 'ring', 'laser', 'treat']) assert.ok(EXTRA_NAMES.includes(n), n);   // the exact list is pinned once, in extras.test.mjs
 });
 
 test('focus: the tray contract: actions.focus = { state, minutesLeft, presets, custom }', () => {
@@ -650,7 +650,8 @@ test('focus: the cue cat sits for the cue even when a bonded friend could roll a
   assert.equal(cueCats().length, 1);
   const id = cueCats()[0].id;
   const friend = [...r.brain.cats.values()].find(c => c.id !== id);
-  Object.assign(friend, { state: 'sit', dur: 9999, t0: r.now(), data: {}, eng: null });   // a calm friend beside her: the cuddle roll's target
+  r.api().set(friend, 'sit', 9999);   // a calm friend beside her (put there through the brain, not by hand): the cuddle roll's target
+  assert.ok(!friend.eng, 'the friend is free to be cuddled');
   let first = null;
   r.run(40, 0.1, () => {
     const cat = r.cat(id);
@@ -687,14 +688,19 @@ test('focus: choosing Calm during the break neither ends the break nor survives 
 });
 
 test('focus: reduced motion in a break: no Playful walks toward the pointer', () => {
-  const r = rig({ settings: { activity: 'normal' }, cursor: [900, 700] });
-  r.brain.setReduceMotion(true);
-  r.brain.startFocus(1); r.run(30); r.lock(60); r.run(0.1);
-  assert.equal(r.brain.focus.state, 'break');
-  const q = rig({ settings: { activity: 'normal' }, cursor: [900, 700] });
-  q.brain.startFocus(1); q.run(30); q.lock(60); q.run(0.1);
-  // the same break without reduced motion walks more than with it
-  const walks = rg => { let n = 0, was = new Map(); rg.run(120, 0.1, f => { for (const c of f.cats) { if (c.state === 'walk' && was.get(c.id) !== 'walk') n++; was.set(c.id, c.state); } }); return n; };
-  const reducedWalks = walks(r), plainWalks = walks(q);
-  assert.ok(reducedWalks < plainWalks, `reduced ${reducedWalks} vs plain ${plainWalks}`);
-  });
+  // the same break, with and without reduced motion, over several seeds so no one seed decides it
+  const walks = (reduce, seed) => {
+    const rg = rig({ settings: { activity: 'normal' }, cursor: [900, 700], seed });
+    if (reduce) rg.brain.setReduceMotion(true);
+    rg.brain.startFocus(1); rg.run(30); rg.lock(60); rg.run(0.1);
+    assert.equal(rg.brain.focus.state, 'break');
+    let n = 0; const was = new Map();
+    rg.run(120, 0.1, fr => { for (const c of fr.cats) { if (c.state === 'walk' && was.get(c.id) !== 'walk') n++; was.set(c.id, c.state); } });
+    return n;
+  };
+  const seeds = [7, 8, 9, 10, 11, 12];
+  const reduced = seeds.map(s => walks(true, s)), plain = seeds.map(s => walks(false, s));
+  const sum = xs => xs.reduce((a, b) => a + b, 0);
+  assert.ok(sum(plain) > 0, `the plain break walks (so the comparison can fail): ${plain}`);
+  assert.ok(sum(reduced) < sum(plain), `reduced ${reduced} vs plain ${plain}`);
+});

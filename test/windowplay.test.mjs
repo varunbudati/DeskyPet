@@ -686,7 +686,7 @@ test('windowplay: the switch (e): a toy lying on a window top is handed back to 
   assert.ok(r.frame().toy.y > 1000, 'it fell to the floor');
 });
 
-test('windowplay: the switch (f): turned on again, the toy and the startle work as before', () => {
+test('windowplay: the switch (f): turned on again, the toy works as before', () => {
   const w = win(1, 300, 400, 1100, 1080);
   const r = rig({ windows: [w], settings: { windowPlay: false } });
   r.brain.setSettings({ windowPlay: true });
@@ -751,9 +751,9 @@ test('windowplay: (i) M5: the pounce keeps the ordinary spacing from a cat stand
   const spy = api => { seen = api; return { kinds: [] }; };
   const r = rig({ windows: [TALL()], hide: [], parts: [createWindowPlay, spy] });
   assert.ok(r.lie('molly', { id: 1, side: 'left' }));
-  r.floorCat('ciggy', 690, { dur: 600 });
+  r.floorCat('ciggy', 620, { dur: 600 });
   r.run(1.6);
-  r.floorCat('ciggy', 690, { dur: 600 });
+  r.floorCat('ciggy', 620, { dur: 600 });
   const m = r.cat('molly'), c = r.cat('ciggy');
   r.brain.setCursor(570, 1050); r.brain.setCursor(560, 1050);
   const half = bodyBox(r.brain.settings.look, m.def, r.brain.settings.size, 1).half;
@@ -765,8 +765,7 @@ test('windowplay: (i) M5: the pounce keeps the ordinary spacing from a cat stand
   }
   r.run(1.5);
   assert.ok(closest >= half + 16 - 1, `she came within ${closest.toFixed(0)} px of the pointer (needs >= ${half + 16})`);
-  if (landed !== null) {
-    const hw = Math.max(seen.halfWidth(m), seen.halfWidth(c));
-    assert.ok(Math.abs(landed - c.x) >= 1.6 * hw - 1, `landed ${landed.toFixed(0)}, ciggy ${c.x.toFixed(0)}, half ${hw.toFixed(0)}`);
-  }
+  assert.ok(landed !== null, 'she pounced and landed');
+  const hw = Math.max(seen.halfWidth(m), seen.halfWidth(c));
+  assert.ok(Math.abs(landed - c.x) >= 1.6 * hw - 1, `landed ${landed.toFixed(0)}, ciggy ${c.x.toFixed(0)}, half ${hw.toFixed(0)}`);
 });

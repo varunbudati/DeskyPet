@@ -16,8 +16,8 @@ export const HOP_ARC = 0.35;      // of her half-width: how far above the straig
 export const HOVER_HW = 1.7;      // half-widths: the sleigh's deck hovers this high over her floor spot
 export const CRUISE_FRAC = 0.14;  // of the screen's height down from its top: the cruise
 export const SLEIGH_K = 2.4;      // the sleigh sheet is drawn this many times the cat's cell size (extras/santa.mjs), so the seat holds her
-// DIP outside the screen where the seat starts and ends, so that the whole drawing (the lead reindeer is 46 cells ahead of the seat: painted column 69
-// less the anchor column 24) is off screen at the largest size: size L's cell is 4 * SLEIGH_K = 9.6, up to 10.1 with Pixel's whole-device-pixel rounding
+// DIP outside the screen where the seat starts and ends, so that the whole drawing (the lead reindeer's far edge is 46 cells ahead of the seat: painted
+// column 69 ends at 70, less the anchor column 24) is off screen at the largest size: size L's cell is 4 * SLEIGH_K = 9.6, up to 10.1 with Pixel's whole-device-pixel rounding
 // (10.2 allowed), so 46 * 10.2 = 470, plus 30. The frame gate for the sleigh (main/displays.js SANTA_MARGIN) is at least this.
 export const OFF_MARGIN = 500;
 export const MIN_RIDE = 400;      // DIP: a shorter ride is not worth a flight

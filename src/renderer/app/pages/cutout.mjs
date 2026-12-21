@@ -403,6 +403,6 @@ export function mount(root, app, route) {
       if (!now) { destroyed = true; root.replaceChildren(gonePanel()); return; }
       cat = now; schedule();
     },
-    unmount() { destroyed = true; setPen(false); cancelAnimationFrame(raf); clearTimeout(tmr); },
+    unmount() { destroyed = true; pen = false; cancelAnimationFrame(raf); clearTimeout(tmr); },
   };
 }

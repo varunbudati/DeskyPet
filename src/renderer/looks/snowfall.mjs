@@ -59,7 +59,7 @@ export function createFall(stage) {
     set = [0, 1].map(big => {
       const m = flakeSprite(look, big, scale, outline), c = document.createElement('canvas');
       c.width = Math.max(1, Math.ceil(m.w * dpr)); c.height = Math.max(1, Math.ceil(m.h * dpr));
-      const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const g = c.getContext('2d'); g.setTransform(c.width / m.w, 0, 0, c.height / m.h, 0, 0);   // the drawing fills the device-pixel canvas exactly, so the flake keeps its true size and anchor at 125% and 150% (it is still drawn at its CSS size under the dpr transform)
       if (m.kind === 'square') {
         const s = m.w - 2 * m.ax;
         if (outline) { g.fillStyle = OUTLINE; g.fillRect(0, 0, m.w, m.h); }
