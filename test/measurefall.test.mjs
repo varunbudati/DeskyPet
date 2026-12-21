@@ -141,3 +141,13 @@ test('pickDefault: levels are judged lowest to highest by the GRAPHICS order, no
   assert.equal(pickDefault(by, 0.10).level, 'smooth');
   assert.equal(pickDefault({ light: { pixel: v(0.04) }, smooth: { pixel: v(0.05) } }, 0.10, ['smooth', 'light']).level, 'smooth');
 });
+test('pickDefault: a run that never measured Light decides nothing (it does not name Light)', () => {
+  const r = pickDefault({ balanced: { pixel: v(0.2) }, smooth: { pixel: v(0.2) } }, 0.10);
+  assert.equal(r.level, null);
+  assert.match(r.reason, /Light was not measured/);
+});
+test('pickDefault: a level is chosen only when every lower level fits too (non-monotonic data falls to Light)', () => {
+  const r = pickDefault({ light: { pixel: v(0.12) }, smooth: { pixel: v(0.05) } }, 0.10);
+  assert.equal(r.level, 'light');
+  assert.match(r.reason, /none/i);
+});

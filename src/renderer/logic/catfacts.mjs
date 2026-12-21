@@ -104,6 +104,13 @@ export function bubbleMetrics(size) {
   return { font, line, pad, border, tail, width: Math.round(26 * 0.6 * font + 2 * pad + 2 * border), maxHeight: 4 * line + 2 * pad + 2 * border + tail, gap: 4 };
 }
 
+// The height of the bubble for one fact: its wrapped line count (not the 4-line maximum) plus padding, border and tail.
+// `spare` adds one line to the estimate (at most four): the room to check above the cat, so a font that wraps one line more than the estimate still fits.
+export function bubbleHeight(size, text, spare = false) {
+  const m = bubbleMetrics(size), est = text == null ? 1 : wrapCount(text, FACT_LIMITS.lineChars), lines = Math.min(FACT_LIMITS.maxLines, est + (spare ? 1 : 0));
+  return lines * m.line + 2 * m.pad + 2 * m.border + m.tail;
+}
+
 // Global coordinates; `area` is a display's work area. Null when it does not fit above the cat inside the area.
 export function placeBubble({ x, headTop, width, height, area, gap }) {
   if (![x, headTop, width, height, gap, area?.x, area?.y, area?.width, area?.height].every(Number.isFinite) || width > area.width - 8) return null;

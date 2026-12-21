@@ -42,6 +42,12 @@ export function spanGap(a, b) {
   return r.x0 - l.x1 - 1;
 }
 
+// What a gap list holds where the gap cannot be measured (3D draws both cats on one canvas; a combined cuddle picture is one image): a mark, not null.
+// null still means a sprite that could not be read this moment.
+export const NOT_CHECKED = 'not checked';
+// The first measured gap (a number) under `min`; null and the not-checked mark are skipped.
+export const tooClose = (gaps, min) => (gaps || []).find(g => typeof g === 'number' && g < min);
+
 // `opts.overlay` may be a getter: the overlay module loads after the director is made, so it is read when needed.
 export function createDirector(opts) {
   const { brain, fake, displays, scene, look } = opts;
@@ -114,7 +120,7 @@ export function createDirector(opts) {
   }
 
   // The clear horizontal space (page px) between the two cats' drawn sprites right now: each cat's sprite canvas or picture, read for its
-  // visible columns. null when it cannot be told (3D: one canvas for both; a hidden sprite; a picture not loaded; a combined cuddle picture).
+  // visible columns. null when it cannot be told (a hidden sprite; a picture not loaded); NOT_CHECKED for 3D (one canvas for both) and a combined cuddle picture.
   const spriteSpan = id => {
     const sp0 = opts.overlay?.sprites?.get(id);
     const el = sp0?.img || sp0?.el;                  // the pixel look's sprite is a canvas; the photo look's is a div around an img
@@ -130,10 +136,10 @@ export function createDirector(opts) {
     return screenSpan(opaqueSpan(data, w, h), w, r.left, r.width, !!sp0.flip);
   };
   const gap = () => {
-    if (look === '3d') return null;
+    if (look === '3d') return NOT_CHECKED;
     const a = spriteSpan('molly'), b = spriteSpan('ciggy');
     if (!a || !b) return null;
-    if (opts.overlay?.cuddleSprites && [...opts.overlay.cuddleSprites.values()].some(cs => cs.el.style.display !== 'none')) return null;
+    if (opts.overlay?.cuddleSprites && [...opts.overlay.cuddleSprites.values()].some(cs => cs.el.style.display !== 'none')) return NOT_CHECKED;
     return +spanGap(a, b).toFixed(1);
   };
   const noteGap = () => { out.gaps.push(gap()); };
@@ -161,7 +167,9 @@ export function createDirector(opts) {
         mark('hop-down-2'); await hop(C(), start.ciggy, null, -1);
       };
       await Promise.all([molly(), ciggy()]);
-      mark('cuddle'); await cuddle(M(), C(), 3.2);
+      mark('cuddle');
+      // (the hero scene is recorded in 3D only, where the gap is NOT_CHECKED. The looks scenes read the gap 1.1 s into their cuddle and again after back(); a later read inside the cuddle is not taken.)
+      await cuddle(M(), C(), 3.2);
       back();
       await sleep(250);
       mark('pet'); await pet(C(), 2.5);

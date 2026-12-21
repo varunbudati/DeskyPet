@@ -13,6 +13,12 @@ import { smoothSleigh, clearSmoothSleighCache } from '../looks/santa-smooth.mjs'
 const K = SLEIGH_K;
 const MARGIN = 700;   // DIP: a sleigh further than this outside the overlay is not drawn (it flies in from outside the screen)
 
+// The sleigh sheet's cell in DIP for a look, a size entry (settings.mjs SIZE) and a device ratio: the size's cell times SLEIGH_K; Pixel rounds to whole device pixels.
+export function sleighCell(look, size, dpr = 1) {
+  const crisp = look === 'pixel', base = crisp ? size.scale : size.photo * 3;
+  return crisp ? Math.max(1, Math.round(base * K * dpr)) / dpr : base * K;
+}
+
 export function create({ stage, setStyle }) {
   const make = cls => {
     const cv = document.createElement('canvas');
@@ -46,8 +52,7 @@ export function create({ stage, setStyle }) {
       if (!(x > -MARGIN && y > -MARGIN && x < innerWidth + MARGIN && y < innerHeight + MARGIN)) return hide();
       if (s.owner && (s.owner.x !== origin.x || s.owner.y !== origin.y)) return hide();   // another display's overlay draws it
       const look = settings.look, size = SIZE[settings.size] || SIZE.M, crisp = look === 'pixel';
-      const base = crisp ? size.scale : size.photo * 3;
-      const scale = crisp ? Math.max(1, Math.round(base * K * dpr)) / dpr : base * K;   // Pixel: whole device pixels a cell
+      const scale = sleighCell(look, size, dpr);   // Pixel: whole device pixels a cell
       const k = `${look}|${scale}|${dpr}|${s.gallop}|${s.flip}`;
       if (k !== key) {
         key = k; holding = true;

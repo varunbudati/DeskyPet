@@ -50,6 +50,7 @@ export function createScheduler(rng, kinds = SURPRISE_KINDS) {
       left.set(kind, draw(rng, WAIT[kind].after));
       gap = SURPRISE_GAP;
     },
+    keep(kind, v) { if (v != null) left.set(kind, v); },   // put a wait back as it was (an on-demand event cut early)
     left: kind => (left.has(kind) ? left.get(kind) : null),
   };
 }

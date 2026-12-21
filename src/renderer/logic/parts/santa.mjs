@@ -17,9 +17,9 @@ import { accessoryFor } from '../accessories.mjs';
 import { santaDay, pickRider, planFlight, sleighAt, riderAt, gallopFrame, createDayPlan } from '../santa.mjs';
 
 const STARTERS = new Set(['stand', 'sit', 'loaf']);   // a cat in one of these may be asked
-const OUT = new Set(['held', 'pet', 'removed', 'done']);   // she leaves the sleigh and just stands (picked up, hopped down, hidden): it flies on without her. A steer or a toy is not here: she falls from where she is drawn
+const OUT = new Set(['held', 'pet', 'removed', 'done']);   // she leaves the sleigh and just stands (picked up, hopped down, hidden): it flies on without her. A steer or a toy is not here: she falls from where she is drawn. 'pet' is defensive: input() swallows a pet on the rider, so it is not reached
 const HAND = new Set(['steer', 'toy']);   // the user's other hands: she falls, the flight goes on
-const NO_FALL = new Set(['away', 'paused', 'blocked']);   // the flight ends, but she is unseen or frozen: she just stands on her floor
+const NO_FALL = new Set(['away', 'paused', 'blocked', 'gone']);   // the flight ends, but she is unseen or frozen: she just stands on her floor
 const TAIL = 1.5;                  // s the brain keeps its moving rate after the sleigh is gone (the last frame clears the overlay)
 const DAY_CHECK = 60;              // s of brain time between looks at the calendar
 const LAND_BELOW = 8;              // DIP: a rider drawn lower than this above her floor just stands; higher falls
@@ -90,7 +90,7 @@ export function create(api) {
     valid(c, world) {
       if (!flight || flight.catId !== c.id) return false;
       const f = world.floors.find(k => k.id === flight.plan.floor.id);
-      return !!f && !world.blocked.has(f.id) && Math.abs(f.y - flight.plan.floor.y) <= 2 && c.surface.type === 'floor' && c.surface.id === f.id;
+      return !!f && !world.blocked.has(f.id) && Math.abs(f.y - flight.plan.floor.y) <= 2 && Math.abs(f.x0 - flight.plan.floor.x0) <= 2 && Math.abs(f.x1 - flight.plan.floor.x1) <= 2 && c.surface.type === 'floor' && c.surface.id === f.id;
     },
 
     // A click on the rider changes nothing (a drag still grabs her out): the sleigh is no place for a pet on the floor.

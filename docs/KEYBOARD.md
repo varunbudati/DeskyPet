@@ -24,7 +24,7 @@ The cats' own keyboard control works from anywhere: you do not need the app wind
 
 ## The app window
 
-Click the tray icon, or choose **Open DesktopPet** in its menu, or launch DesktopPet again.
+On Windows, click the tray icon (on macOS and Linux a click shows the menu); or choose **Open DesktopPet** in its menu, or launch DesktopPet again.
 
 - **Tab and Shift+Tab** move through the links and controls in reading order: the brand link, CATS, SETTINGS, then the page. Every control has a name a screen reader reads, and each page has one heading. The page's name is announced when you move to another page.
 - **Space** switches a switch and ticks a check box; **Enter** presses a button or follows a link. A group of choices drawn as a row of buttons (look, size, activity) is a radio group: Tab reaches the group once and the arrow keys move inside it.

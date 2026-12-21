@@ -24,7 +24,8 @@ test('keyboard doc: says what still needs a mouse (bed, perch, laser, petting), 
   const doc = read('docs/KEYBOARD.md');
   assert.ok(doc.split(/\r?\n/).includes('## What still needs a mouse'));
   for (const w of ['Petting', 'perch', 'cat bed', 'laser']) assert.ok(doc.includes(w), w);
-  assert.ok(/Space/.test(doc) && /pen/i.test(doc), 'the cut-out page\'s keyboard painting is described');
+  assert.ok(doc.split(/\r?\n/).some(l => /cut-out[^\n]*Space[^\n]*pen|pen[^\n]*Space[^\n]*cut-out/i.test(l)), 'the cut-out page\'s keyboard painting is described in one paragraph');
+  assert.ok(doc.split(/\r?\n/).some(l => /click the tray icon/i.test(l) && /Windows/.test(l)), 'the one-click tray line says it is Windows');
   assert.ok(!/planned for 2\.0\.0/.test(doc), 'keyboard painting is no longer a plan');
   const mouse = doc.split(/^## /m).find(x => x.startsWith('What still needs a mouse'));
   assert.ok(mouse && !/cut-out/.test(mouse), 'the cut-out is not listed under what needs a mouse');

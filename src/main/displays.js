@@ -84,7 +84,7 @@ function loginItemOptions({ enabled, isPackaged, execPath, appPath, portableFile
 // Does anything in this frame need drawing on a screen with these bounds?
 // The margin matches the overlay's: a cat near the seam is drawn on both screens.
 const FRAME_MARGIN = 320;
-const SANTA_MARGIN = 520;   // the sleigh is drawn up to 470 DIP either side of its seat point (logic/santa.mjs OFF_MARGIN): no frame may be skipped while any of it is on screen
+const SANTA_MARGIN = 520;   // the sleigh is drawn up to ~470 DIP ahead of and ~245 DIP behind its seat point (logic/santa.mjs OFF_MARGIN): no frame may be skipped while any of it is on screen
 function frameTouches(frame, b, margin = FRAME_MARGIN) {
   const near = (x, y, m = margin) => x > b.x - m && x < b.x + b.width + m && y > b.y - m && y < b.y + b.height + m;
   return frame.cats.some(c => near(c.x, c.y)) ||
@@ -115,4 +115,4 @@ function displayLabel(d, primaryId) {
   return `${d.label || 'Display'} · ${w}×${h}${d.id === primaryId ? ' (main)' : ''}`;
 }
 
-module.exports = { pickDisplay, toLocalDip, pixelBounds, physToDip, dipToPhys, isFullscreen, displayIsCovered, loginItemOptions, frameTouches, frameCarriesSnow, displayLabel };
+module.exports = { SANTA_MARGIN, pickDisplay, toLocalDip, pixelBounds, physToDip, dipToPhys, isFullscreen, displayIsCovered, loginItemOptions, frameTouches, frameCarriesSnow, displayLabel };

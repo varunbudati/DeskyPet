@@ -76,6 +76,20 @@ const CHANNELS = [
   'updates:openPage',
   'welcome:info',
 ];
+const LITERAL_CHANNEL = /^(['"`])[A-Za-z0-9_:-]+\1$/;
+// Calls of the local wrappers (handle(...), guard.handle(...), appIpc.handle(...), appOnly(...).handle(...)) whose first argument is not a literal channel (or the wrapper's own parameter `channel`).
+const wrapperCallsNotLiteral = (src, where = '') => {
+  const out = [];
+  for (const re of [/(?<![.\w])handle\(\s*([^,)]*)/g, /\b(?:guard|appIpc|appOnly\([^)]*\))\.handle\(\s*([^,)]*)/g])
+    for (const m of src.matchAll(re)) { const a = m[1].trim(); if (!LITERAL_CHANNEL.test(a) && a !== 'channel') out.push(`${where}: ${m[0]}`); }
+  return out;
+};
+test('v2 constraints: the wrapper scan flags a non-literal channel', () => {
+  assert.equal(wrapperCallsNotLiteral("handle(name, fn)").length, 1);
+  assert.equal(wrapperCallsNotLiteral("guard.handle(x, fn)").length, 1);
+  assert.equal(wrapperCallsNotLiteral("appOnly(win).handle(ch, fn)").length, 1);
+  assert.deepEqual(wrapperCallsNotLiteral("handle('a:b', fn); guard.handle(\"c\", fn); function handle(channel, fn) {}; appIpc.handle(channel, fn)"), []);
+});
 test('v2 constraints: 2.0.0 registers no new IPC channel', () => {
   const found = new Set(), bad = [];
   // ipcMain.<method>( and the local wrappers under src/main: handle(channel, ...) in booth.js and help.js, guard.handle in guard.js.
@@ -86,6 +100,7 @@ test('v2 constraints: 2.0.0 registers no new IPC channel', () => {
     if (!/\.(m?js)$/.test(e.name)) continue;
     const src = strip(readFileSync(p, 'utf8'));
     for (const m of src.matchAll(CALL)) found.add(m[2]);
+    bad.push(...wrapperCallsNotLiteral(src, p));
     for (const m of src.matchAll(/\bipcMain\.([A-Za-z]+)\(\s*([^,)]*)/g)) if (!/^(['"`])[A-Za-z0-9_:-]+\1$/.test(m[2].trim()) && m[2].trim() !== 'channel') bad.push(`${p}: ipcMain.${m[1]}(${m[2]}`);
   } };
   walk(root + 'main/');

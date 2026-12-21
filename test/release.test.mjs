@@ -13,7 +13,7 @@ const A = { id: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, work: { x:
 test('release: package.json, the lock file and SECURITY.md agree on the version', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '2.0.0');
+  assert.equal(pkg.version, '2.0.1');
   assert.equal(lock.version, pkg.version); assert.equal(lock.packages[''].version, pkg.version);
   const [maj, min] = pkg.version.split('.');
   const sec = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8');
@@ -71,4 +71,10 @@ test('release (RF-1): a 1.10.1 settings object gets the 1.11.0 defaults, its bon
   const b = createBrain({ now: () => 100, today: () => new Date(2026, 11, 24), random: () => 0.5, cats: STARTERS, partFactories: [] });
   b.setSettings(s); b.setWorld({ windows: [], displays: [A] });
   assert.equal(b.tick().snow.fall, 1, 'in season, the default All winter falls');
+});
+test("release: the README has a What's new in 2.0.1 bullet above the 2.0 one", () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const a = readme.indexOf("What's new in 2.0.1"), b = readme.indexOf("What's new in 2.0:");
+  assert.ok(a >= 0 && b > a, '2.0.1 sits above 2.0');
+  assert.match(readme.slice(a, b), /Windows only|only on Windows/i);
 });

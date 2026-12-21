@@ -90,7 +90,8 @@ test('start-with-Windows in development launches electron with the app folder', 
   assert.deepEqual(o, { openAtLogin: false, path: 'C:/repo/node_modules/electron/dist/electron.exe', args: ['C:/repo'] });
 });
 
-const { frameTouches } = require('../src/main/displays.js');
+import { OFF_MARGIN } from '../src/renderer/logic/santa.mjs';
+const { frameTouches, SANTA_MARGIN } = require('../src/main/displays.js');
 const screenA = { x: 0, y: 0, width: 1920, height: 1080 };
 const screenB = { x: 1920, y: 0, width: 2560, height: 1440 };
 const frameWith = (over = {}) => ({ cats: [], toy: null, cushion: null, floaties: [], ...over });
@@ -228,13 +229,17 @@ test('2.0.0 surprises: the plough and the shooting star count where they are, so
   assert.equal(frameTouches(star, screenA), false);
 });
 
+test('2.0.1 Santa: the frame gate SANTA_MARGIN covers the renderer OFF_MARGIN', () => {
+  assert.ok(Number.isFinite(SANTA_MARGIN) && SANTA_MARGIN >= OFF_MARGIN, `${SANTA_MARGIN} vs ${OFF_MARGIN}`);
+  assert.equal(frameTouches(frameWith({ santa: { x: -OFF_MARGIN, y: 150 } }), screenA), true);
+});
 test('2.0.0 Santa: the sleigh counts where it is, so a screen whose rider was taken away still gets its last frames and clears it', () => {
   const sleigh = frameWith({ santa: { x: 500, y: 150 } });
   assert.equal(frameTouches(sleigh, screenA), true);
   assert.equal(frameTouches(sleigh, screenB), false, 'outside the 320 px margin');
   assert.equal(frameTouches(frameWith({ santa: { x: 2500, y: 150 } }), screenB), true);
-  // the sleigh is drawn up to 470 DIP from its seat: it must be framed from where it starts (500 off the edge) to where it ends, both ends and both sides
-  for (const x of [-500, 1920 + 500]) assert.equal(frameTouches(frameWith({ santa: { x, y: 150 } }), screenA), true, `seat at ${x}`);
-  for (const x of [1920 + 2560 + 500, 1920 - 500]) assert.equal(frameTouches(frameWith({ santa: { x, y: 150 } }), screenB), true, `seat at ${x}`);
+  // the sleigh is drawn up to ~470 DIP ahead of and ~245 DIP behind its seat: it must be framed from where it starts (500 off the edge) to where it ends, both ends and both sides
+  for (const x of [-OFF_MARGIN, 1920 + OFF_MARGIN]) assert.equal(frameTouches(frameWith({ santa: { x, y: 150 } }), screenA), true, `seat at ${x}`);
+  for (const x of [1920 + 2560 + OFF_MARGIN, 1920 - OFF_MARGIN]) assert.equal(frameTouches(frameWith({ santa: { x, y: 150 } }), screenB), true, `seat at ${x}`);
   assert.equal(frameTouches(frameWith({ santa: { x: -600, y: 150 } }), screenA), false);
 });

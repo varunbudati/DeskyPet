@@ -7,7 +7,7 @@
 // Frame key (absent unless a fact shows): `fact = { text, left, bottom, tailX, x, display, owner, leaving }`, global coordinates; `owner`
 // is the origin of the display whose overlay draws it. It also registers in the tray's "Surprise me" (Play menu) through the slot's `register`.
 import { metrics } from '../metrics.mjs';
-import { FACTS, FACT_SHOW, FACT_FADE, FACT_RETRY, MAX_GAP, factDelay, createFactBag, bubbleMetrics, placeBubble } from '../catfacts.mjs';
+import { FACTS, FACT_SHOW, FACT_FADE, FACT_RETRY, MAX_GAP, factDelay, createFactBag, bubbleMetrics, bubbleHeight, placeBubble } from '../catfacts.mjs';
 
 const SPEAKS = new Set(['stand', 'sit', 'loaf', 'walk']);
 
@@ -37,12 +37,13 @@ export function create(api) {
     const d = api.displayOf(c), w = api.world();
     return d != null && !!w && !w.blocked.has(d);
   };
-  function place(c) {
+  // `text` is the fact to be shown; without one the check uses the shortest bubble (one line), for picking who could speak at all.
+  function place(c, text) {
     const d = api.displayOf(c), disp = displays.find(k => k.id === d);
     if (!disp) return null;
     const s = api.settings(), m = bubbleMetrics(s.size);
     const headTop = c.y - metrics(s.look, c.def, c.state, s.size, c.pick, api.sizeOf(c)).anchorY;   // the top of her sprite frame (ears, Santa hat inside it), not the shorter body height
-    const p = placeBubble({ x: c.x, headTop, width: m.width, height: m.maxHeight, area: disp.work, gap: m.gap });
+    const p = placeBubble({ x: c.x, headTop, width: m.width, height: bubbleHeight(s.size, text, true), area: disp.work, gap: m.gap });
     return p && { ...p, display: d, owner: { x: disp.bounds.x, y: disp.bounds.y } };
   }
   const candidates = () => [...api.cats.values()].filter(c => speaker(c) && place(c));
@@ -62,10 +63,11 @@ export function create(api) {
       if (!list.length) return false;
       c = list[Math.floor(rng() * list.length) % list.length];
     }
-    const t = api.now();
-    if (!gate.claim(t)) return false;
     bag ??= createFactBag(rng, FACTS.length);
     const index = opts.index ?? bag.next();
+    if (!place(c, FACTS[index])) return false;   // the room above her must hold this fact's real height, not the 4-line maximum
+    const t = api.now();
+    if (!gate.claim(t)) return false;
     show = { id: c.id, index, text: FACTS[index], until: t + FACT_SHOW, leaving: false };
     return true;
   }
@@ -87,7 +89,7 @@ export function create(api) {
       lastT = t;
       if (show) {
         const c = api.cats.get(show.id);
-        if (!gate.allowed() || !speaker(c) || !place(c)) { end(); return; }
+        if (!gate.allowed() || !speaker(c) || !place(c, show.text)) { end(); return; }
         show.leaving = t >= show.until;
         if (t >= show.until + FACT_FADE) end();
         return;
@@ -104,7 +106,7 @@ export function create(api) {
 
     frame() {
       if (!show) return null;
-      const c = api.cats.get(show.id), p = c && place(c);
+      const c = api.cats.get(show.id), p = c && place(c, show.text);
       if (!p) return null;
       return { fact: { text: show.text, left: p.left, bottom: p.bottom, tailX: p.tailX, x: c.x, display: p.display, owner: p.owner, leaving: show.leaving } };
     },

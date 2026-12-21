@@ -60,14 +60,16 @@ export function runOutcome(r) {
 // LIGHT snow (`all`) is at or under the limit in every look that the first level measured, with no unreliable verdict. Heavy snow
 // ("Let it snow", owner-triggered) is reported by the tool but does not gate a level. No data decides nothing (level null); data but
 // no level that fits (or a level with a missing look or an unreliable look) stays at Light.
+// Light must have been measured (else nothing is decided), and a level is chosen only when every lower measured level fits too.
 // The levels are always judged in the GRAPHICS order (low to high), whatever order the caller typed them in, and a name outside GRAPHICS is ignored.
 // One unreliable verdict at any measured level or look makes the whole run unreliable: it decides nothing and stays at Light.
 export function pickDefault(byLevel, limit, order = GRAPHICS) {
   const levels = GRAPHICS.filter(l => order.includes(l) && byLevel && byLevel[l] && Object.keys(byLevel[l]).length);
   if (!levels.length) return { level: null, reason: 'no data: nothing decided' };
+  if (!levels.includes('light')) return { level: null, reason: 'Light was not measured: nothing decided' };
   if (levels.some(l => Object.values(byLevel[l]).some(x => x && x.unreliable))) return { level: 'light', reason: 'run unreliable: staying at Light' };
   const looks = Object.keys(byLevel[levels[0]]);
   const fits = l => looks.every(k => { const x = byLevel[l][k]; return x && !x.unreliable && Number.isFinite(x.all?.median) && x.all.median <= limit; });
-  for (let i = levels.length - 1; i >= 0; i--) if (fits(levels[i])) return { level: levels[i], reason: `light snow at or under ${(limit * 100).toFixed(0)}% in ${looks.join(', ')}` };
+  for (let i = levels.length - 1; i >= 0; i--) if (levels.slice(0, i + 1).every(fits)) return { level: levels[i], reason: `light snow at or under ${(limit * 100).toFixed(0)}% in ${looks.join(', ')}` };
   return { level: 'light', reason: 'none fits every look reliably: staying at Light' };
 }

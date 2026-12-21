@@ -9,7 +9,7 @@ import { invariants } from '../src/renderer/logic/engage.mjs';
 import { create as createCatfacts } from '../src/renderer/logic/parts/catfacts.mjs';
 import { create as createSurprises } from '../src/renderer/logic/parts/surprises.mjs';
 import { create as createFocus } from '../src/renderer/logic/parts/focus.mjs';
-import { FACTS, FACT_LIMITS, FACT_GAP, FACT_SHOW, FACT_FADE, FACT_RETRY, MAX_GAP, wrapCount, factDelay, createFactBag, bubbleMetrics, placeBubble } from '../src/renderer/logic/catfacts.mjs';
+import { FACTS, FACT_LIMITS, FACT_GAP, FACT_SHOW, FACT_FADE, FACT_RETRY, MAX_GAP, wrapCount, factDelay, createFactBag, bubbleMetrics, bubbleHeight, placeBubble } from '../src/renderer/logic/catfacts.mjs';
 
 test('catfacts: the list is 60-100 distinct, short, plain facts that fit the bubble', () => {
   assert.ok(FACTS.length >= FACT_LIMITS.min && FACTS.length <= FACT_LIMITS.max);
@@ -232,6 +232,30 @@ test('catfact: a cat with no room above her is refused and the scheduled attempt
   assert.ok(r.part().nextIn > 55 && r.part().nextIn <= 60, 'retry in 60: ' + r.part().nextIn);
 });
 
+test('catfact: the room check uses the real height of the chosen fact (R3)', () => {
+  const r = rig();
+  const c = r.brain.cats.get('ciggy'), st = r.brain.settings;
+  Object.assign(r.brain.cats.get('molly'), { state: 'sleep', dur: 9999, data: {} });
+  const top = metrics(st.look, c.def, c.state, st.size, c.pick, 1).anchorY;
+  c.y = A.work.y + 100 + top;   // her frame top is 100 DIP below the top of the work area: room for 2 lines and the spare line, not for 4
+  assert.equal(wrapCount(FACTS[18], FACT_LIMITS.lineChars), 2);
+  assert.equal(wrapCount(FACTS[0], FACT_LIMITS.lineChars), 4);
+  assert.equal(r.part().call({ id: 'ciggy', index: 0 }), false, 'four lines do not fit');
+  assert.equal(r.part().call({ id: 'ciggy', index: 18 }), true, 'two lines fit');
+  const f = r.run(0.1).fact;
+  assert.ok(f && f.text === FACTS[18]);
+  assert.ok(f.bottom - bubbleHeight('M', FACTS[18], true) >= A.work.y + 4);
+});
+
+test('catfact: the bubble text is clipped to four lines (T10-m2)', async () => {
+  const { renderBubble } = await import('../src/renderer/extras/catfact.mjs');
+  const el = { style: {}, children: [{ style: {}, textContent: '' }, { style: {} }] };
+  renderBubble(el, { text: 'x', look: 'smooth', size: 'M' });
+  assert.equal(el.children[0].style.maxHeight, 4 * bubbleMetrics('M').line + 'px');
+  assert.equal(el.children[0].style.overflow, 'hidden');
+  assert.equal(el.style.overflow, undefined, 'the root is not clipped, so the tail shows');
+});
+
 test('catfact: the bubble follows her, clamps at the edge and stays within 120 px of her', () => {
   const r = rig();
   r.part().call({ id: 'ciggy' });
@@ -412,4 +436,11 @@ test('catfact: the registered can() and start() refuse when they must', () => {
   assert.equal(impl.start(), true);
   assert.equal(impl.can(), false, 'a fact is showing');
   assert.equal(impl.start(), false);
+});
+
+test('catfact: the room reserved above the cat holds one spare line, never more than four (M1)', () => {
+  const m = bubbleMetrics('M');
+  assert.equal(bubbleHeight('M', FACTS[18], true) - bubbleHeight('M', FACTS[18]), m.line, 'two lines estimated, three reserved');
+  assert.equal(bubbleHeight('M', FACTS[0], true), bubbleHeight('M', FACTS[0]), 'four lines stay four (the clip)');
+  assert.equal(bubbleHeight('M', FACTS[0], true), m.maxHeight);
 });

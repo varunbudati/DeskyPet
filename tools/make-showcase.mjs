@@ -9,6 +9,7 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { recordFrames, encodeGif } from './record-gif.mjs';
+import { tooClose } from './showcase-director.mjs';
 
 const arg = (n, d) => { const i = process.argv.indexOf('--' + n); return i > 0 ? process.argv[i + 1] : d; };
 const base = arg('base', 'http://127.0.0.1:8765'), only = arg('only');
@@ -22,7 +23,6 @@ const hooks = { loaded: '!!window.__showcase', ready: 'window.__showcase.ready()
 const mb = n => (n / 1024 / 1024).toFixed(2) + ' MB';
 // The looks scenes measure the clear space between the two cats' drawn sprites (prepare, mid-cuddle, end); under MIN_GAP px is a bad recording.
 const MIN_GAP = 8;
-const tooClose = gaps => (gaps || []).find(g => g != null && g < MIN_GAP);
 const kb = n => Math.round(n / 1024) + ' KB';
 
 // A scene that did not finish, or whose GIF came out nearly still (the cats never showed), is recorded again, up to three times.
@@ -31,7 +31,7 @@ async function scene(name, query, size, seconds, encode, { checkGaps = false } =
   for (let attempt = 1; ; attempt++) {
     const rec = await recordFrames({ url: `${base}/tools/sim.html?${query}&${FIXED}`, size, seconds, dir: join(work, name), tmp, ...hooks });
     const done = rec.result?.done && !rec.result.error && rec.frames.length > 30;
-    const close = checkGaps ? tooClose(rec.result?.gaps) : undefined;
+    const close = checkGaps ? tooClose(rec.result?.gaps, MIN_GAP) : undefined;
     if (close !== undefined) {
       if (attempt === 3) throw new Error(`${name}: the cats' sprites came within ${close} px of each other (under ${MIN_GAP}; gaps ${JSON.stringify(rec.result.gaps)})`);
       console.log(`${name}: attempt ${attempt} had the cats ${close} px apart (gaps ${JSON.stringify(rec.result.gaps)}), recording again`);

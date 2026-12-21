@@ -161,3 +161,13 @@ test('2.0.0 is offered to 1.11.0 and 1.11.1, and the installer is picked over th
     assert.equal(r.status, 'available'); assert.equal(r.latest, '2.0.0'); assert.equal(r.asset.name, 'DesktopPet-Setup-2.0.0.exe');
   }
 });
+
+test('2.0.1 is offered to 2.0.0, and the installer is picked over the portable zip', async () => {
+  assert.equal(compareVersions('2.0.1', '2.0.0'), 1);
+  const body = { tag_name: 'v2.0.1', assets: [
+    { name: 'DesktopPet-Portable-2.0.1.zip', size: 1000, digest: `sha256:${SHA}`, browser_download_url: `${DOWNLOAD_PREFIX}v2.0.1/DesktopPet-Portable-2.0.1.zip` },
+    { name: 'DesktopPet-Setup-2.0.1.exe', size: 1000, digest: `sha256:${SHA}`, browser_download_url: `${DOWNLOAD_PREFIX}v2.0.1/DesktopPet-Setup-2.0.1.exe` },
+  ] };
+  const r = await checkForUpdate({ fetch: async () => ({ ok: true, json: async () => body }), version: '2.0.0', kind: 'nsis' });
+  assert.equal(r.status, 'available'); assert.equal(r.latest, '2.0.1'); assert.equal(r.asset.name, 'DesktopPet-Setup-2.0.1.exe');
+});
